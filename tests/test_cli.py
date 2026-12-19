@@ -44,6 +44,8 @@ class Machine:
             "arch-audit --json": (0, "[]", ""),
             "pacman -Q": (0, "", ""),
             "pacman -Ql": (0, "", ""),
+            "pacman -Qmq": (0, "", ""),
+            "checkupdates --nocolor": (2, "", ""),
             "ss -H": (0, "", ""),
             "docker ps": (1, "", "Cannot connect to the Docker daemon"),
         }
@@ -66,6 +68,7 @@ class Machine:
 
     def invoke(self, *argv, now=NOW):
         deps, run = self.deps()
+        self.last_run = run
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(list(argv), env=self.env, now=now, deps=deps)
@@ -148,7 +151,7 @@ class ScanTests(CliTestCase):
         code, _, _ = self.machine.invoke("scan")
         self.assertEqual(code, 0)
         hint = self.finding("tool:arch-audit")
-        self.assertEqual(hint["fix"], "sudo pacman -S --needed arch-audit")
+        self.assertEqual(hint["fix"], "sudo pacman -Syu --needed arch-audit")
         self.assertEqual(self.finding("firewall:ufw")["level"], "warning")
 
     def test_a_kernel_upgrade_is_urgent_until_the_machine_reboots(self):
@@ -383,7 +386,7 @@ class StatusTests(CliTestCase):
 
 
 class EvidenceScanTests(CliTestCase):
-    """The board's inputs written to latest.json: CVE details, a sync-database fix check, evidence, and posture."""
+    """The board's inputs written to latest.json: CVE details, a mirror fix check, evidence, and posture."""
 
     def arch_openssl(self):
         self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
@@ -398,27 +401,48 @@ class EvidenceScanTests(CliTestCase):
                        "fixed": "3.4.1-1", "status": "Vulnerable"}, openssl["cveDetails"])
         self.assertNotIn("cveDetails", openssl["params"])
 
-    def test_a_sync_database_with_the_fix_is_reported_as_available_with_the_update_command(self):
+    def test_a_fix_on_the_mirror_is_available_now_with_the_omarchy_update_command(self):
         self.arch_openssl()
-        self.machine.routes["pacman -Si"] = (0, "Name : openssl\nVersion : 3.4.2-1\n", "")
+        self.machine.routes["checkupdates --nocolor"] = (0, "openssl 3.4.0-1 -> 3.4.2-1\n", "")
         self.machine.invoke("scan")
         openssl = self.finding("pkg:openssl")
-        self.assertEqual(openssl["fixCheck"], {"state": "available", "repoVersion": "3.4.2-1"})
-        self.assertEqual(openssl["fix"], "sudo pacman -Syu")
+        self.assertEqual(openssl["fixCheck"], {"state": "available", "mirrorVersion": "3.4.2-1", "reason": None})
+        self.assertEqual(openssl["fix"], "omarchy update")
 
-    def test_an_unreadable_sync_database_is_reported_as_unverified(self):
+    def test_no_pending_update_means_the_fix_is_not_on_the_mirror_yet(self):
         self.arch_openssl()
-        self.machine.routes["pacman -Si"] = (1, "", "error: failed to open database")
+        self.machine.routes["checkupdates --nocolor"] = (2, "", "")
         self.machine.invoke("scan")
-        self.assertEqual(self.finding("pkg:openssl")["fixCheck"]["state"], "unverified")
+        self.assertEqual(self.finding("pkg:openssl")["fixCheck"]["state"], "pending")
 
-    def test_a_package_missing_from_the_sync_database_gets_no_update_command(self):
+    def test_an_offline_mirror_is_reported_as_unverified(self):
         self.arch_openssl()
-        self.machine.routes["pacman -Si"] = (1, "", "error: package 'openssl' was not found\n")
+        self.machine.routes["checkupdates --nocolor"] = (1, "", "==> ERROR: Cannot fetch updates\n")
+        self.machine.invoke("scan")
+        check = self.finding("pkg:openssl")["fixCheck"]
+        self.assertEqual((check["state"], check["reason"]), ("unverified", "failed"))
+        self.assertIn("checkupdates: ==> ERROR: Cannot fetch updates", self.finding("pkg:openssl")["evidence"]["proof"])
+
+    def test_without_pacman_contrib_the_mirror_is_unverified(self):
+        self.arch_openssl()
+        self.machine.routes["checkupdates --nocolor"] = MISSING
+        self.machine.invoke("scan")
+        self.assertEqual(self.finding("pkg:openssl")["fixCheck"]["reason"], "missing")
+
+    def test_a_foreign_package_gets_no_update_command(self):
+        self.arch_openssl()
+        self.machine.routes["pacman -Qmq"] = (0, "openssl\nyay-bin\n", "")
         self.machine.invoke("scan")
         openssl = self.finding("pkg:openssl")
         self.assertEqual(openssl["fixCheck"]["state"], "not-in-repos")
         self.assertIsNone(openssl["fix"])
+
+    def test_the_fix_check_never_uses_sudo_or_the_stale_sync_database(self):
+        self.arch_openssl()
+        self.machine.invoke("scan")
+        commands = [" ".join(argv) for argv in self.machine.last_run.calls]
+        self.assertIn("checkupdates --nocolor", commands)
+        self.assertFalse([c for c in commands if c.startswith("sudo") or c.startswith("pacman -S")], commands)
 
     def test_the_mapped_library_and_its_program_folder_are_cited_for_a_loaded_package(self):
         self.arch_openssl()
@@ -472,7 +496,7 @@ class EvidenceScanTests(CliTestCase):
         self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
         self.machine.invoke("scan", now=NOW)
         before = self.finding("pkg:openssl")["fingerprint"]
-        self.machine.routes["pacman -Si"] = (0, "Name : openssl\nVersion : 3.4.2-1\n", "")
+        self.machine.routes["checkupdates --nocolor"] = (0, "openssl 3.4.0-1 -> 3.4.2-1\n", "")
         self.machine.invoke("scan", now=NOW + 60)
         self.assertEqual(self.finding("pkg:openssl")["fingerprint"], before)
 

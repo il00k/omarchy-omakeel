@@ -795,7 +795,7 @@ Item {
                   Caption {
                     width: parent.width
                     visible: text !== ""
-                    text: Model.repoLine(root.selected, strings.t)
+                    text: Model.mirrorLine(root.selected, strings.t)
                   }
                 }
 

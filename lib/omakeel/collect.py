@@ -18,6 +18,7 @@ ARCH_AUDIT_TIMEOUT = 120
 SS_TIMEOUT = 10
 DOCKER_TIMEOUT = 8
 PACMAN_TIMEOUT = 30
+CHECKUPDATES_TIMEOUT = 90
 KEV_FETCH_TIMEOUT = 15
 MAX_KEV_BYTES = 8 * 1024 * 1024
 USER_AGENT = "omakeel/1 (+https://github.com/il00k/omarchy-omakeel)"
@@ -115,22 +116,31 @@ def installed_versions(run, names):
     return parse.parse_pacman_q(out)
 
 
-def repo_versions(run, names):
-    """Versions in the local sync database, from `pacman -Si` (read-only, no sudo).
+def mirror_updates(run):
+    """Updates your configured mirrors have right now, from stock `checkupdates`.
 
-    Returns {name: version}, with names the database does not have left out. A
-    package that is not in the database is not an error. None means the database
-    could not be read at all, so the fix could not be checked.
+    checkupdates syncs a private copy of the database under /tmp with fakeroot,
+    so it needs no sudo and never touches pacman's own database. Exit 0 lists
+    updates, 2 means none, anything else means the mirrors could not be read.
     """
-    if not names:
-        return {}
     try:
-        code, out, err = run(["pacman", "-Si", *names], PACMAN_TIMEOUT)
+        code, out, err = run(["checkupdates", "--nocolor"], CHECKUPDATES_TIMEOUT)
+    except FileNotFoundError:
+        return {"state": "missing", "updates": {}, "error": ""}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"state": "failed", "updates": {}, "error": _first_line(str(exc))}
+    if code not in (0, 2):
+        return {"state": "failed", "updates": {}, "error": _first_line(err) or f"exit {code}"}
+    return {"state": "ok", "updates": parse.parse_checkupdates(out), "error": ""}
+
+
+def foreign_packages(run):
+    """Installed packages that come from no configured repository (`pacman -Qmq`)."""
+    try:
+        code, out, _ = run(["pacman", "-Qmq"], PACMAN_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    if code != 0 and not out.strip() and "was not found" not in err:
-        return None
-    return parse.parse_pacman_si(out)
+        return set()
+    return parse.parse_names(out) if code == 0 else set()
 
 
 def mapped_paths(proc_dir):
@@ -330,8 +340,9 @@ def collect_facts(config, now, paths, deps):
         facts["loaded_paths"] = loaded_paths(owned, sources.proc_dir)
         facts["loaded"] = sorted(facts["loaded_paths"])
         facts["files"] = {name: preferred_files(owned.get(name, [])) for name in names}
-        versions = repo_versions(deps.run, names)
-        facts["repo"] = {"state": "unavailable"} if versions is None else {"state": "ok", "versions": versions}
+        fixable = any(advisory["fixed"] for advisory in audit["advisories"])
+        facts["mirror"] = mirror_updates(deps.run) if fixable else {"state": "off", "updates": {}, "error": ""}
+        facts["foreign"] = sorted(foreign_packages(deps.run) & set(names)) if names else []
         facts["kev"] = kev.load(paths.kev_cache, now, deps.fetch).as_facts()
     else:
         facts["arch_audit"] = {"state": "ok", "advisories": [], "error": ""}
@@ -339,7 +350,8 @@ def collect_facts(config, now, paths, deps):
         facts["loaded"] = []
         facts["loaded_paths"] = {}
         facts["files"] = {}
-        facts["repo"] = {"state": "unavailable"}
+        facts["mirror"] = {"state": "off", "updates": {}, "error": ""}
+        facts["foreign"] = []
         facts["kev"] = {"status": "off", "cves": [], "fetchedAt": None}
 
     if config["kernel"]:

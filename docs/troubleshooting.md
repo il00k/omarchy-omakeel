@@ -46,7 +46,7 @@ A failure usually means one of these:
 `arch-audit` is optional. Without it, OmaKeel still checks the kernel, firewall, listening ports, and Docker. To enable package checks:
 
 ```bash
-sudo pacman -S --needed arch-audit
+sudo pacman -Syu --needed arch-audit
 ```
 
 Then press **Rescan**.
@@ -114,20 +114,20 @@ The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more dig
 
 A CVE whose description says "Arch did not list a type. Open the tracker for details." means arch-audit did not report an advisory type for it. That is a gap in the advisory data, not a problem on your machine.
 
-## "Could not confirm this fix" or the sync database is unreadable
+## "Could not verify the fix" or "could not reach your mirror"
 
-The Recommended fix card says OmaKeel could not read the package database (`pacman -Si`). Check that pacman works in a terminal:
+OmaKeel checks fixes against your mirror with `checkupdates`. If it says it could not reach your mirror, you were probably offline, or the mirror was down. Check it in a terminal:
 
 ```bash
-pacman -Si <package>
+checkupdates
 ```
 
-Refresh the database with `sudo pacman -Sy` when you are ready. OmaKeel never runs that command for you.
+If `checkupdates` is not installed, the board asks you to install `pacman-contrib`. OmaKeel never refreshes pacman's own database, and never runs `pacman -Sy`, which can leave the system half-upgraded.
 
-## The fix says "pending" or "not in your package database"
+## The fix says "not on your mirror yet" or "comes from no configured repository"
 
-- **Pending:** Arch lists a fixed version that your sync database does not have yet. Refresh and update with `sudo pacman -Syu`, which OmaKeel copies for you. If the fix still does not appear, it is not in the repos yet.
-- **Not in your package database:** the package did not come from the official repos, for example an AUR or local build. pacman cannot install a fix, so update it from its source.
+- **Not on your mirror yet:** Arch has fixed the package, but your mirror has not synced the fix. Run `omarchy update` later, or pick a faster mirror.
+- **Comes from no configured repository:** the package is from the AUR or a local build. A system upgrade cannot fix it, so update it from its source.
 - **No Arch fix:** arch-audit lists no fixed version yet. Nothing can be installed today, so watch for an update.
 
 ## The Open file or Open folder button is missing

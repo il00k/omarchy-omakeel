@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "repoLine", "SECONDARY_ALPHA", "barState", "coverageLine"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -616,11 +616,11 @@ test("fixPlan gives every finding kind non-empty guidance, even with no command"
     finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified" } }),
     finding({ kind: "kernel-reboot", params: { newest: "6.9.3-arch1-1" }, fix: "systemctl reboot" }),
     finding({ kind: "firewall-off", params: { state: "inactive" }, fix: "sudo ufw enable" }),
-    finding({ kind: "firewall-off", params: { state: "missing" }, fix: "sudo pacman -S --needed ufw && sudo ufw enable" }),
+    finding({ kind: "firewall-off", params: { state: "missing" }, fix: "sudo pacman -Syu --needed ufw && sudo ufw enable" }),
     finding({ kind: "exposure-listener", blocked: false, params: { port: 22, last: 22 }, fix: "sudo ufw enable" }),
     finding({ kind: "exposure-listener", blocked: true, params: { port: 22, last: 22 }, fix: null }),
     finding({ kind: "exposure-docker", params: { port: 3001, last: 3001, containers: ["api"] }, fix: "docker port api" }),
-    finding({ kind: "tool-arch-audit-missing", fix: "sudo pacman -S --needed arch-audit" }),
+    finding({ kind: "tool-arch-audit-missing", fix: "sudo pacman -Syu --needed arch-audit" }),
     finding({ kind: "tool-kev-stale" }),
   ]
   for (const f of kinds) {
@@ -630,27 +630,37 @@ test("fixPlan gives every finding kind non-empty guidance, even with no command"
   }
 })
 
-test("fixPlan names the verified state for a package and copies only a real command", () => {
+test("fixPlan says a fix is available now on the mirror and recommends omarchy update", () => {
   const available = M.fixPlan(finding({
-    kind: "cve-package", params: { package: "openssl" }, fix: "sudo pacman -Syu",
-    fixCheck: { state: "available", repoVersion: "3.4.2-1" },
+    kind: "cve-package", params: { package: "openssl" }, fix: "omarchy update",
+    fixCheck: { state: "available", mirrorVersion: "3.4.2-1", reason: null },
   }), t)
-  assert.equal(available.command, "sudo pacman -Syu")
+  assert.equal(available.command, "omarchy update")
   assert.match(available.guidance, /3\.4\.2-1/)
-  assert.match(available.guidance, /openssl/)
+  assert.match(available.guidance, /sudo pacman -Syu/)
+  assert.doesNotMatch(available.guidance, /pacman -S /)
 
   const notInRepos = M.fixPlan(finding({ kind: "cve-package", params: { package: "tool" }, fix: null, fixCheck: { state: "not-in-repos" } }), t)
   assert.equal(notInRepos.command, "")
   assert.match(notInRepos.guidance, /AUR/)
 })
 
-test("fixPlan for a pending fix shows the version the repos have against the one Arch lists", () => {
-  const pending = M.fixPlan(finding({
-    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "sudo pacman -Syu",
-    fixCheck: { state: "pending", repoVersion: "3.4.0-1" },
+test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not check", () => {
+  const behind = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "omarchy update",
+    fixCheck: { state: "pending", mirrorVersion: "3.4.0-2", reason: null },
   }), t)
-  assert.match(pending.guidance, /3\.4\.1-1/)
-  assert.match(pending.guidance, /3\.4\.0-1/)
+  assert.match(behind.guidance, /3\.4\.1-1/)
+  assert.match(behind.guidance, /3\.4\.0-2/)
+  assert.match(behind.guidance, /not on your mirror yet/)
+  const none = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fixCheck: { state: "pending", mirrorVersion: null, reason: null },
+  }), t)
+  assert.match(none.guidance, /not on your mirror yet/)
+  const offline = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified", reason: "failed" } }), t)
+  assert.match(offline.guidance, /could not reach your mirror/)
+  const missing = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified", reason: "missing" } }), t)
+  assert.match(missing.guidance, /pacman-contrib/)
 })
 
 test("rowContext names the version, CVE count, port and state instead of the severity word", () => {
@@ -666,9 +676,9 @@ test("rowContext names the version, CVE count, port and state instead of the sev
   assert.equal(M.rowContext(finding({ kind: "tool-kev-stale" }), t), "")
 })
 
-test("versionLine and repoLine say what is installed, fixed, and newest in the repos", () => {
-  const f = finding({ installed: "3.4.0-1", fixed: "3.4.1-1", fixCheck: { state: "available", repoVersion: "3.4.2-1" } })
+test("versionLine and mirrorLine say what is installed, fixed, and on your mirror now", () => {
+  const f = finding({ installed: "3.4.0-1", fixed: "3.4.1-1", fixCheck: { state: "available", mirrorVersion: "3.4.2-1" } })
   assert.equal(M.versionLine(f, t), "Installed 3.4.0-1, fixed in 3.4.1-1")
-  assert.equal(M.repoLine(f, t), "Latest in your package database: 3.4.2-1")
-  assert.equal(M.repoLine(finding({ fixCheck: { state: "unverified", repoVersion: null } }), t), "")
+  assert.equal(M.mirrorLine(f, t), "On your mirror now: 3.4.2-1")
+  assert.equal(M.mirrorLine(finding({ fixCheck: { state: "unverified", mirrorVersion: null } }), t), "")
 })

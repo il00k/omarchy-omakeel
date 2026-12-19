@@ -32,11 +32,11 @@ Layered so that the logic is testable without touching the real system.
 
 | Module | Role | Side effects |
 | --- | --- | --- |
-| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Si`, `/proc` maps, ufw config, version compare, KEV JSON | None |
+| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests) | None |
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
 | `snooze.py` | Snooze records, expiry, and auto-wake rules | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
-| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, and `-Si` against the local sync database), reads `/proc`, `/usr/lib/modules`, ufw files, checks which evidence paths exist, and fetches KEV | Reads the system (read-only, never with `sudo`) |
+| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, checks which evidence paths exist, and fetches KEV | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
 | `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `config`. Wires everything together | Writes state |
 
@@ -54,7 +54,7 @@ The scanner and finding fingerprints are unchanged by the review board. CVE link
 ### Evidence and fix checks
 
 - **Evidence.** Every finding carries a top-level `evidence` object with `paths` (up to five local paths), `openPath` with `openKind` (`folder` or `file`), and `proof` (a few short lines from `ss`, `docker ps`, the firewall config, or the kernel directory). The scanner records a path only after it has checked that the path exists on disk. Evidence is read-only and never runs anything.
-- **Fix checks.** For each package finding, the scanner runs `pacman -Si` for the package names. This reads the local sync database only and never refreshes it. The result is stored as top-level `fixCheck` with a `state` (`available`, `pending`, `not-in-repos`, `no-arch-fix`, or `unverified`) and the `repoVersion` the database lists.
+- **Fix checks.** When any advisory has a fixed version, the scanner runs stock `checkupdates --nocolor`. It syncs a private copy of the database under `/tmp` with `fakeroot`, so it needs no `sudo` and never touches pacman's own database, which a partial upgrade could break. `pacman -Qmq` names packages no repository provides. The result is stored as top-level `fixCheck` with a `state` (`available`, `pending`, `not-in-repos`, `no-arch-fix`, or `unverified`), the `mirrorVersion` your mirror offers, and a `reason` (`missing` or `failed`) when the mirror could not be checked. The suggested command is `omarchy update`.
 - **CVE details.** `cveDetails` holds one entry per CVE id with the advisory's `type`, `advisory` name, `fixed` version, and `status`. A type that arch-audit did not report is stored as `unknown`.
 - **Fingerprints.** `evidence`, `fixCheck`, and `cveDetails` sit outside `params`, and the fingerprint signature leaves them out. A repository update or a new path therefore never changes a finding's identity, and snoozes survive.
 

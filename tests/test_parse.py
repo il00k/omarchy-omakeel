@@ -1,6 +1,9 @@
 """Boundary parsers: text in, plain values out. Each case comes from a real output shape."""
 
 import json
+import random
+import shutil
+import subprocess
 import unittest
 
 import support  # noqa: F401  (sets the import path)
@@ -131,6 +134,32 @@ class VersionOrderingTests(unittest.TestCase):
     def test_an_older_kernel_is_older(self):
         self.assertEqual(parse.vercmp("6.9.2-arch1-1", "6.9.3-arch1-1"), -1)
 
+    # Each expected value is what pacman's stock `vercmp` printed for the pair.
+    STOCK = [
+        ("1:2.0-1", "2.1-1", 1), ("2.0-1", "1:1.0-1", -1), ("1.0-2", "1.0-10", -1),
+        ("1.0a-1", "1.0-1", -1), ("1.0rc1-1", "1.0-1", -1), ("1.0.1-1", "1.0-1", 1),
+        ("3.5.4-1", "3.5.4-1.1", -1), ("2:1-1", "1:9-1", 1), ("1.0+2-1", "1.0.2-1", 0),
+        ("6.18.2.arch1-1", "6.18.10.arch1-1", -1), ("1.0-1", "1.0", 0), ("0:1.0-1", "1.0-1", 0),
+        (":1.0-1", "1.0-1", 0), ("1.0_1", "1.0.1", 0), ("1.0..1", "1.0.1", 1), ("1.0a", "1.0b", -1),
+        ("a", "1", -1), ("1.0", "1.0a", 1), ("3.4.2-1", "3.4.1-1", 1), ("1:1.3.1-1", "1.3.2-1", 1),
+    ]
+
+    def test_epochs_releases_and_separators_order_as_pacman_does(self):
+        for left, right, expected in self.STOCK:
+            self.assertEqual(parse.vercmp(left, right), expected, (left, right))
+            self.assertEqual(parse.vercmp(right, left), -expected, (right, left))
+
+    @unittest.skipUnless(shutil.which("vercmp"), "pacman's vercmp is not installed")
+    def test_it_agrees_with_the_stock_vercmp_binary(self):
+        atoms = ["0", "1", "2", "10", "01", "a", "rc", ".", "..", "+", "_", "-", ":", "1:"]
+        rng = random.Random(7)
+        for _ in range(300):
+            left = "".join(rng.choice(atoms) for _ in range(rng.randint(0, 6)))
+            right = "".join(rng.choice(atoms) for _ in range(rng.randint(0, 6)))
+            out = subprocess.run(["vercmp", left, right], capture_output=True, text=True, check=True).stdout
+            stock = int(out)
+            self.assertEqual(parse.vercmp(left, right), (stock > 0) - (stock < 0), (left, right))
+
 
 class PacmanParsingTests(unittest.TestCase):
     def test_installed_versions_map_each_name(self):
@@ -185,21 +214,16 @@ class AdvisoryTypeTests(unittest.TestCase):
         self.assertEqual(types["ASA-202601-1"], "Denial of Service")
 
 
-class PacmanSyncParsingTests(unittest.TestCase):
-    def test_each_block_gives_its_name_and_version(self):
-        text = (
-            "Repository      : core\nName            : openssl\nVersion         : 4.1.1-1\n"
-            "Description     : The Open Source toolkit\nOptional Deps   : ca-certificates\n                  perl\n\n"
-            "Repository      : core\nName            : zlib\nVersion         : 1:1.4-1\n"
-        )
-        self.assertEqual(parse.parse_pacman_si(text), {"openssl": "4.1.1-1", "zlib": "1:1.4-1"})
+class CheckupdatesParsingTests(unittest.TestCase):
+    def test_each_line_gives_the_package_and_its_new_version(self):
+        text = "openssl 3.4.0-1 -> 3.4.2-1\nzlib 1:1.3-1 -> 1:1.4-1\n"
+        self.assertEqual(parse.parse_checkupdates(text), {"openssl": "3.4.2-1", "zlib": "1:1.4-1"})
 
-    def test_packages_missing_from_the_database_are_left_out(self):
-        self.assertEqual(parse.parse_pacman_si("error: package 'nope' was not found\n"), {})
+    def test_malformed_lines_and_invalid_names_are_skipped(self):
+        self.assertEqual(parse.parse_checkupdates("==> ERROR: Cannot fetch updates\n../etc 1 -> 2\n"), {})
 
-    def test_a_block_with_an_invalid_name_is_skipped(self):
-        self.assertEqual(parse.parse_pacman_si("Name : ../etc\nVersion : 1-1\n"), {})
-
+    def test_foreign_package_names_are_read_one_per_line(self):
+        self.assertEqual(parse.parse_names("yay-bin\n\n../x\nlibfoo\n"), {"yay-bin", "libfoo"})
 
 class ListenerLineTests(unittest.TestCase):
     def test_each_listener_keeps_the_ss_line_it_came_from(self):

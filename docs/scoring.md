@@ -28,15 +28,17 @@ Source: [arch-audit](https://gitlab.archlinux.org/archlinux/arch-audit) for inst
 
 "Fix available" in the table above means arch-audit lists a fixed version. The level comes from that advisory, so the fix check never moves a finding between levels. Its job is to tell you whether pacman can actually install the fix, and it is shown on the board as the **Recommended fix** card.
 
-Each package is checked with `pacman -Si` against the local sync database. This is read-only and needs no `sudo`. OmaKeel never refreshes the database.
+Each package is checked against your configured mirror with stock `checkupdates` (from `pacman-contrib`), and versions are compared exactly as pacman's `vercmp` does, epochs included. `checkupdates` syncs a private copy of the database under `/tmp`, so it needs no `sudo` and never touches pacman's own database. It runs only when an advisory has a fixed version.
 
 | State | Shown when | What the board tells you |
 | --- | --- | --- |
-| `available` | The sync database has a version at or past the advisory's fixed version, newer than what is installed | Run the update. The `sudo pacman -Syu` command is copied, never run. |
-| `pending` | The database is behind the fix, or has no newer version | Arch lists the fix, but your database does not have it yet. The `sudo pacman -Syu` command is copied, which refreshes the database and updates. |
-| `not-in-repos` | The package is not in the sync database (for example an AUR or local build) | pacman cannot install a fix. Update the package from its source. |
+| `available` | Your mirror has an update at or past the advisory's fixed version | The fix is available now. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy). The command is copied, never run. |
+| `pending` | Arch lists a fix, but your mirror has no update yet, or only an older one | Fixed upstream, not on your mirror yet. Update later, or pick a faster mirror. |
+| `unverified` | `checkupdates` failed (for example offline) or is not installed | OmaKeel could not verify your mirror. Run the update once you are online, or install `pacman-contrib`. |
+| `not-in-repos` | No configured repository provides the package (`pacman -Qm`, for example an AUR or local build) | A system upgrade cannot fix it. Update the package from its source. |
 | `no-arch-fix` | arch-audit lists no fixed version yet | Nothing to install today. Watch for an update. |
-| `unverified` | The sync database could not be read | OmaKeel cannot confirm the fix. Run the update when you can. |
+
+OmaKeel never suggests a partial upgrade such as `pacman -S <pkg>` or `pacman -Sy`. Every package fix is a full upgrade.
 
 The level does not depend on the fix check, so `not-in-repos` and `pending` keep the level the advisory gives. Because the level and `fixed` come from the advisory, a repository update never changes a finding's identity or a snooze.
 

@@ -167,24 +167,19 @@ def parse_pacman_q(text):
     return installed
 
 
-def parse_pacman_si(text):
-    """Versions in the sync database from `pacman -Si`, as {name: version}.
-
-    Each package is a block that starts with a Name line and has a Version line.
-    Continuation lines of wrapped fields never start with those keys.
-    """
-    versions = {}
-    name = None
+def parse_checkupdates(text):
+    """Pending updates from `checkupdates --nocolor` ('name old -> new' per line), as {name: new}."""
+    updates = {}
     for line in _text(text).splitlines():
-        key, sep, value = line.partition(":")
-        if not sep:
-            continue
-        key, value = key.strip(), value.strip()
-        if key == "Name":
-            name = value if PACKAGE_NAME.match(value) else None
-        elif key == "Version" and name and value:
-            versions[name] = value
-    return versions
+        parts = line.split()
+        if len(parts) == 4 and parts[2] == "->" and PACKAGE_NAME.match(parts[0]):
+            updates[parts[0]] = parts[3]
+    return updates
+
+
+def parse_names(text):
+    """Package names, one per line, as from `pacman -Qmq`. Invalid names are dropped."""
+    return {line.strip() for line in _text(text).splitlines() if PACKAGE_NAME.match(line.strip())}
 
 
 def parse_pacman_ql(text):
@@ -238,26 +233,67 @@ def parse_ufw_value(text, key):
     return None
 
 
-def vercmp(left, right):
-    """Compare two version strings the way pacman and rpm do: -1, 0 or 1.
+def _rpmvercmp(left, right):
+    """pacman's rpmvercmp on one part (epoch, version or release): -1, 0 or 1."""
+    if left == right:
+        return 0
+    one = two = 0
+    while one < len(left) and two < len(right):
+        start_one, start_two = one, two
+        while one < len(left) and not left[one].isalnum():
+            one += 1
+        while two < len(right) and not right[two].isalnum():
+            two += 1
+        if one == len(left) or two == len(right):
+            break
+        if one - start_one != two - start_two:
+            return -1 if one - start_one < two - start_two else 1
+        numeric = left[one].isdigit()
+        same_kind = str.isdigit if numeric else str.isalpha
+        end_one, end_two = one, two
+        while end_one < len(left) and same_kind(left[end_one]):
+            end_one += 1
+        while end_two < len(right) and same_kind(right[end_two]):
+            end_two += 1
+        if end_two == two:
+            return 1 if numeric else -1
+        seg_one, seg_two = left[one:end_one], right[two:end_two]
+        if numeric:
+            seg_one, seg_two = seg_one.lstrip("0"), seg_two.lstrip("0")
+            if len(seg_one) != len(seg_two):
+                return 1 if len(seg_one) > len(seg_two) else -1
+        if seg_one != seg_two:
+            return 1 if seg_one > seg_two else -1
+        one, two = end_one, end_two
+    if one == len(left) and two == len(right):
+        return 0
+    if (one == len(left) and not right[two:two + 1].isalpha()) or left[one:one + 1].isalpha():
+        return -1
+    return 1
 
-    Tokens are digit runs and letter runs. Digit runs compare by value, a
-    digit run beats a letter run, and a longer version beats its prefix.
+
+def _evr(version):
+    epoch, sep, rest = version.partition(":")
+    if not sep or not (epoch == "" or epoch.isdigit()):
+        epoch, rest = "0", version
+    ver, sep, rel = rest.rpartition("-")
+    return (epoch or "0", ver, rel) if sep else (epoch or "0", rest, None)
+
+
+def vercmp(left, right):
+    """Compare two package versions exactly as pacman's `vercmp` does: -1, 0 or 1.
+
+    Epoch first, then version, then release, each with rpmvercmp. A release
+    is compared only when both sides have one. tests/test_parse.py checks
+    this against the stock `vercmp` binary when it is installed.
     """
-    left_tokens = [(t.isdigit(), t) for t in re.findall(r"\d+|[A-Za-z]+", left)]
-    right_tokens = [(t.isdigit(), t) for t in re.findall(r"\d+|[A-Za-z]+", right)]
-    for (l_digit, l_text), (r_digit, r_text) in zip(left_tokens, right_tokens):
-        if l_digit != r_digit:
-            return 1 if l_digit else -1
-        if l_digit:
-            l_text, r_text = l_text.lstrip("0"), r_text.lstrip("0")
-            if len(l_text) != len(r_text):
-                return 1 if len(l_text) > len(r_text) else -1
-        if l_text != r_text:
-            return 1 if l_text > r_text else -1
-    if len(left_tokens) != len(right_tokens):
-        return 1 if len(left_tokens) > len(right_tokens) else -1
-    return 0
+    if left == right:
+        return 0
+    (e1, v1, r1), (e2, v2, r2) = _evr(left), _evr(right)
+    result = _rpmvercmp(e1, e2) or _rpmvercmp(v1, v2)
+    if result == 0 and r1 is not None and r2 is not None:
+        result = _rpmvercmp(r1, r2)
+    return result
 
 
 def parse_kev(text):

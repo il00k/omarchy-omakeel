@@ -4,7 +4,7 @@ Pure functions: facts in, findings out. The collector gathers facts; nothing
 here reads the system, so each rule can be checked against a table of inputs.
 
 Each finding has top-level fields the board reads: cveDetails (one entry per
-CVE id), fixCheck (what the local package database says about the fix), and
+CVE id), fixCheck (whether your mirror has the fix right now), and
 evidence (local paths and a proof snippet). They sit beside the fingerprinted
 fields, never inside params, so a new field never wakes a snooze.
 """
@@ -32,9 +32,10 @@ TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True}
 SCHEMA = 1
 
-# The one command OmaKeel suggests for a package fix. It refreshes the sync
-# database and upgrades, which is what Arch asks for. OmaKeel never runs it.
-UPDATE_COMMAND = "sudo pacman -Syu"
+# The one command OmaKeel suggests for a package fix: a full system upgrade,
+# never a partial `pacman -S <pkg>`. The board names `sudo pacman -Syu` as the
+# fallback outside Omarchy. OmaKeel never runs either.
+UPDATE_COMMAND = "omarchy update"
 
 MAX_EVIDENCE_PATHS = 5
 MAX_PROOF_LINES = 6
@@ -161,52 +162,52 @@ def _evidence(facts, candidates, proof_lines):
     }
 
 
-def fix_check(installed, advisory_fixed, versions, package):
-    """Check the advisory's fixed version against the local sync database.
+def fix_check(advisory_fixed, mirror, foreign, package):
+    """Whether your configured mirror has the advisory's fix right now.
 
-    versions is the {name: version} read from `pacman -Si`, or None when the
-    database could not be read. The state says what the board can tell the user:
-      unverified     the database could not be read
+    mirror is what stock `checkupdates` reported (see collect.mirror_updates),
+    foreign the packages no repository provides. The state says what the board
+    can tell the user:
+      available      the mirror has an update at or past the fix: install it now
+      pending        Arch lists a fix, but your mirror does not have it yet
+      unverified     the mirror could not be checked (offline, or no checkupdates)
       no-arch-fix    arch-audit lists no fixed version yet
-      available      the sync database has a version at or past the fix
-      pending        the database is behind the fix, or has no newer version
-      not-in-repos   the package is not in the sync database (AUR, local build)
+      not-in-repos   no repository provides the package (AUR, local build)
     """
-    if versions is None:
-        return {"state": "unverified", "repoVersion": None}
-    repo_version = versions.get(package)
+    update = mirror["updates"].get(package)
     if advisory_fixed is None:
-        return {"state": "no-arch-fix", "repoVersion": repo_version}
-    if repo_version is None:
-        return {"state": "not-in-repos", "repoVersion": None}
-    newer = installed is None or vercmp(repo_version, installed) > 0
-    if newer and vercmp(repo_version, advisory_fixed) >= 0:
-        return {"state": "available", "repoVersion": repo_version}
-    return {"state": "pending", "repoVersion": repo_version}
+        return {"state": "no-arch-fix", "mirrorVersion": update, "reason": None}
+    if package in foreign:
+        return {"state": "not-in-repos", "mirrorVersion": None, "reason": None}
+    if mirror["state"] != "ok":
+        reason = "missing" if mirror["state"] == "missing" else "failed"
+        return {"state": "unverified", "mirrorVersion": None, "reason": reason}
+    if update is not None and vercmp(update, advisory_fixed) >= 0:
+        return {"state": "available", "mirrorVersion": update, "reason": None}
+    return {"state": "pending", "mirrorVersion": update, "reason": None}
 
 
-def cve_fix(check, advisory_fixed):
-    """The command for a package fix, or None when pacman cannot install one."""
+def cve_fix(check):
+    """The command for a package fix, or None when an upgrade cannot install one."""
+    return UPDATE_COMMAND if check["state"] in ("available", "pending", "unverified") else None
+
+
+def _check_line(package, check, advisory_fixed, mirror):
     state = check["state"]
-    if state == "unverified":
-        return UPDATE_COMMAND if advisory_fixed else None
-    if state in ("available", "pending"):
-        return UPDATE_COMMAND
-    return None
-
-
-def _check_line(package, check, advisory_fixed):
-    state = check["state"]
-    repo = check["repoVersion"]
-    if state == "unverified":
-        return "pacman -Si: sync database not read"
+    version = check["mirrorVersion"]
     if state == "no-arch-fix":
         return "arch-audit: no fixed version yet"
     if state == "not-in-repos":
-        return f"pacman -Si: {package} is not in the sync database"
+        return f"pacman -Qm: {package} comes from no configured repository"
+    if state == "unverified":
+        if check["reason"] == "missing":
+            return "checkupdates: not installed (pacman-contrib)"
+        return f"checkupdates: {mirror.get('error') or 'could not reach your mirror'}"
     if state == "available":
-        return f"pacman -Si: {package} {repo} in the sync database"
-    return f"pacman -Si: {package} {repo} in the sync database, fix needs {advisory_fixed}"
+        return f"checkupdates: {package} -> {version} on your mirror"
+    if version is not None:
+        return f"checkupdates: {package} -> {version} on your mirror, fix needs {advisory_fixed}"
+    return f"checkupdates: no update for {package} on your mirror yet, fix needs {advisory_fixed}"
 
 
 def _cve_evidence(facts, package, installed, advisories, loaded_paths, check, fixed):
@@ -225,7 +226,7 @@ def _cve_evidence(facts, package, installed, advisories, loaded_paths, check, fi
         proof += [f"mapped: {path}" for path in loaded_paths[:2]]
     else:
         proof.append("mapped: no running program loads this package")
-    proof.append(_check_line(package, check, fixed))
+    proof.append(_check_line(package, check, fixed, facts.get("mirror") or {}))
     return _evidence(facts, list(loaded_paths) + list(files), proof)
 
 
@@ -326,7 +327,7 @@ def _cve_findings(facts):
     out = []
     if arch["state"] == "missing":
         out.append(_notice("tool:arch-audit", "host-cves", "tool-arch-audit-missing",
-                           fix="sudo pacman -S --needed arch-audit"))
+                           fix="sudo pacman -Syu --needed arch-audit"))
     elif arch["state"] == "failed":
         out.append(_notice("tool:arch-audit", "host-cves", "tool-arch-audit-failed",
                            params={"error": arch["error"]}))
@@ -342,8 +343,8 @@ def _cve_findings(facts):
     loaded = set(facts["loaded"])
     loaded_paths = facts.get("loaded_paths") or {}
     installed = facts["installed"]
-    repo = facts.get("repo") or {"state": "unavailable"}
-    versions = repo.get("versions", {}) if repo.get("state") == "ok" else None
+    mirror = facts.get("mirror") or {"state": "off", "updates": {}, "error": ""}
+    foreign = set(facts.get("foreign") or [])
     groups = {}
     for advisory in arch["advisories"]:
         fixable = advisory["fixed"] is not None and advisory["status"] != "Testing"
@@ -373,7 +374,7 @@ def _cve_findings(facts):
         kev_hits = [cve for cve in cves if cve in kev_set]
         is_loaded = package in loaded
         installed_version = installed.get(package)
-        check = fix_check(installed_version, fixed, versions, package)
+        check = fix_check(fixed, mirror, foreign, package)
         details = [group["details"].get(cve) or {
             "id": cve, "type": "unknown", "advisory": "", "fixed": None, "status": "Unknown",
         } for cve in cves]
@@ -390,7 +391,7 @@ def _cve_findings(facts):
                 "cves": cves[:20],
                 "kevCount": len(kev_hits),
             },
-            fix=cve_fix(check, fixed),
+            fix=cve_fix(check),
             severity=group["severity"],
             installed=installed_version,
             fixed=fixed,
@@ -423,7 +424,7 @@ def _kernel_findings(facts):
 
 def _firewall_fix(firewall):
     if firewall["state"] == "missing":
-        return "sudo pacman -S --needed ufw && sudo ufw enable"
+        return "sudo pacman -Syu --needed ufw && sudo ufw enable"
     return "sudo ufw enable"
 
 

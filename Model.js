@@ -546,12 +546,13 @@ function fixPlan(f, t) {
   switch (f ? f.kind : "") {
     case "cve-package":
       var pkg = typeof p.package === "string" ? p.package : ""
-      var repo = typeof check.repoVersion === "string" ? check.repoVersion : ""
-      if (check.state === "available") guidance = fill(tr("fix.cve.available"), [repo, pkg])
-      else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [f.fixed || "", repo])
+      var mirror = typeof check.mirrorVersion === "string" ? check.mirrorVersion : ""
+      if (check.state === "available") guidance = fill(tr("fix.cve.available"), [mirror, pkg])
+      else if (check.state === "pending" && mirror !== "") guidance = fill(tr("fix.cve.pending.behind"), [f.fixed || "", mirror])
+      else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [f.fixed || ""])
       else if (check.state === "not-in-repos") guidance = fill(tr("fix.cve.not-in-repos"), [pkg])
       else if (check.state === "no-arch-fix") guidance = fill(tr("fix.cve.no-arch-fix"), [pkg])
-      else guidance = tr("fix.cve.unverified")
+      else guidance = tr(check.reason === "missing" ? "fix.cve.unverified.missing" : "fix.cve.unverified")
       break
     case "kernel-reboot":
       guidance = fill(tr("fix.kernel"), [p.newest || ""])
@@ -624,11 +625,10 @@ function versionLine(f, t) {
   return ""
 }
 
-// The newest version the local sync database has, when that is known and
-// newer than what the advisory lists. "" otherwise.
-function repoLine(f, t) {
+// The update your mirror offers right now, from checkupdates. "" when there is
+// none or the mirror could not be checked.
+function mirrorLine(f, t) {
   var check = f && f.fixCheck ? f.fixCheck : null
-  if (!check || typeof check.repoVersion !== "string" || check.repoVersion === "") return ""
-  if (check.state !== "available" && check.state !== "pending" && check.state !== "no-arch-fix") return ""
-  return fill(t("detail.repo"), [check.repoVersion])
+  if (!check || typeof check.mirrorVersion !== "string" || check.mirrorVersion === "") return ""
+  return fill(t("detail.mirror"), [check.mirrorVersion])
 }
