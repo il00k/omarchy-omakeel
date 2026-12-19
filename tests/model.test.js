@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail"]
+const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "rowSubtitle", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "BADGE_TINT", "barState", "coverageLine", "barHeadline"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -86,21 +86,9 @@ test("a large scan still loads, with every urgent and warning finding", () => {
   const all = many(400, "urgent").concat(many(30, "warning"), many(600, "quiet"))
   const doc = M.parseDocument(JSON.stringify(document(all)))
   assert.notEqual(doc, null)
-  const shown = M.groups(doc.findings)
-  assert.equal(shown.urgent.length, 400)
-  assert.equal(shown.warning.length, 30)
-})
-
-test("a large scan shows a bounded number of quiet and snoozed rows and counts the rest", () => {
-  const all = many(600, "quiet").concat(many(70, "urgent", { snoozed: true }))
-  const shown = M.groups(all)
-  assert.equal(shown.quiet.length, M.QUIET_ROWS)
-  assert.equal(shown.snoozed.length, M.QUIET_ROWS)
-  assert.equal(shown.hidden, 600 + 70 - 2 * M.QUIET_ROWS)
-})
-
-test("a small scan hides nothing", () => {
-  assert.equal(M.groups(many(3, "quiet")).hidden, 0)
+  assert.equal(M.boardFindings(doc.findings, "urgent", "").length, 400)
+  assert.equal(M.boardFindings(doc.findings, "warning", "").length, 30)
+  assert.equal(M.boardFindings(doc.findings, "quiet", "").length, 600)
 })
 
 // ---- fill
@@ -113,21 +101,6 @@ test("fill replaces %1 and %2 in order and leaves unknown placeholders alone", (
 
 test("fill handles a repeated placeholder and zero", () => {
   assert.equal(M.fill("%1 and %1", [0]), "0 and 0")
-})
-
-// ---- groups
-
-test("groups sorts active findings by level and moves snoozed ones aside", () => {
-  const out = M.groups([
-    finding({ id: "u", level: "urgent" }),
-    finding({ id: "w", level: "warning" }),
-    finding({ id: "q", level: "quiet" }),
-    finding({ id: "s", level: "urgent", snoozed: true }),
-  ])
-  assert.deepEqual(out.urgent.map((f) => f.id), ["u"])
-  assert.deepEqual(out.warning.map((f) => f.id), ["w"])
-  assert.deepEqual(out.quiet.map((f) => f.id), ["q"])
-  assert.deepEqual(out.snoozed.map((f) => f.id), ["s"])
 })
 
 // ---- describe
@@ -254,9 +227,8 @@ test("copyable returns the fix command only when it is a sensible length", () =>
 
 // ---- summary text
 
-test("tooltip, summaryLine and driftLine use the counts", () => {
+test("tooltip and driftLine use the counts", () => {
   assert.equal(M.tooltip({ urgent: 1, warning: 2 }, t), "1 urgent, 2 warning. Click for a quick look.")
-  assert.equal(M.summaryLine({ urgent: 0, warning: 1, quiet: 4 }, t), "0 urgent, 1 warning, 4 quiet")
   assert.equal(M.driftLine({ newCount: 2, resolvedCount: 1 }, t), "Since the last scan: 2 new, 1 resolved.")
   assert.equal(M.driftLine(null, t), "")
 })
@@ -356,8 +328,9 @@ test("barPreview keeps only urgent and warning titles and caps the list", () => 
   assert.equal(preview.quietOnly, false)
   assert.equal(preview.total, 5)
   assert.equal(preview.highlights.length, M.BAR_PREVIEW)
-  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "u2", "u3", "w1"])
-  assert.equal(preview.extra, 1)
+  assert.equal(M.BAR_PREVIEW, 3)
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "u2", "u3"])
+  assert.equal(preview.extra, 2)
 })
 
 test("barPreview shows urgent titles before earlier warnings in scan order", () => {
@@ -368,8 +341,8 @@ test("barPreview shows urgent titles before earlier warnings in scan order", () 
     finding({ id: "w4", level: "warning" }),
     finding({ id: "u1", level: "urgent" }),
   ])
-  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "w2", "w3"])
-  assert.equal(preview.extra, 1)
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "w2"])
+  assert.equal(preview.extra, 2)
 })
 
 test("indexOfFinding finds a board row by id and returns -1 when it is gone", () => {
@@ -406,8 +379,31 @@ test("boardFindings lists every matching row, including quiet ones the bar hides
   assert.equal(M.boardFindings(findings, "urgent", "zlib").length, 0)
 })
 
-test("summaryLineFull and quietSummary name every count the bar card shows", () => {
-  assert.equal(M.summaryLineFull({ urgent: 1, warning: 2, quiet: 3, snoozed: 4 }, t), "1 urgent, 2 warning, 3 quiet, 4 snoozed")
+test("barState shows a neutral unknown state when a coverage check could not run", () => {
+  const clean = { urgent: 0, warning: 0, quiet: 0, snoozed: 0, barVisible: false }
+  assert.equal(M.barState(clean, []), "clear")
+  assert.equal(M.barState(null, []), "clear")
+  for (const kind of ["tool-arch-audit-missing", "tool-arch-audit-failed", "tool-kev-unavailable"]) {
+    assert.equal(M.barState(clean, [finding({ id: kind, kind, level: "quiet" })]), "unknown", kind)
+  }
+  // A snooze does not hide a gap: switching the check off is the opt-out.
+  assert.equal(M.barState(clean, [finding({ id: "g", kind: "tool-arch-audit-missing", level: "quiet", snoozed: true })]), "unknown")
+  // A stale KEV copy still covers the check.
+  assert.equal(M.barState(clean, [finding({ id: "k", kind: "tool-kev-stale", level: "quiet" })]), "clear")
+  // Real alerts win over the unknown state.
+  const alert = { urgent: 1, warning: 0, quiet: 0, snoozed: 0, barVisible: true }
+  assert.equal(M.barState(alert, [finding({ id: "g", kind: "tool-arch-audit-missing", level: "quiet" })]), "alert")
+})
+
+test("coverageLine names what could not be checked, and is empty when everything ran", () => {
+  assert.equal(M.coverageLine([], t), "")
+  const line = M.coverageLine([finding({ id: "g", kind: "tool-arch-audit-missing", level: "quiet" }), finding({ id: "q", kind: "kernel-reboot", level: "quiet" })], t)
+  assert.ok(line.startsWith("Not checked:"), line)
+  assert.ok(line.includes("arch-audit"), line)
+  assert.ok(!/All clear/.test(line), line)
+})
+
+test("quietSummary names the quiet and snoozed counts the bar card shows", () => {
   assert.equal(M.quietSummary({ quiet: 0, snoozed: 0 }, t), "All clear. Nothing on this machine needs attention.")
   assert.equal(M.quietSummary({ quiet: 5, snoozed: 0 }, t), "All clear. 5 quiet items on the board.")
   assert.equal(M.quietSummary({ quiet: 0, snoozed: 2 }, t), "All clear. 2 snoozed items on the board.")
@@ -435,4 +431,360 @@ test("parseDocument keeps the full finding.cves list the board links from", () =
   ])))
   assert.equal(doc.findings[0].cves.length, 24)
   assert.equal(M.cveLinks(doc.findings[0]).length, 24)
+})
+
+// ---- counts, posture, and CVE details
+
+// WCAG 2.x relative luminance and contrast, for the readability guard below.
+function luminance(hex) {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const [r, g, b] = channels.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+// Foreground composited over background at an alpha, as Qt draws it.
+function over(fg, bg, alpha) {
+  const out = [1, 3, 5].map((i) => {
+    const f = parseInt(fg.slice(i, i + 2), 16)
+    const b = parseInt(bg.slice(i, i + 2), 16)
+    return Math.round(f * alpha + b * (1 - alpha)).toString(16).padStart(2, "0")
+  })
+  return "#" + out.join("")
+}
+
+// Stock Omarchy palettes from /usr/share/omarchy/themes/<name>/colors.toml.
+// Omarchy's rose-pine is Rosé Pine Dawn and catppuccin is Mocha.
+const PALETTES = {
+  "tokyo-night": { fg: "#a9b1d6", bg: "#1a1b26", red: "#f7768e", yellow: "#e0af68", muted: "#414868", accent: "#7aa2f7" },
+  "catppuccin-mocha": { fg: "#cdd6f4", bg: "#1e1e2e", red: "#f38ba8", yellow: "#f9e2af", muted: "#585b70", accent: "#89b4fa" },
+  "flexoki-light": { fg: "#100f0f", bg: "#fffcf0", red: "#d14d41", yellow: "#d0a215", muted: "#b7b5ac", accent: "#205ea6" },
+  "rose-pine-dawn": { fg: "#575279", bg: "#faf4ed", red: "#b4637a", yellow: "#ea9d34", muted: "#cecacd", accent: "#56949f" },
+  "catppuccin-latte": { fg: "#4c4f69", bg: "#eff1f5", red: "#d20f39", yellow: "#df8e1d", muted: "#acb0be", accent: "#1e66f5" }
+}
+
+test("secondary text clears WCAG 4.5:1 on every surface of dark and light Omarchy palettes, unlike the muted token", () => {
+  const palettes = PALETTES
+  for (const [name, p] of Object.entries(palettes)) {
+    // The card itself, a selected row, and the tinted count tiles.
+    const surfaces = [p.bg, over(p.fg, p.bg, 0.12), over(p.red, p.bg, 0.12), over(p.yellow, p.bg, 0.12), over(p.muted, p.bg, 0.12)]
+    for (const surface of surfaces) {
+      const ratio = contrast(over(p.fg, surface, M.SECONDARY_ALPHA), surface)
+      assert.ok(ratio >= 4.5, `${name}: secondary text on ${surface} is ${ratio.toFixed(2)}`)
+    }
+  }
+  assert.ok(contrast(palettes["tokyo-night"].muted, palettes["tokyo-night"].bg) < 4.5, "the muted token is the unreadable one this change removes")
+})
+
+test("CVE links and the KEV badge clear 4.5:1 on light themes because their text is the foreground", () => {
+  for (const [name, p] of Object.entries(PALETTES)) {
+    const badge = over(p.red, p.bg, M.BADGE_TINT)
+    assert.ok(contrast(p.fg, p.bg) >= 4.5, `${name}: link text is ${contrast(p.fg, p.bg).toFixed(2)}`)
+    assert.ok(contrast(p.fg, badge) >= 4.5, `${name}: KEV badge text is ${contrast(p.fg, badge).toFixed(2)}`)
+  }
+  const dawn = PALETTES["rose-pine-dawn"]
+  assert.ok(contrast(dawn.accent, dawn.bg) < 4.5, "accent link text is what failed on Rosé Pine Dawn")
+  assert.ok(contrast(dawn.red, over(dawn.red, dawn.bg, M.BADGE_TINT)) < 4.5, "red badge text is what failed on Rosé Pine Dawn")
+})
+
+test("filterCounts gives a live count for every board tab, and All includes snoozed rows", () => {
+  const findings = [
+    finding({ id: "a", level: "urgent" }),
+    finding({ id: "b", level: "urgent" }),
+    finding({ id: "c", level: "warning" }),
+    finding({ id: "d", level: "quiet" }),
+    finding({ id: "e", level: "urgent", snoozed: true }),
+    null,
+  ]
+  assert.deepEqual(M.filterCounts(findings), { all: 5, urgent: 2, warning: 1, quiet: 1, snoozed: 1 })
+  assert.deepEqual(M.filterCounts([]), { all: 0, urgent: 0, warning: 0, quiet: 0, snoozed: 0 })
+  for (const key of ["urgent", "warning", "quiet", "snoozed"]) {
+    assert.equal(M.filterCounts(findings)[key], M.boardFindings(findings, key, "").length, key)
+  }
+})
+
+test("postureRows shows kernel, reboot and firewall even when everything is healthy", () => {
+  const doc = document([], { posture: { kernel: { running: "6.9.3-arch1-1", newest: null }, firewall: { state: "active", policy: "DROP" } } })
+  const rows = M.postureRows(doc, t)
+  assert.deepEqual(rows.map((r) => r.key), ["kernel", "reboot", "firewall"])
+  assert.equal(rows[0].value, "6.9.3-arch1-1")
+  assert.equal(rows[1].value, en["posture.reboot.none"])
+  assert.equal(rows[2].tone, "ok")
+  assert.match(rows[2].value, /DROP/)
+})
+
+test("postureRows flags a pending reboot and an off firewall, and says not checked when a check is off", () => {
+  const pending = M.postureRows(document([], { posture: { kernel: { running: "6.9.2-arch1-1", newest: "6.9.3-arch1-1" }, firewall: { state: "inactive", policy: null } } }), t)
+  assert.equal(pending[1].tone, "urgent")
+  assert.match(pending[1].value, /6\.9\.3-arch1-1/)
+  assert.equal(pending[2].tone, "warning")
+  const off = M.postureRows(document([], { posture: { kernel: null, firewall: null } }), t)
+  assert.deepEqual(off.map((r) => r.tone), ["muted", "muted", "muted"])
+  const older = M.postureRows(document([]), t)
+  assert.equal(older[0].value, en["posture.off"])
+})
+
+test("typeText turns each known Arch advisory type into a plain sentence and falls back cleanly", () => {
+  assert.equal(M.typeText("denial of service", t), en["cve.type.denial-of-service"])
+  assert.equal(M.typeText("Arbitrary Code Execution", t), en["cve.type.arbitrary-code-execution"])
+  assert.equal(M.typeText("unknown", t), en["cve.type.unknown"])
+  assert.equal(M.typeText("", t), en["cve.type.unknown"])
+  assert.equal(M.typeText(null, t), en["cve.type.unknown"])
+  assert.equal(M.typeText("new kind of flaw", t), "Advisory type: new kind of flaw.")
+})
+
+test("cveLinks adds type, advisory, fix and description per CVE and keeps link validation", () => {
+  const links = M.cveLinks(finding({
+    cves: ["CVE-2026-1234", "CVE-2026-5678"],
+    cveDetails: [
+      { id: "CVE-2026-1234", type: "denial of service", advisory: "ASA-202601-1", fixed: "3.4.1-1", status: "Vulnerable" },
+    ],
+  }), t)
+  assert.equal(links.length, 2)
+  assert.equal(links[0].advisory, "ASA-202601-1")
+  assert.equal(links[0].fixed, "3.4.1-1")
+  assert.equal(links[0].description, en["cve.type.denial-of-service"])
+  assert.equal(links[1].type, "unknown")
+  assert.equal(links[1].advisory, "")
+  assert.equal(links[1].fixed, null)
+  assert.equal(links[1].description, en["cve.type.unknown"])
+})
+
+// ---- evidence: local paths and safe opening
+
+test("isLocalPath accepts absolute paths and refuses relative, traversal and control-character paths", () => {
+  assert.equal(M.isLocalPath("/usr/lib/libssl.so.3"), true)
+  for (const bad of ["usr/lib", "/usr/../etc/shadow", "/etc/x\n/etc/y", "/etc/a\u0000b", "", null, 7, undefined]) {
+    assert.equal(M.isLocalPath(bad), false, JSON.stringify(bad))
+  }
+})
+
+test("openTarget opens a folder or a text file, and never a program", () => {
+  assert.deepEqual(M.openTarget({ openPath: "/usr/lib", openKind: "folder" }),
+    { kind: "folder", path: "/usr/lib", url: "file:///usr/lib" })
+  assert.deepEqual(M.openTarget({ openPath: "/etc/ufw/ufw.conf", openKind: "file" }),
+    { kind: "file", path: "/etc/ufw/ufw.conf", url: "file:///etc/ufw/ufw.conf" })
+  assert.equal(M.openTarget({ openPath: "/usr/bin/sshd", openKind: "file" }), null)
+  assert.equal(M.openTarget({ openPath: "/usr/bin/sshd", openKind: "program" }), null)
+  assert.equal(M.openTarget({ openPath: "/usr/../etc", openKind: "folder" }), null)
+  assert.equal(M.openTarget({ openPath: null, openKind: null }), null)
+  assert.equal(M.openTarget(null), null)
+})
+
+test("openTarget refuses a program the document mislabels as a folder, and any path inside a program folder", () => {
+  for (const openPath of ["/usr/bin/bash", "/bin/sh", "/usr/local/bin/tool", "/usr/libexec/helper", "//usr//bin/bash"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "folder" }), null, openPath)
+    assert.equal(M.openTarget({ openPath, openKind: "file" }), null, openPath)
+  }
+  assert.deepEqual(M.openTarget({ openPath: "/usr/bin", openKind: "folder" }),
+    { kind: "folder", path: "/usr/bin", url: "file:///usr/bin" })
+})
+
+test("openTarget collapses repeated slashes, so //proc, //sys and //dev cannot slip through", () => {
+  for (const openPath of ["//proc/version", "///proc/1/maps", "/./proc/version", "//sys/kernel", "//dev/sda", "//proc"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "file" }), null, openPath)
+    assert.equal(M.openTarget({ openPath, openKind: "folder" }), null, openPath)
+  }
+  assert.deepEqual(M.openTarget({ openPath: "//etc//ufw/./ufw.conf", openKind: "file" }),
+    { kind: "file", path: "/etc/ufw/ufw.conf", url: "file:///etc/ufw/ufw.conf" })
+})
+
+test("openTarget never hands xdg-open a /proc file, a launcher, a library or a device", () => {
+  for (const openPath of ["/proc/version", "/usr/share/applications/x.desktop", "/etc/xdg/autostart/x.desktop",
+    "/usr/lib/libssl.so.3", "/usr/lib/libz.so", "/sys/kernel/notes.txt", "/dev/sda"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "file" }), null, openPath)
+  }
+  for (const openPath of ["/proc", "/proc/1", "/sys/kernel", "/dev"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "folder" }), null, openPath)
+  }
+  assert.ok(M.openTarget({ openPath: "/etc/systemd/system/x.socket", openKind: "file" }))
+})
+
+test("safeUrl never lets a file or other scheme through, so only the two trackers open in a browser", () => {
+  assert.equal(M.safeUrl("file:///etc/passwd"), "")
+  assert.equal(M.safeUrl("https://security.archlinux.org.evil/CVE-2026-1234"), "")
+})
+
+test("reachDetail says root processes were not visible instead of implying nothing loads the package", () => {
+  const hidden = M.reachDetail(finding({ kind: "cve-package", loaded: false, hiddenProcesses: 40 }), t)
+  assert.ok(hidden.some((line) => /not visible without root/.test(line)), hidden.join(" | "))
+  assert.ok(!hidden.includes(en["detail.installed"]))
+  const seen = M.reachDetail(finding({ kind: "cve-package", loaded: false, hiddenProcesses: 0 }), t)
+  assert.ok(seen.includes(en["detail.installed"]))
+  const socket = M.reachDetail(finding({ kind: "exposure-listener", params: { processes: [] } }), t)
+  assert.ok(socket.some((line) => /not visible without root/.test(line)), socket.join(" | "))
+  assert.match(en["row.noprocess"], /not visible without root/)
+})
+
+test("barHeadline is one line: the alert count, the coverage gap, or the all-clear", () => {
+  const alert = { urgent: 2, warning: 1, quiet: 4, snoozed: 0, barVisible: true }
+  assert.equal(M.barHeadline(alert, [], t), "2 urgent, 1 warning")
+  const clean = { urgent: 0, warning: 0, quiet: 0, snoozed: 0, barVisible: false }
+  const gap = [finding({ id: "g", kind: "tool-arch-audit-missing" })]
+  assert.equal(M.barHeadline(clean, gap, t), M.coverageLine(gap, t))
+  assert.equal(M.barHeadline(clean, [], t), M.quietSummary(clean, t))
+  assert.equal(M.barHeadline(null, [], t), "")
+})
+
+test("fileUrl encodes each path segment so a name cannot change the target", () => {
+  assert.equal(M.fileUrl("/home/a b/c#d?e.conf"), "file:///home/a%20b/c%23d%3Fe.conf")
+  assert.equal(M.fileUrl("relative/path"), "")
+})
+
+test("evidencePaths keeps only valid local paths, without duplicates, at most five", () => {
+  const paths = ["/usr/bin/a", "/usr/bin/a", "../bad", "/usr/bin/b", "/usr/bin/c", "/usr/bin/d", "/usr/bin/e", "/usr/bin/f"]
+  assert.deepEqual(M.evidencePaths({ paths }), ["/usr/bin/a", "/usr/bin/b", "/usr/bin/c", "/usr/bin/d", "/usr/bin/e"])
+  assert.deepEqual(M.evidencePaths({}), [])
+})
+
+test("evidencePaths and copyablePath never list or copy a /proc, /sys or /dev path", () => {
+  const evidence = { openPath: "/proc/version", openKind: "file", paths: ["/proc/version", "//proc/version", "/sys/kernel", "//dev/sda", "/usr/lib/libssl.so.3"] }
+  assert.deepEqual(M.evidencePaths(evidence), ["/usr/lib/libssl.so.3"])
+  assert.equal(M.copyablePath(evidence), "/usr/lib/libssl.so.3")
+  assert.equal(M.copyablePath({ openPath: null, paths: ["/proc/version"] }), "")
+})
+
+test("proofLines splits the snippet into lines and caps it", () => {
+  assert.deepEqual(M.proofLines({ proof: "ENABLED=no\nDEFAULT_INPUT_POLICY=\"DROP\"" }), ["ENABLED=no", 'DEFAULT_INPUT_POLICY="DROP"'])
+  assert.deepEqual(M.proofLines({ proof: "" }), [])
+  assert.equal(M.proofLines({ proof: "1\n2\n3\n4\n5\n6\n7\n8" }).length, 6)
+})
+
+test("copyablePath prefers the open target, then the first valid path, and is empty when neither exists", () => {
+  assert.equal(M.copyablePath({ openPath: "/usr/lib", openKind: "folder", paths: ["/usr/lib/libssl.so"] }), "/usr/lib")
+  assert.equal(M.copyablePath({ openPath: null, paths: ["/usr/bin/x"] }), "/usr/bin/x")
+  assert.equal(M.copyablePath({ openPath: null, paths: [] }), "")
+})
+
+// ---- recommended fix
+
+test("fixPlan gives every finding kind non-empty guidance, even with no command", () => {
+  const kinds = [
+    finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "no-arch-fix" } }),
+    finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified" } }),
+    finding({ kind: "kernel-reboot", params: { newest: "6.9.3-arch1-1" }, fix: "systemctl reboot" }),
+    finding({ kind: "firewall-off", params: { state: "inactive" }, fix: "sudo ufw enable" }),
+    finding({ kind: "firewall-off", params: { state: "missing" }, fix: "sudo pacman -Syu --needed ufw && sudo ufw enable" }),
+    finding({ kind: "exposure-listener", blocked: false, params: { port: 22, last: 22 }, fix: "sudo ufw enable" }),
+    finding({ kind: "exposure-listener", blocked: true, params: { port: 22, last: 22 }, fix: null }),
+    finding({ kind: "exposure-docker", params: { port: 3001, last: 3001, containers: ["api"] }, fix: "docker port api" }),
+    finding({ kind: "tool-arch-audit-missing", fix: "sudo pacman -Syu --needed arch-audit" }),
+    finding({ kind: "tool-kev-stale" }),
+  ]
+  for (const f of kinds) {
+    const plan = M.fixPlan(f, t)
+    assert.ok(plan.guidance.length > 0, f.kind)
+    assert.ok(!plan.guidance.includes("%"), `${f.kind} left a placeholder: ${plan.guidance}`)
+  }
+})
+
+test("fixPlan says a fix is available now on the mirror and recommends omarchy update", () => {
+  const available = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fix: "omarchy update",
+    fixCheck: { state: "available", mirrorVersion: "3.4.2-1", reason: null },
+  }), t)
+  assert.equal(available.command, "omarchy update")
+  assert.match(available.guidance, /3\.4\.2-1/)
+  assert.match(available.guidance, /sudo pacman -Syu/)
+  assert.doesNotMatch(available.guidance, /pacman -S /)
+
+  const notInRepos = M.fixPlan(finding({ kind: "cve-package", params: { package: "tool" }, fix: null, fixCheck: { state: "not-in-repos" } }), t)
+  assert.equal(notInRepos.command, "")
+  assert.match(notInRepos.guidance, /AUR/)
+})
+
+test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not check", () => {
+  const behind = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "omarchy update",
+    fixCheck: { state: "pending", mirrorVersion: "3.4.0-2", reason: null },
+  }), t)
+  assert.match(behind.guidance, /3\.4\.1-1/)
+  assert.match(behind.guidance, /3\.4\.0-2/)
+  assert.match(behind.guidance, /not on your mirror yet/)
+  const none = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fixCheck: { state: "pending", mirrorVersion: null, reason: null },
+  }), t)
+  assert.match(none.guidance, /not on your mirror yet/)
+  const offline = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified", reason: "failed" } }), t)
+  assert.match(offline.guidance, /could not reach your mirror/)
+  const missing = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified", reason: "missing" } }), t)
+  assert.match(missing.guidance, /pacman-contrib/)
+})
+
+test("every upgrade guidance names omarchy update with the sudo pacman -Syu fallback, never a partial upgrade", () => {
+  for (const key of ["fix.cve.available", "fix.cve.partial", "fix.cve.partial-pending", "fix.cve.pending", "fix.cve.pending.behind", "fix.cve.unverified", "fix.cve.unverified.missing"]) {
+    assert.match(en[key], /omarchy update/, key)
+    assert.match(en[key], /sudo pacman -Syu/, key)
+    assert.doesNotMatch(en[key], /pacman -S |pacman -Sy\b/, key)
+  }
+})
+
+test("fixPlan says a finding from an older scan is not checked yet, not that the mirror was unreachable", () => {
+  for (const fixCheck of [undefined, null]) {
+    const legacy = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "sudo pacman -Syu", fixCheck }), t)
+    assert.equal(legacy.guidance, en["fix.cve.unchecked"])
+    assert.match(legacy.guidance, /run a scan/i)
+    assert.doesNotMatch(legacy.guidance, /could not reach/)
+  }
+})
+
+test("fixPlan never says Arch has no fix for the rest when a newer fix is only missing from the mirror", () => {
+  const behind = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.3-1", fix: "omarchy update",
+    fixCheck: { state: "partial-pending", mirrorVersion: "3.4.1-1", fixedVersion: "3.4.3-1", reason: null },
+  }), t)
+  assert.equal(behind.command, "omarchy update")
+  assert.match(behind.guidance, /Your mirror has 3\.4\.1-1/)
+  assert.match(behind.guidance, /Arch fixed the rest in 3\.4\.3-1/)
+  assert.match(behind.guidance, /not on your mirror yet/)
+  assert.doesNotMatch(behind.guidance, /no (released )?fix/)
+})
+
+test("fixPlan keeps the upgrade when one advisory has a fix and another does not", () => {
+  const partial = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",
+    fixCheck: { state: "partial", mirrorVersion: "3.4.1-1", fixedVersion: "3.4.1-1", reason: null },
+  }), t)
+  assert.equal(partial.command, "omarchy update")
+  assert.match(partial.guidance, /3\.4\.1-1/)
+  assert.match(partial.guidance, /some of these CVEs/)
+  assert.match(partial.guidance, /sudo pacman -Syu/)
+  assert.doesNotMatch(partial.guidance, /no fixed version of/)
+  assert.match(partial.guidance, /no released fix yet for the rest/)
+  const pending = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",
+    fixCheck: { state: "pending", mirrorVersion: null, fixedVersion: "3.4.1-1", reason: null },
+  }), t)
+  assert.match(pending.guidance, /Arch fixed this in 3\.4\.1-1/)
+})
+
+test("rowContext names the version, CVE count, port and state instead of the severity word", () => {
+  assert.equal(M.rowContext(finding({ kind: "cve-package", installed: "3.4.0-1", cves: ["CVE-2026-0001", "AVG-1", "CVE-2026-0002"] }), t),
+    "Installed 3.4.0-1 · CVEs: 2")
+  assert.equal(M.rowContext(finding({ kind: "kernel-reboot", params: { running: "6.9.2", newest: "6.9.3" } }), t),
+    "Running 6.9.2 · newer 6.9.3")
+  assert.equal(M.rowContext(finding({ kind: "firewall-off", params: { state: "inactive" } }), t), en["row.firewall.off"])
+  assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: ["sshd"] } }), t),
+    "TCP 0.0.0.0 · sshd")
+  assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: [] } }), t),
+    "TCP 0.0.0.0 · process not visible without root")
+  assert.equal(M.rowContext(finding({ kind: "tool-kev-stale" }), t), "")
+})
+
+test("rowSubtitle joins Snoozed and the context with a separator only when both are there", () => {
+  const snoozed = en["section.snoozed"]
+  assert.equal(M.rowSubtitle(finding({ kind: "tool-kev-stale", snoozed: true }), t), snoozed)
+  assert.equal(M.rowSubtitle(finding({ kind: "kernel-reboot", snoozed: true, params: { running: "6.9.2", newest: "6.9.3" } }), t),
+    snoozed + " · Running 6.9.2 · newer 6.9.3")
+  assert.equal(M.rowSubtitle(finding({ kind: "kernel-reboot", params: { running: "6.9.2", newest: "6.9.3" } }), t), "Running 6.9.2 · newer 6.9.3")
+  assert.equal(M.rowSubtitle(finding({ kind: "tool-kev-stale" }), t), "")
+})
+
+test("versionLine and mirrorLine say what is installed, fixed, and on your mirror now", () => {
+  const f = finding({ installed: "3.4.0-1", fixed: "3.4.1-1", fixCheck: { state: "available", mirrorVersion: "3.4.2-1" } })
+  assert.equal(M.versionLine(f, t), "Installed 3.4.0-1, fixed in 3.4.1-1")
+  assert.equal(M.mirrorLine(f, t), "On your mirror now: 3.4.2-1")
+  assert.equal(M.mirrorLine(finding({ fixCheck: { state: "unverified", mirrorVersion: null } }), t), "")
 })

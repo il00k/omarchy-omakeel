@@ -7,16 +7,17 @@ OmaKeel needs Omarchy 4.6.1 or later. Its scanner uses only the Python 3 standar
 | Needed for | Package | Required? |
 | --- | --- | --- |
 | Running the scanner | `python3`, `pacman` (in Arch) | Yes |
+| Checking fixes against your mirror | `checkupdates` (part of `pacman-contrib`, which needs `fakeroot`) | Recommended. Without it, the board says the fix could not be verified |
 | Listening ports | `ss` (part of `iproute2`) | Recommended |
 | Package vulnerabilities | `arch-audit` | Optional. Without it, OmaKeel shows a quiet hint and still runs the other checks |
 | Firewall state | `ufw` | Optional. Without it, OmaKeel reports the firewall as not installed |
 | Docker ports | `docker` (your user must reach the daemon) | Optional |
 | Copy-to-clipboard for fixes | `wl-clipboard` (`wl-copy`) | Optional |
 
-Install the optional package checker with:
+Install the optional package checker and the mirror check with:
 
 ```bash
-sudo pacman -S --needed arch-audit
+sudo pacman -Syu --needed arch-audit pacman-contrib
 ```
 
 OmaKeel never runs this for you.
@@ -37,7 +38,7 @@ omarchy plugin validate .
 
 ## First scan
 
-On first run there is no scan yet, so the widget starts one automatically. The bar icon stays hidden until a scan finds something urgent or a warning, unless you turn on [Always show icon in bar](../README.md#settings).
+On first run there is no scan yet, so the widget starts one automatically. The bar icon stays hidden while a scan is all clear. It appears when a scan finds something urgent or a warning, and it shows a neutral **?** when a check could not run, for example when `arch-audit` is missing or CISA's KEV list is unavailable. To keep it up while all clear, turn on [Always show icon in bar](../README.md#settings).
 
 To scan on demand:
 

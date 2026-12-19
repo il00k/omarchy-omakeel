@@ -11,6 +11,8 @@ On the review board, with the finding selected:
 
 Only these two durations exist, on purpose. A finding you keep acknowledging is one you should fix or accept in writing.
 
+The **Snoozed** tile in the board header and the count on the **Snoozed** tab show how many findings are hidden this way.
+
 From a terminal:
 
 ```bash

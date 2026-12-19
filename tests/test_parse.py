@@ -1,6 +1,9 @@
 """Boundary parsers: text in, plain values out. Each case comes from a real output shape."""
 
 import json
+import random
+import shutil
+import subprocess
 import unittest
 
 import support  # noqa: F401  (sets the import path)
@@ -66,7 +69,10 @@ class DockerPsParsingTests(unittest.TestCase):
 
     def test_a_range_wider_than_the_expansion_limit_is_kept_as_one_range(self):
         wide = parse.parse_docker_ps("game\t0.0.0.0:30000-40000->30000-40000/udp\n")
-        self.assertEqual(wide, [{"container": "game", "proto": "udp", "address": "0.0.0.0", "port": 30000, "last": 40000}])
+        self.assertEqual(wide, [{
+            "container": "game", "proto": "udp", "address": "0.0.0.0", "port": 30000, "last": 40000,
+            "mapping": "0.0.0.0:30000-40000->30000-40000/udp",
+        }])
 
     def test_empty_output_means_nothing_published(self):
         self.assertEqual(parse.parse_docker_ps(""), [])
@@ -128,6 +134,32 @@ class VersionOrderingTests(unittest.TestCase):
     def test_an_older_kernel_is_older(self):
         self.assertEqual(parse.vercmp("6.9.2-arch1-1", "6.9.3-arch1-1"), -1)
 
+    # Each expected value is what pacman's stock `vercmp` printed for the pair.
+    STOCK = [
+        ("1:2.0-1", "2.1-1", 1), ("2.0-1", "1:1.0-1", -1), ("1.0-2", "1.0-10", -1),
+        ("1.0a-1", "1.0-1", -1), ("1.0rc1-1", "1.0-1", -1), ("1.0.1-1", "1.0-1", 1),
+        ("3.5.4-1", "3.5.4-1.1", -1), ("2:1-1", "1:9-1", 1), ("1.0+2-1", "1.0.2-1", 0),
+        ("6.18.2.arch1-1", "6.18.10.arch1-1", -1), ("1.0-1", "1.0", 0), ("0:1.0-1", "1.0-1", 0),
+        (":1.0-1", "1.0-1", 0), ("1.0_1", "1.0.1", 0), ("1.0..1", "1.0.1", 1), ("1.0a", "1.0b", -1),
+        ("a", "1", -1), ("1.0", "1.0a", 1), ("3.4.2-1", "3.4.1-1", 1), ("1:1.3.1-1", "1.3.2-1", 1),
+    ]
+
+    def test_epochs_releases_and_separators_order_as_pacman_does(self):
+        for left, right, expected in self.STOCK:
+            self.assertEqual(parse.vercmp(left, right), expected, (left, right))
+            self.assertEqual(parse.vercmp(right, left), -expected, (right, left))
+
+    @unittest.skipUnless(shutil.which("vercmp"), "pacman's vercmp is not installed")
+    def test_it_agrees_with_the_stock_vercmp_binary(self):
+        atoms = ["0", "1", "2", "10", "01", "a", "rc", ".", "..", "+", "_", "-", ":", "1:"]
+        rng = random.Random(7)
+        for _ in range(300):
+            left = "".join(rng.choice(atoms) for _ in range(rng.randint(0, 6)))
+            right = "".join(rng.choice(atoms) for _ in range(rng.randint(0, 6)))
+            out = subprocess.run(["vercmp", left, right], capture_output=True, text=True, check=True).stdout
+            stock = int(out)
+            self.assertEqual(parse.vercmp(left, right), (stock > 0) - (stock < 0), (left, right))
+
 
 class PacmanParsingTests(unittest.TestCase):
     def test_installed_versions_map_each_name(self):
@@ -160,6 +192,44 @@ class UfwConfigTests(unittest.TestCase):
 
     def test_comments_are_ignored(self):
         self.assertIsNone(parse.parse_ufw_value("# ENABLED=yes\n", "ENABLED"))
+
+    def test_the_raw_line_is_quoted_exactly_as_written(self):
+        self.assertEqual(parse.config_line('# x\nENABLED=no\n', "ENABLED"), "ENABLED=no")
+        self.assertEqual(parse.config_line('DEFAULT_INPUT_POLICY="DROP"\n', "DEFAULT_INPUT_POLICY"), 'DEFAULT_INPUT_POLICY="DROP"')
+        self.assertIsNone(parse.config_line("# ENABLED=yes\n", "ENABLED"))
+
+
+class AdvisoryTypeTests(unittest.TestCase):
+    def test_the_advisory_type_is_kept_as_arch_audit_prints_it(self):
+        raw = '[{"name": "AVG-2901", "packages": ["pam"], "status": "Vulnerable", "type": "arbitrary filesystem access", "severity": "High", "fixed": null, "issues": ["CVE-2025-6020"]}]'
+        self.assertEqual(parse.parse_arch_audit(raw)[0]["type"], "arbitrary filesystem access")
+
+    def test_a_missing_or_blank_type_falls_back_to_unknown(self):
+        raw = ('[{"name": "A", "packages": ["x"], "severity": "Low", "issues": ["CVE-2026-0001"]},'
+               ' {"name": "B", "packages": ["y"], "type": "  ", "severity": "Low", "issues": []}]')
+        self.assertEqual([a["type"] for a in parse.parse_arch_audit(raw)], ["unknown", "unknown"])
+
+    def test_the_fixture_type_is_carried_through(self):
+        types = {a["name"]: a["type"] for a in parse.parse_arch_audit(fixture("arch-audit.json"))}
+        self.assertEqual(types["ASA-202601-1"], "Denial of Service")
+
+
+class CheckupdatesParsingTests(unittest.TestCase):
+    def test_each_line_gives_the_package_and_its_new_version(self):
+        text = "openssl 3.4.0-1 -> 3.4.2-1\nzlib 1:1.3-1 -> 1:1.4-1\n"
+        self.assertEqual(parse.parse_checkupdates(text), {"openssl": "3.4.2-1", "zlib": "1:1.4-1"})
+
+    def test_malformed_lines_and_invalid_names_are_skipped(self):
+        self.assertEqual(parse.parse_checkupdates("==> ERROR: Cannot fetch updates\n../etc 1 -> 2\n"), {})
+
+    def test_foreign_package_names_are_read_one_per_line(self):
+        self.assertEqual(parse.parse_names("yay-bin\n\n../x\nlibfoo\n"), {"yay-bin", "libfoo"})
+
+class ListenerLineTests(unittest.TestCase):
+    def test_each_listener_keeps_the_ss_line_it_came_from(self):
+        listeners = parse.parse_ss(fixture("ss.txt"))
+        self.assertTrue(all(item["line"] for item in listeners))
+        self.assertTrue(any(item["line"].startswith("tcp") for item in listeners))
 
 
 if __name__ == "__main__":

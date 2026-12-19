@@ -2,6 +2,11 @@
 
 Pure functions: facts in, findings out. The collector gathers facts; nothing
 here reads the system, so each rule can be checked against a table of inputs.
+
+Each finding has top-level fields the board reads: cveDetails (one entry per
+CVE id), fixCheck (whether your mirror has the fix right now), and
+evidence (local paths and a proof snippet). They sit beside the fingerprinted
+fields, never inside params, so a new field never wakes a snooze.
 """
 
 from __future__ import annotations
@@ -9,6 +14,8 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import posixpath
+import re
 from functools import cmp_to_key
 
 from . import snooze
@@ -25,6 +32,23 @@ DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True}
 SCHEMA = 1
+
+# The one command OmaKeel suggests for a package fix: a full system upgrade,
+# never a partial `pacman -S <pkg>`. The board names `sudo pacman -Syu` as the
+# fallback outside Omarchy. OmaKeel never runs either.
+UPDATE_COMMAND = "omarchy update"
+
+MAX_EVIDENCE_PATHS = 5
+MAX_PROOF_LINES = 6
+MAX_PROOF_LINE_CHARS = 240
+MAX_PATH_CHARS = 4096
+# Files a text editor can open. Anything else opens its folder instead, so a
+# program is never launched from the board.
+TEXT_SUFFIXES = (
+    ".conf", ".cfg", ".ini", ".json", ".toml", ".yaml", ".yml", ".txt", ".md",
+    ".rules", ".list", ".env", ".service", ".socket", ".timer", ".hook",
+)
+CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
 def normalize_config(raw):
@@ -81,6 +105,221 @@ def kernel_status(running, entries):
     return {"running": running, "newest": max(newer, key=cmp_to_key(vercmp))}
 
 
+def is_local_path(value):
+    """An absolute path with no NUL, no newline and no '..' segment, short enough to show."""
+    return (
+        isinstance(value, str)
+        and value.startswith("/")
+        and len(value) <= MAX_PATH_CHARS
+        and "\x00" not in value
+        and "\n" not in value
+        and ".." not in value.split("/")
+    )
+
+
+def canonical(path):
+    """path with repeated slashes and '.' segments collapsed, so '//proc' is '/proc'."""
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def in_kernel_tree(path):
+    """True under /proc, /sys or /dev. Such a path is never listed, copied or opened."""
+    path = canonical(path)
+    return any(path == tree or path.startswith(tree + "/") for tree in CLOSED_TREES)
+
+
+def is_closed_path(path):
+    """True for a path the board never opens, whatever the scan says.
+
+    Kernel and device trees, desktop launchers (xdg-open runs them) and shared
+    libraries. Launchers and libraries may still be listed as evidence.
+    """
+    name = posixpath.basename(path).lower()
+    return in_kernel_tree(path) or name.endswith(".desktop") or re.search(r"\.so(\.|$)", name) is not None
+
+
+def is_text_name(path):
+    """True for a config or text file name. Libraries, launchers and /proc never qualify.
+
+    The scanner also requires a regular, non-executable file (collect.judge).
+    """
+    if is_closed_path(path):
+        return False
+    return path.startswith("/etc/") or posixpath.basename(path).lower().endswith(TEXT_SUFFIXES)
+
+
+def empty_evidence():
+    return {"paths": [], "openPath": None, "openKind": None, "proof": ""}
+
+
+def _proof(lines, verdict=None):
+    """The proof snippet, capped at MAX_PROOF_LINES. verdict always survives the cap, last."""
+    room = MAX_PROOF_LINES - (1 if verdict else 0)
+    kept = [line[:MAX_PROOF_LINE_CHARS] for line in lines if line][:room]
+    if verdict:
+        kept.append(verdict[:MAX_PROOF_LINE_CHARS])
+    return "\n".join(kept)
+
+
+def _evidence(facts, candidates, proof_lines, verdict=None):
+    """The paths OmaKeel saw on disk, and the one best path to open.
+
+    candidates come in preference order. A candidate counts only when the
+    scanner confirmed it exists (facts['fs']) and it is outside /proc, /sys and /dev. openPath is the first text file,
+    or the first folder. A program file opens its containing folder instead.
+    """
+    kinds = facts.get("fs") or {}
+    real = facts.get("real") or {}
+    seen = []
+    for path in candidates:
+        if not is_local_path(path) or not kinds.get(path) or path in seen:
+            continue
+        if in_kernel_tree(path) or in_kernel_tree(real.get(path, path)):
+            continue
+        seen.append(path)
+    open_path = None
+    open_kind = None
+    for path in seen:
+        target = real.get(path, path)
+        if not is_local_path(target):
+            continue
+        if kinds[path] == "dir":
+            open_path, open_kind = target, "folder"
+        elif kinds[path] == "text":
+            open_path, open_kind = target, "file"
+        elif kinds.get(posixpath.dirname(target)) == "dir":
+            open_path, open_kind = posixpath.dirname(target), "folder"
+        if open_path is not None:
+            break
+    return {
+        "paths": seen[:MAX_EVIDENCE_PATHS],
+        "openPath": open_path,
+        "openKind": open_kind,
+        "proof": _proof(proof_lines, verdict),
+    }
+
+
+def _check(state, mirror_version=None, fixed_version=None, reason=None):
+    return {"state": state, "mirrorVersion": mirror_version, "fixedVersion": fixed_version, "reason": reason}
+
+
+def fix_check(fixes, mirror, foreign, package):
+    """Whether your configured mirror has the advisories' fixes right now.
+
+    fixes has one (fixed version or None, in Testing) pair per advisory on the
+    package. mirror is what stock `checkupdates` reported (see
+    collect.mirror_updates), foreign the packages no repository provides. The
+    state says what the board can tell the user:
+      available        the mirror has an update at or past every advisory's fix
+      partial          the mirror's update fixes some advisories; the rest have no released fix
+      partial-pending  the mirror's update fixes some advisories; Arch has a newer fix
+                       for the rest that your mirror does not have yet
+      pending          Arch lists a fix, but your mirror does not have it yet
+      unverified       the mirror could not be checked (offline, or no checkupdates)
+      no-arch-fix      no advisory has a fix outside Testing, and the mirror has none
+      not-in-repos     no repository provides the package (AUR, local build)
+    fixedVersion is the fix the state is about: the newest fix the mirror has
+    for available and partial, else the newest released fix Arch lists.
+    """
+    update = mirror["updates"].get(package)
+    known = [fixed for fixed, _ in fixes if fixed]
+    stable = [fixed for fixed, testing in fixes if fixed and not testing]
+    newest = (lambda versions: max(versions, key=cmp_to_key(vercmp)))
+    if not known:
+        return _check("no-arch-fix", update)
+    if package in foreign:
+        return _check("not-in-repos")
+    if mirror["state"] != "ok":
+        if not stable:
+            return _check("no-arch-fix", update)
+        return _check("unverified", None, newest(stable), "missing" if mirror["state"] == "missing" else "failed")
+    covered = [fixed for fixed in known if update is not None and vercmp(update, fixed) >= 0]
+    behind = [fixed for fixed in stable if update is None or vercmp(update, fixed) < 0]
+    if covered and len(covered) == len(fixes):
+        return _check("available", update, newest(covered))
+    if covered and behind:
+        return _check("partial-pending", update, newest(behind))
+    if covered:
+        return _check("partial", update, newest(covered))
+    if stable:
+        return _check("pending", update, newest(stable))
+    return _check("no-arch-fix", update)
+
+
+def cve_fix(check):
+    """The command for a package fix, or None when an upgrade cannot install one."""
+    return UPDATE_COMMAND if check["state"] in ("available", "partial", "partial-pending", "pending", "unverified") else None
+
+
+def _check_line(package, check, mirror):
+    state = check["state"]
+    version = check["mirrorVersion"]
+    needed = check["fixedVersion"]
+    if state == "no-arch-fix":
+        return "arch-audit: no fixed version yet"
+    if state == "not-in-repos":
+        return f"pacman -Qm: {package} comes from no configured repository"
+    if state == "unverified":
+        if check["reason"] == "missing":
+            return "checkupdates: not installed (pacman-contrib)"
+        return f"checkupdates: {mirror.get('error') or 'could not reach your mirror'}"
+    if state == "available":
+        return f"checkupdates: {package} -> {version} on your mirror"
+    if state == "partial":
+        return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest have no released fix"
+    if state == "partial-pending":
+        return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest need {needed}"
+    if version is not None:
+        return f"checkupdates: {package} -> {version} on your mirror, fix needs {needed}"
+    return f"checkupdates: no update for {package} on your mirror yet, fix needs {needed}"
+
+
+def _cve_evidence(facts, package, installed, advisories, loaded_paths, check):
+    files = (facts.get("files") or {}).get(package, [])
+    proof = [f"pacman -Q: {package} {installed}" if installed else f"pacman -Q: {package} is not installed"]
+    seen = []
+    for advisory in sorted(advisories, key=lambda item: item["name"]):
+        if advisory["name"] in seen or len(seen) == 3:
+            continue
+        seen.append(advisory["name"])
+        line = f"arch-audit: {advisory['name']} {advisory['severity']}, {advisory['status']}"
+        if advisory["fixed"]:
+            line += f", fixed in {advisory['fixed']}"
+        proof.append(line)
+    if loaded_paths:
+        proof += [f"mapped: {path}" for path in loaded_paths[:2]]
+    else:
+        hidden = facts.get("hidden_processes") or 0
+        if hidden:
+            proof.append(f"mapped: none of your processes load this package; {hidden} processes are not visible without root")
+        else:
+            proof.append("mapped: no running program loads this package")
+    verdict = _check_line(package, check, facts.get("mirror") or {})
+    return _evidence(facts, list(loaded_paths) + list(files), proof, verdict)
+
+
+def _kernel_evidence(facts, status):
+    lines = [f"running kernel: {status['running']}"]
+    if status["newest"]:
+        lines.append(f"newest installed: {status['newest']}")
+    return _evidence(facts, [status.get("dir")], lines)
+
+
+def _firewall_evidence(facts, firewall):
+    state = firewall["state"]
+    if state == "missing":
+        lines = [f"{firewall.get('confPath') or '/etc/ufw/ufw.conf'}: not found, ufw is not installed"]
+    elif state == "unknown":
+        lines = ["ufw configuration could not be read"]
+    else:
+        fallback = "ENABLED=yes" if state == "active" else "ENABLED=no"
+        lines = [firewall.get("enabledLine") or fallback]
+        if firewall.get("policyLine"):
+            lines.append(firewall["policyLine"])
+    candidates = [firewall.get("confPath"), firewall.get("defaultPath")]
+    return _evidence(facts, candidates, lines)
+
+
 def _fingerprint(finding):
     """Short hash of what makes this the same finding a snooze was set on.
 
@@ -122,6 +361,9 @@ def _finding(finding_id, category, kind, **fields):
         "fingerprint": None,
         "snoozed": False,
         "snoozeUntil": None,
+        "cveDetails": [],
+        "fixCheck": None,
+        "evidence": empty_evidence(),
     }
     record.update(fields)
     record["fingerprint"] = _fingerprint(record)
@@ -133,12 +375,27 @@ def _notice(notice_id, category, kind, params=None, fix=None):
     return _finding(notice_id, category, kind, params=params or {}, fix=fix)
 
 
+def _remember_detail(details, cve, advisory):
+    """Keep one entry per CVE id. A known advisory type beats an unknown one."""
+    known = details.get(cve)
+    advisory_type = advisory.get("type") or "unknown"
+    if known is not None and (known["type"] != "unknown" or advisory_type == "unknown"):
+        return
+    details[cve] = {
+        "id": cve,
+        "type": advisory_type,
+        "advisory": advisory["name"],
+        "fixed": advisory["fixed"],
+        "status": advisory["status"],
+    }
+
+
 def _cve_findings(facts):
     arch = facts["arch_audit"]
     out = []
     if arch["state"] == "missing":
         out.append(_notice("tool:arch-audit", "host-cves", "tool-arch-audit-missing",
-                           fix="sudo pacman -S --needed arch-audit"))
+                           fix="sudo pacman -Syu --needed arch-audit"))
     elif arch["state"] == "failed":
         out.append(_notice("tool:arch-audit", "host-cves", "tool-arch-audit-failed",
                            params={"error": arch["error"]}))
@@ -152,15 +409,26 @@ def _cve_findings(facts):
 
     kev_set = set(kev["cves"])
     loaded = set(facts["loaded"])
+    loaded_paths = facts.get("loaded_paths") or {}
     installed = facts["installed"]
+    mirror = facts.get("mirror") or {"state": "off", "updates": {}, "error": ""}
+    foreign = set(facts.get("foreign") or [])
     groups = {}
     for advisory in arch["advisories"]:
         fixable = advisory["fixed"] is not None and advisory["status"] != "Testing"
         for package in advisory["packages"]:
-            group = groups.setdefault(package, {"severity": "Unknown", "cves": set(), "fixed": [], "all_fixable": True})
+            group = groups.setdefault(package, {
+                "severity": "Unknown", "cves": set(), "fixed": [], "fixes": [], "all_fixable": True,
+                "advisories": [], "details": {},
+            })
             if SEVERITY_RANK[advisory["severity"]] > SEVERITY_RANK[group["severity"]]:
                 group["severity"] = advisory["severity"]
-            group["cves"].update(advisory["issues"] or [advisory["name"]])
+            ids = advisory["issues"] or [advisory["name"]]
+            group["cves"].update(ids)
+            group["advisories"].append(advisory)
+            group["fixes"].append((advisory["fixed"], advisory["status"] == "Testing"))
+            for cve in ids:
+                _remember_detail(group["details"], cve, advisory)
             if fixable:
                 group["fixed"].append(advisory["fixed"])
             else:
@@ -174,6 +442,11 @@ def _cve_findings(facts):
         cves = sorted(group["cves"])
         kev_hits = [cve for cve in cves if cve in kev_set]
         is_loaded = package in loaded
+        installed_version = installed.get(package)
+        check = fix_check(group["fixes"], mirror, foreign, package)
+        details = [group["details"].get(cve) or {
+            "id": cve, "type": "unknown", "advisory": "", "fixed": None, "status": "Unknown",
+        } for cve in cves]
         out.append(_finding(
             f"pkg:{package}",
             "host-cves",
@@ -181,20 +454,25 @@ def _cve_findings(facts):
             reach="loaded" if is_loaded else "installed",
             params={
                 "package": package,
-                "installed": installed.get(package),
+                "installed": installed_version,
                 "fixed": fixed,
                 "severity": group["severity"],
                 "cves": cves[:20],
                 "kevCount": len(kev_hits),
             },
-            fix="sudo pacman -Syu" if fixed else None,
+            fix=cve_fix(check),
             severity=group["severity"],
-            installed=installed.get(package),
+            installed=installed_version,
             fixed=fixed,
             cves=cves,
             kev=kev_hits,
             loaded=is_loaded,
             fixable=fixed is not None,
+            cveDetails=details,
+            fixCheck=check,
+            hiddenProcesses=0 if is_loaded else facts.get("hidden_processes") or 0,
+            evidence=_cve_evidence(facts, package, installed_version, group["advisories"],
+                                   loaded_paths.get(package, []), check),
         ))
     return out
 
@@ -210,7 +488,14 @@ def _kernel_findings(facts):
         reach="kernel",
         params={"running": status["running"], "newest": status["newest"]},
         fix="systemctl reboot",
+        evidence=_kernel_evidence(facts, status),
     )]
+
+
+def _firewall_fix(firewall):
+    if firewall["state"] == "missing":
+        return "sudo pacman -Syu --needed ufw && sudo ufw enable"
+    return "sudo ufw enable"
 
 
 def _exposure_findings(facts):
@@ -220,7 +505,8 @@ def _exposure_findings(facts):
     if firewall["state"] in ("inactive", "missing"):
         out.append(_finding(
             "firewall:ufw", "exposure", "firewall-off",
-            reach="firewall", params={"state": firewall["state"]}, fix="sudo ufw enable",
+            reach="firewall", params={"state": firewall["state"]}, fix=_firewall_fix(firewall),
+            evidence=_firewall_evidence(facts, firewall),
         ))
     elif firewall["state"] == "unknown":
         out.append(_notice("tool:ufw", "exposure", "tool-firewall-unknown"))
@@ -234,6 +520,7 @@ def _exposure_findings(facts):
     def group_for(proto, port, last):
         return groups.setdefault((proto, port, last), {
             "addresses": set(), "processes": set(), "containers": set(), "docker": False,
+            "lines": [], "exes": set(), "mappings": [],
         })
 
     published = [p for p in facts["docker"] or [] if bind_class(p["address"]) == "wildcard"]
@@ -253,6 +540,10 @@ def _exposure_findings(facts):
             continue
         group = group_for(listener["proto"], *span_of(listener))
         group["addresses"].add(listener["address"])
+        if listener.get("line"):
+            group["lines"].append(listener["line"])
+        if listener.get("exe"):
+            group["exes"].add(listener["exe"])
         if listener["process"] == DOCKER_PROXY:
             group["docker"] = True
         elif listener["process"]:
@@ -263,6 +554,7 @@ def _exposure_findings(facts):
         group["docker"] = True
         group["addresses"].add(entry["address"])
         group["containers"].add(entry["container"])
+        group["mappings"].append((entry["container"], entry.get("mapping") or _mapping_text(entry)))
 
     for (proto, port, last), group in sorted(groups.items()):
         params = {
@@ -278,9 +570,11 @@ def _exposure_findings(facts):
             # Docker writes its own iptables rules, so ufw never sees these ports.
             containers = sorted(group["containers"])
             fix = f"docker port {containers[0]}" if containers else "docker ps"
+            proof = [f"docker ps: {name}  {mapping}" for name, mapping in group["mappings"]]
             out.append(_finding(
                 finding_id, "exposure", "exposure-docker",
                 reach="docker", params=params, fix=fix, blocked=False,
+                evidence=_evidence(facts, [facts.get("docker_config")], proof),
             ))
             continue
         params["blocked"] = blocked
@@ -291,11 +585,18 @@ def _exposure_findings(facts):
             fix = "sudo ufw enable"
         else:
             fix = "sudo ufw default deny incoming"
+        proof = group["lines"][:3] + [f"ufw: {firewall['state']}, default input policy {firewall['policy'] or 'unknown'}"]
         out.append(_finding(
             finding_id, "exposure", "exposure-listener",
             reach="listening", params=params, fix=fix, blocked=blocked,
+            evidence=_evidence(facts, sorted(group["exes"]), proof),
         ))
     return out
+
+
+def _mapping_text(entry):
+    span = f"{entry['port']}" if entry["last"] == entry["port"] else f"{entry['port']}-{entry['last']}"
+    return f"{entry['address']}:{span}"
 
 
 def build_findings(facts):
@@ -401,6 +702,17 @@ def summarize(findings, drift, woke):
     }
 
 
+def posture(facts):
+    """Kernel and firewall state for the board's posture strip, or None where a check is off."""
+    config = {**DEFAULT_CONFIG, **facts["config"]}
+    kernel = facts.get("kernel")
+    firewall = facts.get("firewall")
+    return {
+        "kernel": {"running": kernel["running"], "newest": kernel["newest"]} if config["kernel"] and kernel else None,
+        "firewall": {"state": firewall["state"], "policy": firewall["policy"]} if config["exposure"] and firewall else None,
+    }
+
+
 def _document(facts, findings, drift, woke, now):
     kev = facts["kev"]
     return {
@@ -410,6 +722,7 @@ def _document(facts, findings, drift, woke, now):
         "kev": {"status": kev["status"], "count": len(kev["cves"]), "fetchedAt": kev["fetchedAt"]},
         "drift": drift,
         "summary": summarize(findings, drift, woke),
+        "posture": posture(facts),
         "findings": findings,
     }
 

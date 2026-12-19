@@ -32,11 +32,11 @@ Layered so that the logic is testable without touching the real system.
 
 | Module | Role | Side effects |
 | --- | --- | --- |
-| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON, `pacman -Q`/`-Ql`, `/proc` maps, ufw config, version compare, KEV JSON | None |
+| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests) | None |
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
 | `snooze.py` | Snooze records, expiry, and auto-wake rules | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
-| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman`, reads `/proc`, `/usr/lib/modules`, ufw files, and fetches KEV | Reads the system (read-only) |
+| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, checks which evidence paths exist, and fetches KEV | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
 | `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `config`. Wires everything together | Writes state |
 
@@ -51,6 +51,14 @@ A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, t
 
 The scanner and finding fingerprints are unchanged by the review board. CVE links are built in `Model.js` from the full top-level `finding.cves` list. `params.cves` stays capped at 20 for the scanner's own use.
 
+### Evidence and fix checks
+
+- **Root visibility.** `collect.mapped_paths` counts the processes whose maps the user cannot read, usually root daemons. Package findings that nothing visible loads carry that count as top-level `hiddenProcesses`, and the board says they are not visible without root. Listening ports whose owner `ss` does not name say the same.
+- **Evidence.** Every finding carries a top-level `evidence` object with `paths` (up to five local paths), `openPath` with `openKind` (`folder` or `file`), and `proof` (up to six short lines from `ss`, `docker ps`, the firewall config, or the kernel directory). For a package, the `checkupdates` result is always the last line, so the cap never cuts it. The scanner records a path only after it has checked that the path exists on disk. It never records a path under `/proc`, `/sys`, or `/dev`, and `Model.evidencePaths` drops any such path an older document still has, so **Copy path** cannot copy `/proc/version`. A pending kernel cites its modules folder, and its proof text names the running and newest kernel versions. Evidence is read-only and never runs anything.
+- **Fix checks.** When any advisory has a fixed version, the scanner runs stock `checkupdates --nocolor`. It syncs a private copy of the database under `/tmp` with `fakeroot`, so it needs no `sudo` and never touches pacman's own database, which a partial upgrade could break. `pacman -Qmq` names packages no repository provides. The result is stored as top-level `fixCheck` with a `state` (`available`, `partial`, `partial-pending`, `pending`, `not-in-repos`, `no-arch-fix`, or `unverified`), the `mirrorVersion` your mirror offers, the `fixedVersion` the state is about, and a `reason` (`missing` or `failed`) when the mirror could not be checked. The suggested command is `omarchy update`.
+- **CVE details.** `cveDetails` holds one entry per CVE id with the advisory's `type`, `advisory` name, `fixed` version, and `status`. A type that arch-audit did not report is stored as `unknown`.
+- **Fingerprints.** `evidence`, `fixCheck`, and `cveDetails` sit outside `params`, and the fingerprint signature leaves them out. A repository update or a new path therefore never changes a finding's identity, and snoozes survive.
+
 ### Scanner tests
 
 Tests run through the public `main()` entry point and pure functions, with fake commands and temporary XDG directories. No test needs root, a real firewall, or network access.
@@ -63,22 +71,28 @@ node --test tests/*.test.js
 ## Bar widget (`BarWidget.qml`)
 
 - Owns the bar button, the compact `PopupCard`, the scanner queue, and the file watch.
-- The peek shows counts (urgent, warning, quiet, snoozed), last scan, drift, and at most four urgent or warning titles, urgent first. Quiet findings never appear as a long list on this card. When nothing is urgent or a warning, the card says all clear and how many quiet or snoozed items sit on the board.
+- The peek shows one headline from `Model.barHeadline` (the urgent and warning count, the coverage gap, or the all-clear), the last scan, and at most three urgent or warning titles, urgent first. The count tiles and tab counts are on the board only. Titles wrap to two lines before they end in an ellipsis. The card is 400px wide, and its secondary text uses the popup foreground at `Model.SECONDARY_ALPHA` (0.9), not the theme's muted token. 0.9 clears WCAG 4.5:1 on every stock theme, including the board's tinted tiles on rose-pine and catppuccin-latte. Quiet findings never appear as a long list on this card.
 - **Open board** closes the peek and calls `bar.shell.summon(manifest.id, "{}")`, with `omarchy-shell shell summon` as the fallback.
 - Uses Omarchy's `Commons.Color`, `Style`, `Button`, and `WidgetButton`.
-- The icon's visibility is `Model.barShown(hasAlert, popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
+- `Model.barState` gives `alert`, `unknown`, or `clear`. `unknown` means nothing alerts but arch-audit is missing or failed, or KEV is not available. The icon then shows a neutral `?`, and the card shows `Model.coverageLine` in place of "All clear".
+- The icon's visibility is `Model.barShown(barState !== "clear", popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
 
 ## Review board (`Panel.qml`)
 
 - Root `Item` with `opened`, `open(payloadJson)`, and `close()`. `close()` hides the overlay and asks `shell.hide(manifest.id)`.
 - `OverlayWindow` with a `Commons.Color.menu.scrim` backdrop. Click the scrim or press Escape to dismiss.
-- Two-column master-detail layout: header (title, counts, last scan, drift, Rescan, category toggles, Close), left list (All / Urgent / Warning / Quiet / Snoozed, search, keyboard `j`/`k` and arrows), right detail (reason, reach, versions, severity, CVE links, copyable fix, snooze). A reload keeps the selected finding by id, and the detail pane returns to the top when the selection changes.
-- CVE ids are validated against `^CVE-\d{4}-\d{4,}$`. Only `https://security.archlinux.org/<id>` and `https://nvd.nist.gov/vuln/detail/<id>` can open, through `Qt.openUrlExternally`. Ids listed in `finding.kev` show a CISA KEV badge.
+- Header: title, last scan, drift, the count tiles (Urgent, Warning, Quiet, Snoozed), Rescan, and category toggles. A **System posture** strip under it shows kernel, reboot, and firewall, even when they are healthy.
+- Two-column master-detail layout. The left list has the filter tabs (All, Urgent, Warning, Quiet, Snoozed), each with its live count from `Model.filterCounts`, search, and keyboard `j`/`k` or arrows. Each row names what the finding is about through `Model.rowContext`, such as the installed version and CVE count, the port and its process, or the running and newer kernel.
+- The right detail pane is four cards: **Overview** (reason, reach, versions, severity, and the verified repo version), **Proof & location** (local paths, a proof snippet, **Copy proof**, **Open file** or **Open folder**, and **Copy path**), **CVEs** (each id links to its tracker, with a short description of its advisory type and any CISA KEV badge), and **Recommended fix** (the command, copied on click, and the verified guidance). Snooze buttons sit below the cards.
+- The Recommended fix card is always shown, even when a finding has no command. `Model.fixPlan` gives guidance for every finding kind and never leaves the card empty. A reload keeps the selected finding by id, and the detail pane returns to the top when the selection changes.
+- CVE ids are validated against `^CVE-\d{4}-\d{4,}$`. Only `https://security.archlinux.org/<id>` and `https://nvd.nist.gov/vuln/detail/<id>` can open, through `Qt.openUrlExternally`. Ids listed in `finding.kev` show a CISA KEV badge. Link and badge text use the popup foreground, so they clear WCAG 4.5:1 on light themes such as Rosé Pine Dawn, where the accent token measures 3.14:1. Links are underlined. The KEV badge keeps red in its fill (`Model.BADGE_TINT`) and its outline.
+- **Open file** and **Open folder** appear only for a target that `Model.openTarget` accepts. That is an absolute path with no `..` or control characters, after repeated slashes and `.` segments are collapsed, so `//proc` is `/proc`. It must be a folder, or a text file (for example a `.conf`, `.json`, or anything under `/etc/`), and it must not sit inside a program folder such as `/usr/bin`. The scanner decides the kind in `collect.judge` after resolving symlinks. A file counts as text only when it is regular, nobody can execute it, and its name is a config or text name. Programs, `.so` libraries, `.desktop` launchers (which `xdg-open` would run), and anything under `/proc`, `/sys`, or `/dev` are never opened.
+- The board does not trust `openKind` in `latest.json`. On click, it runs `omakeel-scan open-check -- <path>`, which resolves symlinks and stats the path again. The command prints the resolved folder or text file, or prints nothing and exits 4. The board passes that answer through `Model.openTarget` once more before `Qt.openUrlExternally`. **Copy path** stays available for every listed path. `fileUrl` encodes each path segment, so a `#` or `?` in a name cannot change the target. The board never runs a binary.
 - Display text uses `Text.PlainText`. Strings live in `i18n/en.json`. Numbers use `Commons.I18n.formatNumber`; dates use `Qt.locale(Commons.I18n.formatLocale)`.
 
 ## Model (`Model.js`)
 
-Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size), groups findings, writes the plain-English text, builds the bar preview, filters the board, and allowlists CVE URLs. A large scan always loads. The board lists every finding that matches the current filter and search. It has its own tests under `tests/model.test.js`.
+Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size), writes the plain-English text, builds the bar preview and headline, filters the board, allowlists CVE URLs, and provides the board helpers: `filterCounts`, `postureRows`, `typeText`, `openTarget`, `evidencePaths`, `proofLines`, `copyablePath`, `fixPlan`, `rowContext`, `rowSubtitle`, `versionLine`, and `mirrorLine`. A large scan always loads. The board lists every finding that matches the current filter and search. It has its own tests under `tests/model.test.js`.
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
@@ -98,7 +112,7 @@ Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 
 ## Document format
 
-`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, and `snoozed`.
+`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them. A package finding with no `fixCheck` says it is not checked yet and asks for a scan. It does not claim the mirror was unreachable.
 
 ## Why it is built this way
 

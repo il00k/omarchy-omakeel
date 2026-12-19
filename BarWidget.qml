@@ -7,9 +7,12 @@ import qs.Ui
 import "Model.js" as Model
 
 // OmaKeel bar widget: stays out of the bar while the last scan found nothing
-// urgent and no warnings, unless "Always show icon in bar" is on. A click
-// opens a compact peek: counts, last scan, a few urgent or warning titles,
-// Rescan, and Open board. The full review lives in Panel.qml.
+// urgent and no warnings, unless "Always show icon in bar" is on. When a
+// check could not run (arch-audit missing or failing, KEV unavailable) it
+// shows a neutral "?" instead, so a partial scan never looks all clear. A click
+// opens a short peek: one headline, the last scan, up to three urgent or
+// warning titles, Rescan, and Open board. Count tiles and tab counts live on
+// the board, Panel.qml.
 //
 // Once the manifest declares the panel kind, omarchy-shell summon/hide/toggle
 // for this id routes to Panel.qml. This widget therefore keeps no ShellIpc
@@ -29,6 +32,11 @@ BarWidget {
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
 
+  // Text on the card: the popup's own text color at SECONDARY_ALPHA. The theme's
+  // muted token is too faint on dark palettes, so it is never used for text.
+  readonly property color secondaryText: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+    Commons.Color.popups.text.b, Model.SECONDARY_ALPHA)
+
   property var doc: null
   property var queue: []
   property bool busy: false
@@ -38,12 +46,14 @@ BarWidget {
   property bool popupOpen: false
 
   readonly property var summary: doc ? doc.summary : null
-  readonly property bool hasAlert: summary ? summary.barVisible === true : false
+  readonly property string barState: Model.barState(summary, doc ? doc.findings : [])
+  readonly property bool hasAlert: barState === "alert"
+  readonly property string headline: Model.barHeadline(summary, doc ? doc.findings : [], strings.t)
   readonly property var preview: Model.barPreview(doc ? doc.findings : [])
 
   // Hidden while nothing is urgent or a warning, except while its card is open
   // or "Always show icon in bar" is on, so a clean machine can still be opened.
-  visible: Model.barShown(root.hasAlert, root.popupOpen, setting("alwaysShow", false))
+  visible: Model.barShown(root.barState !== "clear", root.popupOpen, setting("alwaysShow", false))
   implicitWidth: visible ? button.implicitWidth : 0
   implicitHeight: button.implicitHeight
 
@@ -121,15 +131,6 @@ BarWidget {
     return stamp > 0 ? new Date(stamp * 1000).toLocaleString(root.formatLocale, Locale.ShortFormat) : ""
   }
 
-  function countText(summary) {
-    if (!summary) return ""
-    return strings.t("summary.full")
-      .arg(Commons.I18n.formatNumber(summary.urgent))
-      .arg(Commons.I18n.formatNumber(summary.warning))
-      .arg(Commons.I18n.formatNumber(summary.quiet))
-      .arg(Commons.I18n.formatNumber(summary.snoozed))
-  }
-
   onPopupOpenChanged: if (popupOpen) latestFile.reload()
 
   // ---- Bar
@@ -140,8 +141,9 @@ BarWidget {
     active: root.summary !== null && root.summary.urgent > 0
     text: root.hasAlert
       ? root.shieldIcon + " " + Commons.I18n.formatNumber(root.summary.urgent + root.summary.warning)
-      : root.shieldIcon
-    tooltipText: root.summary ? Model.tooltip(root.summary, strings.t) : strings.t("title")
+      : root.barState === "unknown" ? root.shieldIcon + " ?" : root.shieldIcon
+    tooltipText: root.barState === "unknown" ? strings.t("bar.unknown.tooltip")
+      : root.summary ? Model.tooltip(root.summary, strings.t) : strings.t("title")
     onPressed: function(mouseButton) { root.popupOpen = !root.popupOpen }
   }
 
@@ -154,9 +156,10 @@ BarWidget {
     wrapMode: Text.Wrap
   }
 
+  // Secondary text: readable at 11px and at SECONDARY_ALPHA contrast.
   component Caption: Label {
-    color: Commons.Color.muted
-    font.pixelSize: Style.font.caption
+    color: root.secondaryText
+    font.pixelSize: Style.font.bodySmall
   }
 
   component Divider: Rectangle {
@@ -165,26 +168,34 @@ BarWidget {
     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
   }
 
-  component PreviewRow: Row {
+  component PreviewRow: Item {
     id: row
     required property var finding
     readonly property var described: Model.describe(row.finding, strings.t)
     width: parent ? parent.width : 0
-    spacing: Style.space(8)
+    implicitHeight: title.implicitHeight
 
     Rectangle {
+      id: dot
       width: Style.space(8)
       height: Style.space(8)
       radius: width / 2
-      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.top: parent.top
+      anchors.topMargin: Style.space(5)
       color: root.levelColor(row.finding.level)
     }
 
     Label {
-      width: parent.width - Style.space(16)
+      id: title
+      anchors.left: dot.right
+      anchors.leftMargin: Style.space(8)
+      anchors.right: parent.right
+      anchors.top: parent.top
       text: row.described.title
+      // Titles wrap to two lines, then end in an ellipsis, never mid-word.
+      maximumLineCount: 2
       elide: Text.ElideRight
-      wrapMode: Text.NoWrap
     }
   }
 
@@ -194,7 +205,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(340))
+    contentWidth: popup.fittedContentWidth(Style.space(400))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
@@ -211,20 +222,15 @@ BarWidget {
 
       Label {
         width: parent.width
-        visible: root.summary !== null
-        text: root.countText(root.summary)
+        visible: text !== ""
+        text: root.headline
+        font.bold: root.hasAlert
       }
 
       Caption {
         width: parent.width
         visible: root.doc !== null
         text: root.doc ? strings.t("scanned").arg(root.scannedText(root.doc.scannedAt)) : ""
-      }
-
-      Caption {
-        width: parent.width
-        visible: text !== ""
-        text: root.summary && root.summary.drift ? Model.driftLine(root.summary.drift, strings.t) : ""
       }
 
       Caption {
@@ -244,12 +250,6 @@ BarWidget {
         width: parent.width
         visible: root.doc === null
         text: strings.t("never")
-      }
-
-      Caption {
-        width: parent.width
-        visible: root.doc !== null && root.preview.quietOnly
-        text: Model.quietSummary(root.summary, strings.t)
       }
 
       Divider { width: parent.width; visible: root.preview.highlights.length > 0 }

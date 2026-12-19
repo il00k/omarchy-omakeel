@@ -44,6 +44,8 @@ class Machine:
             "arch-audit --json": (0, "[]", ""),
             "pacman -Q": (0, "", ""),
             "pacman -Ql": (0, "", ""),
+            "pacman -Qmq": (0, "", ""),
+            "checkupdates --nocolor": (2, "", ""),
             "ss -H": (0, "", ""),
             "docker ps": (1, "", "Cannot connect to the Docker daemon"),
         }
@@ -66,6 +68,7 @@ class Machine:
 
     def invoke(self, *argv, now=NOW):
         deps, run = self.deps()
+        self.last_run = run
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(list(argv), env=self.env, now=now, deps=deps)
@@ -148,7 +151,7 @@ class ScanTests(CliTestCase):
         code, _, _ = self.machine.invoke("scan")
         self.assertEqual(code, 0)
         hint = self.finding("tool:arch-audit")
-        self.assertEqual(hint["fix"], "sudo pacman -S --needed arch-audit")
+        self.assertEqual(hint["fix"], "sudo pacman -Syu --needed arch-audit")
         self.assertEqual(self.finding("firewall:ufw")["level"], "warning")
 
     def test_a_kernel_upgrade_is_urgent_until_the_machine_reboots(self):
@@ -380,6 +383,216 @@ class StatusTests(CliTestCase):
         code, _, err = self.machine.invoke("status")
         self.assertEqual(code, cli.EXIT_NO_SCAN)
         self.assertIn("No scan yet", err)
+
+
+class EvidenceScanTests(CliTestCase):
+    """The board's inputs written to latest.json: CVE details, a mirror fix check, evidence, and posture."""
+
+    def arch_openssl(self):
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\nzlib 1.3-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\nopenssl /usr/bin/openssl\n", "")
+
+    def test_each_cve_finding_carries_its_advisory_type_and_id_at_the_top_level(self):
+        self.arch_openssl()
+        self.machine.invoke("scan")
+        openssl = self.finding("pkg:openssl")
+        self.assertIn({"id": "CVE-2026-0001", "type": "Denial of Service", "advisory": "ASA-202601-1",
+                       "fixed": "3.4.1-1", "status": "Vulnerable"}, openssl["cveDetails"])
+        self.assertNotIn("cveDetails", openssl["params"])
+
+    def test_a_fix_on_the_mirror_is_available_now_with_the_omarchy_update_command(self):
+        self.arch_openssl()
+        self.machine.routes["checkupdates --nocolor"] = (0, "openssl 3.4.0-1 -> 3.4.2-1\n", "")
+        self.machine.invoke("scan")
+        openssl = self.finding("pkg:openssl")
+        self.assertEqual(openssl["fixCheck"], {"state": "available", "mirrorVersion": "3.4.2-1", "fixedVersion": "3.4.1-1", "reason": None})
+        self.assertEqual(openssl["fix"], "omarchy update")
+
+    def test_no_pending_update_means_the_fix_is_not_on_the_mirror_yet(self):
+        self.arch_openssl()
+        self.machine.routes["checkupdates --nocolor"] = (2, "", "")
+        self.machine.invoke("scan")
+        self.assertEqual(self.finding("pkg:openssl")["fixCheck"]["state"], "pending")
+
+    def test_an_offline_mirror_is_reported_as_unverified(self):
+        self.arch_openssl()
+        self.machine.routes["checkupdates --nocolor"] = (1, "", "==> ERROR: Cannot fetch updates\n")
+        self.machine.invoke("scan")
+        check = self.finding("pkg:openssl")["fixCheck"]
+        self.assertEqual((check["state"], check["reason"]), ("unverified", "failed"))
+        self.assertIn("checkupdates: ==> ERROR: Cannot fetch updates", self.finding("pkg:openssl")["evidence"]["proof"])
+
+    def test_without_pacman_contrib_the_mirror_is_unverified(self):
+        self.arch_openssl()
+        self.machine.routes["checkupdates --nocolor"] = MISSING
+        self.machine.invoke("scan")
+        self.assertEqual(self.finding("pkg:openssl")["fixCheck"]["reason"], "missing")
+
+    def test_a_foreign_package_gets_no_update_command(self):
+        self.arch_openssl()
+        self.machine.routes["pacman -Qmq"] = (0, "openssl\nyay-bin\n", "")
+        self.machine.invoke("scan")
+        openssl = self.finding("pkg:openssl")
+        self.assertEqual(openssl["fixCheck"]["state"], "not-in-repos")
+        self.assertIsNone(openssl["fix"])
+
+    def test_the_fix_check_never_uses_sudo_or_the_stale_sync_database(self):
+        self.arch_openssl()
+        self.machine.invoke("scan")
+        commands = [" ".join(argv) for argv in self.machine.last_run.calls]
+        self.assertIn("checkupdates --nocolor", commands)
+        self.assertFalse([c for c in commands if c.startswith("sudo") or c.startswith("pacman -S")], commands)
+
+    def test_the_mapped_library_and_its_program_folder_are_cited_for_a_loaded_package(self):
+        self.arch_openssl()
+        libssl = os.path.join(self.tmp.name, "libssl.so.3")
+        self.machine.write(libssl, "")
+        self.machine.routes["pacman -Ql"] = (0, f"openssl {libssl}\n", "")
+        pid_dir = os.path.join(self.machine.proc, "4242")
+        os.makedirs(pid_dir)
+        self.machine.write(os.path.join(pid_dir, "maps"), f"7f00-7f10 r-xp 0 08:01 1 {libssl}\n")
+        self.machine.invoke("scan")
+        openssl = self.finding("pkg:openssl")
+        self.assertTrue(openssl["loaded"])
+        self.assertEqual(openssl["evidence"]["paths"][0], libssl)
+        self.assertIn(f"mapped: {libssl}", openssl["evidence"]["proof"].split("\n"))
+        self.assertIn("pacman -Q: openssl 3.4.0-1", openssl["evidence"]["proof"].split("\n"))
+        self.assertEqual(openssl["evidence"]["openKind"], "folder")
+        self.assertEqual(openssl["evidence"]["openPath"], self.tmp.name)
+
+    def test_only_plain_text_files_are_text_after_resolving_symlinks(self):
+        root = self.tmp.name
+
+        def make(name, mode=0o644):
+            path = os.path.join(root, name)
+            self.machine.write(path, "x")
+            os.chmod(path, mode)
+            return path
+
+        conf, script, launcher, library = make("a.conf"), make("run.conf", 0o755), make("app.desktop"), make("libx.so.1")
+        link = os.path.join(root, "link.conf")
+        os.symlink(script, link)
+        good_link = os.path.join(root, "good.conf")
+        os.symlink(conf, good_link)
+        found, real = collect.kinds([conf, script, launcher, library, link, good_link, root, "/proc/version"])
+        self.assertEqual(found[conf], "text")
+        self.assertEqual(found[good_link], "text")
+        for path in (script, launcher, library, link):
+            self.assertEqual(found[path], "file", path)
+        self.assertEqual(found[root], "dir")
+        self.assertEqual(real[link], script)
+        self.assertNotEqual(found.get("/proc/version"), "text")
+
+    def test_processes_whose_maps_cannot_be_read_are_counted_as_hidden(self):
+        readable = os.path.join(self.machine.proc, "10")
+        hidden = os.path.join(self.machine.proc, "11")
+        os.makedirs(readable)
+        os.makedirs(os.path.join(hidden, "maps"))
+        self.machine.write(os.path.join(readable, "maps"), "")
+        _, count = collect.mapped_paths(self.machine.proc)
+        self.assertEqual(count, 1)
+
+    def test_the_firewall_proof_quotes_the_config_file_exactly(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan")
+        ufw = self.finding("firewall:ufw")
+        self.assertEqual(ufw["evidence"]["proof"].split("\n")[0], "ENABLED=no")
+        self.assertEqual(ufw["evidence"]["openPath"], self.machine.ufw_conf)
+        self.assertEqual(ufw["evidence"]["openKind"], "file")
+
+    def test_a_pending_kernel_cites_both_versions_and_its_modules_folder(self):
+        for version in ("6.9.2-arch1-1", "6.9.3-arch1-1"):
+            directory = os.path.join(self.machine.modules, version)
+            os.makedirs(directory)
+            self.machine.write(os.path.join(directory, "pkgbase"), "linux\n")
+        self.machine.invoke("scan")
+        reboot = self.finding("kernel:reboot")
+        self.assertEqual(reboot["evidence"]["openPath"], os.path.join(self.machine.modules, "6.9.3-arch1-1"))
+        self.assertEqual(reboot["evidence"]["openKind"], "folder")
+        self.assertEqual(reboot["evidence"]["proof"].split("\n"), ["running kernel: 6.9.2-arch1-1", "newest installed: 6.9.3-arch1-1"])
+
+    def test_the_document_has_a_posture_for_the_strip_and_every_finding_has_evidence(self):
+        self.arch_openssl()
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan")
+        doc = self.machine.document()
+        self.assertEqual(doc["schema"], 1)
+        self.assertEqual(doc["posture"]["firewall"], {"state": "inactive", "policy": "DROP"})
+        self.assertEqual(doc["posture"]["kernel"]["newest"], None)
+        for finding in doc["findings"]:
+            self.assertEqual(set(finding["evidence"]), {"paths", "openPath", "openKind", "proof"}, finding["id"])
+
+    def test_a_new_evidence_field_does_not_wake_a_snooze(self):
+        self.arch_openssl()
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan", now=NOW)
+        before = self.finding("pkg:openssl")["fingerprint"]
+        self.machine.routes["checkupdates --nocolor"] = (0, "openssl 3.4.0-1 -> 3.4.2-1\n", "")
+        self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.finding("pkg:openssl")["fingerprint"], before)
+
+
+class OpenCheckTests(CliTestCase):
+    """open-check re-judges a path on disk at click time, whatever latest.json claims."""
+
+    def make(self, name, mode=0o644):
+        path = os.path.join(self.tmp.name, name)
+        self.machine.write(path, "x")
+        os.chmod(path, mode)
+        return path
+
+    def link(self, name, target):
+        path = os.path.join(self.tmp.name, name)
+        os.symlink(target, path)
+        return path
+
+    def check(self, path):
+        code, out, _ = self.machine.invoke("open-check", "--", path)
+        return code, (json.loads(out) if out else None)
+
+    def test_a_folder_and_a_plain_text_file_come_back_resolved(self):
+        conf = self.make("ufw.conf")
+        self.assertEqual(self.check(conf), (0, {"openPath": conf, "openKind": "file"}))
+        self.assertEqual(self.check(self.tmp.name), (0, {"openPath": self.tmp.name, "openKind": "folder"}))
+        folder_link = self.link("dir-link", self.tmp.name)
+        self.assertEqual(self.check(folder_link)[1]["openPath"], self.tmp.name)
+
+    def test_a_program_is_refused_even_when_the_document_calls_it_a_folder(self):
+        for program in ("/usr/bin/bash", "/bin/sh"):
+            if os.path.exists(program):
+                self.assertEqual(self.check(program), (cli.EXIT_REFUSED, None), program)
+
+    def test_symlinks_to_launchers_and_libraries_are_refused(self):
+        launcher = self.make("app.desktop")
+        library = self.make("libx.so.1")
+        for name, target in (("notes.conf", launcher), ("settings.json", library)):
+            self.assertEqual(self.check(self.link(name, target)), (cli.EXIT_REFUSED, None), name)
+
+    def test_an_executable_config_file_is_refused(self):
+        self.assertEqual(self.check(self.make("hook.conf", 0o755)), (cli.EXIT_REFUSED, None))
+
+    def test_an_executable_file_under_etc_is_refused(self):
+        found = None
+        for folder, _, names in os.walk("/etc"):
+            for name in names:
+                path = os.path.join(folder, name)
+                if os.path.isfile(path) and not os.path.islink(path) and os.access(path, os.X_OK):
+                    found = path
+                    break
+            if found:
+                break
+        if found is None:
+            self.skipTest("no executable file under /etc on this machine")
+        self.assertEqual(self.check(found), (cli.EXIT_REFUSED, None), found)
+
+    def test_kernel_trees_are_refused_however_the_path_is_written(self):
+        for path in ("/proc/version", "//proc/version", "/./proc/version", "//sys", "//dev", "/proc"):
+            self.assertEqual(self.check(path), (cli.EXIT_REFUSED, None), path)
+
+    def test_open_check_writes_no_state(self):
+        self.check(self.make("a.conf"))
+        self.assertFalse(os.path.exists(self.machine.path("latest.json")))
 
 
 if __name__ == "__main__":

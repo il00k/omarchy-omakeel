@@ -160,7 +160,7 @@ class MissingToolFallbackTests(unittest.TestCase):
             firewall={"state": "inactive", "policy": None},
         ), None, {}, 1)[0]
         hint = find(result, "tool:arch-audit")
-        self.assertEqual((hint["level"], hint["fix"]), (QUIET, "sudo pacman -S --needed arch-audit"))
+        self.assertEqual((hint["level"], hint["fix"]), (QUIET, "sudo pacman -Syu --needed arch-audit"))
         self.assertEqual(result["summary"]["urgent"], 1)
         self.assertNotIn("pkg:openssl", {f["id"] for f in result["findings"]})
 

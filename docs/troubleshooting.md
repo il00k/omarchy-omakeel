@@ -18,6 +18,16 @@ The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 - **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
 - The finding is not snoozed. Snoozed findings never count. The **Snoozed** tab on the board lists them.
 
+## The icon shows "?"
+
+A check could not run, so OmaKeel cannot say the machine is clear. The card names what was not checked:
+
+- **arch-audit is not installed:** see [Install arch-audit for package checks](#install-arch-audit-for-package-checks).
+- **arch-audit failed:** see [arch-audit could not check packages](#arch-audit-could-not-check-packages).
+- **CISA's exploited list (not available):** see [CISA's exploited list is not available](#cisas-exploited-list-is-not-available).
+
+Fix the cause and press **Rescan**. To stop checking packages instead, switch **Host CVEs** off on the board.
+
 ## "The scan failed" in the card or board
 
 The card and the board show the first line of the scanner's error output. Run the scan in a terminal to see the full message:
@@ -36,7 +46,7 @@ A failure usually means one of these:
 `arch-audit` is optional. Without it, OmaKeel still checks the kernel, firewall, listening ports, and Docker. To enable package checks:
 
 ```bash
-sudo pacman -S --needed arch-audit
+sudo pacman -Syu --needed arch-audit
 ```
 
 Then press **Rescan**.
@@ -59,7 +69,11 @@ OmaKeel could not fetch the KEV feed and has no saved copy. Package findings sti
 
 The port check needs `ss` (`iproute2`). If it is missing or fails, the board shows "Listening ports could not be listed".
 
-The check also sees only what your user can read. Processes owned by root may show a port without a process name, but the port itself is still listed.
+The check also sees only what your user can read. A port owned by a root process shows "process not visible without root", but the port itself is still listed.
+
+## "Not visible without root"
+
+OmaKeel runs as your user and never uses `sudo`, so it cannot read the memory maps of root daemons or other users' processes. When a vulnerable package is not loaded by any process you can see, the board says how many processes it could not see instead of saying nothing uses the package. Treat it as possibly in use.
 
 ## The firewall shows "could not be read"
 
@@ -100,7 +114,41 @@ A click on the bar icon still opens the compact peek. The shell summon command o
 
 ## A CVE link does not open
 
-The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). The primary link is the Arch Security Tracker; the secondary link is NVD. Ids that fail that check are left off the list.
+The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** and **NVD** links beside it do the same. Ids that fail that check are left off the list.
+
+A CVE whose description says "Arch did not list a type. Open the tracker for details." means arch-audit did not report an advisory type for it. That is a gap in the advisory data, not a problem on your machine.
+
+## "Could not verify the fix" or "could not reach your mirror"
+
+OmaKeel checks fixes against your mirror with `checkupdates`. If it says it could not reach your mirror, you were probably offline, or the mirror was down. Check it in a terminal:
+
+```bash
+checkupdates
+```
+
+If `checkupdates` is not installed, the board asks you to install `pacman-contrib`. OmaKeel never refreshes pacman's own database, and never runs `pacman -Sy`, which can leave the system half-upgraded.
+
+## The fix says "not on your mirror yet" or "comes from no configured repository"
+
+- **Not on your mirror yet:** Arch has fixed the package, but your mirror has not synced the fix. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy) later, or pick a faster mirror.
+- **Fixes some of these CVEs:** your mirror has an update for some advisories, and Arch has no released fix yet for the rest. Run the update now. The rest stay listed until Arch fixes them.
+- **Arch fixed the rest, but not on your mirror yet:** your mirror's update fixes some advisories, and a newer fix for the others has not synced yet. Run the update now, and again once your mirror catches up.
+- **Not checked yet:** the finding comes from a scan made before OmaKeel checked mirrors. Press **Rescan**.
+- **Comes from no configured repository:** the package is from the AUR or a local build. A system upgrade cannot fix it, so update it from its source.
+- **No Arch fix:** arch-audit lists no fixed version yet. Nothing can be installed today, so watch for an update.
+
+## The Open file or Open folder button is missing
+
+OmaKeel opens only an existing folder, or a regular text or config file that nobody can execute, such as a `.conf`, a `.json`, or a config file under `/etc/`. It judges the file after resolving symlinks and opens the resolved path. It never opens a program, a `.so` library, a `.desktop` launcher, or anything under `/proc`, `/sys`, or `/dev`. A program or library opens its folder instead. When you click, OmaKeel runs `omakeel-scan open-check` to check the path on disk again. If the file changed into a program, or became executable, since the scan, nothing opens. Rescan to refresh the target. When the finding has a location but no button, the card lists the path, and **Copy path** copies it. When nothing is recorded, the card says "No local file or folder to open."
+
+## Proof says "No local proof was recorded"
+
+Some findings, such as a tool notice, have no file or port to point at. The card still shows the Overview and the Recommended fix.
+
+## The posture strip shows "Not checked" or "ufw could not be read"
+
+- **Not checked:** that check is switched off in the board's **Checks** toggles. Switching a check on or off runs a scan straight away.
+- **Unknown firewall:** `/etc/ufw/ufw.conf` or `/etc/default/ufw` could not be read. See [The firewall shows "could not be read"](#the-firewall-shows-could-not-be-read).
 
 ## Reset everything
 

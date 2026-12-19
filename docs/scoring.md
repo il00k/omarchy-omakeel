@@ -21,8 +21,30 @@ Source: [arch-audit](https://gitlab.archlinux.org/archlinux/arch-audit) for inst
 | Fix available, severity High or Critical | **Warning** |
 | Anything else (no fix yet, or low/medium severity) | **Quiet** |
 
-- "Loaded" means a readable running process executes or maps a file the package owns (file list from `pacman -Ql`, process files from `/proc/<pid>/exe` and `/proc/<pid>/maps`). Processes owned by other users are not visible, so a package used only by them is not marked loaded.
+- "Loaded" means a readable running process executes or maps a file the package owns (file list from `pacman -Ql`, process files from `/proc/<pid>/exe` and `/proc/<pid>/maps`). Processes owned by root or other users are not visible, so a package used only by them is not marked loaded. The board says how many processes it could not see, as "not visible without root", rather than claiming nothing loads the package. The level stays the same.
 - KEV matches are exact CVE ids. The KEV feed is cached for 24 hours. If the fetch fails, OmaKeel uses the last cached copy and shows a quiet "saved copy" notice. With no cache at all, it shows a quiet "not available" notice. Either way, every other check still runs.
+
+### Verified fixes
+
+"Fix available" in the table above means arch-audit lists a fixed version. The level comes from that advisory, so the fix check never moves a finding between levels. Its job is to tell you whether pacman can actually install the fix, and it is shown on the board as the **Recommended fix** card.
+
+Each package is checked against your configured mirror with stock `checkupdates` (from `pacman-contrib`), and versions are compared exactly as pacman's `vercmp` does, epochs included. `checkupdates` syncs a private copy of the database under `/tmp`, so it needs no `sudo` and never touches pacman's own database. It runs only when an advisory has a fixed version.
+
+| State | Shown when | What the board tells you |
+| --- | --- | --- |
+| `available` | Your mirror has an update at or past every advisory's fixed version | The fix is available now. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy). The command is copied, never run. |
+| `partial` | Your mirror's update fixes some of the package's advisories, and the rest have no released fix | The update fixes some of these CVEs now, and Arch has no released fix for the rest. Run `omarchy update` (or `sudo pacman -Syu`). |
+| `partial-pending` | Your mirror's update fixes some advisories, and Arch has a newer fix for the rest that your mirror does not have yet | The update fixes some of these CVEs now. Run it, then run it again once your mirror has the newer fix. |
+| `pending` | Arch lists a fix for at least one advisory, but your mirror has no update yet, or only an older one | Fixed upstream, not on your mirror yet. Update later, or pick a faster mirror. |
+| `unverified` | `checkupdates` failed (for example offline) or is not installed | OmaKeel could not verify your mirror. Run the update once you are online, or install `pacman-contrib`. |
+| `not-in-repos` | No configured repository provides the package (`pacman -Qm`, for example an AUR or local build) | A system upgrade cannot fix it. Update the package from its source. |
+| `no-arch-fix` | No advisory has a fixed version outside Testing, and your mirror has no update that carries one | Nothing to install today. Watch for an update. |
+
+A package often has several advisories. One fixed advisory is enough for `partial`, `partial-pending`, or `pending`, so an unfixed advisory beside it never hides the update. A fix that is still in Testing counts only when your mirror already carries it. OmaKeel says Arch has no fix for the rest only when no remaining advisory has a released fix.
+
+OmaKeel never suggests a partial upgrade such as `pacman -S <pkg>` or `pacman -Sy`. Every package fix is a full upgrade.
+
+The level does not depend on the fix check, so `not-in-repos` and `pending` keep the level the advisory gives. Because the level and `fixed` come from the advisory, a repository update never changes a finding's identity or a snooze.
 
 ## Kernel (`kernel-reboot`)
 
@@ -72,7 +94,19 @@ A new listener that is blocked is a **Warning**, not Urgent. A new listener that
 
 ## Tool notices (`tool-*`)
 
-Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never lights the bar. The other checks still run.
+Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never turns the bar red or amber. The other checks still run.
+
+Three of them mean a whole check is missing: arch-audit missing, arch-audit failed, and KEV not available. When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy still covers its check, so it does not show the **?**.
+
+## Recommended fixes for other findings
+
+Kernel, firewall, listening-port, and Docker findings each have a plain description and a labeled **Recommended fix** on the board. The fix is always shown, even when there is no command to copy.
+
+- **Kernel:** save your work and reboot, because a kernel update runs only after a reboot.
+- **Firewall off or missing:** turn ufw on, or install it first. Over SSH, allow SSH before enabling it. The commands are copied, never run.
+- **Open port:** turn ufw on with a deny-incoming policy, or bind the service to `127.0.0.1` when only this machine needs it.
+- **Blocked port:** ufw already blocks it from the network, so binding it to `127.0.0.1` is enough when nothing else needs it.
+- **Docker port:** publish it on `127.0.0.1` and recreate the container. Docker writes its own rules, so ufw cannot block it.
 
 ## Decision summary
 
