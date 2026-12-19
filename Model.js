@@ -636,6 +636,14 @@ function rowContext(f, t) {
   }
 }
 
+// The subtitle under a board row: its context line, after "Snoozed" when the
+// finding is snoozed. The separator appears only between two parts.
+function rowSubtitle(f, t) {
+  var context = rowContext(f, t)
+  if (!f || f.snoozed !== true) return context
+  return context === "" ? t("section.snoozed") : t("section.snoozed") + " · " + context
+}
+
 // The version line for the detail pane. It names the installed version, the
 // fixed version from the advisory, and the newest version in the local repos.
 function versionLine(f, t) {

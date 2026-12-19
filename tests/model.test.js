@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine", "barHeadline"]
+const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "rowSubtitle", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine", "barHeadline"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -734,6 +734,15 @@ test("rowContext names the version, CVE count, port and state instead of the sev
   assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: [] } }), t),
     "TCP 0.0.0.0 · process not visible without root")
   assert.equal(M.rowContext(finding({ kind: "tool-kev-stale" }), t), "")
+})
+
+test("rowSubtitle joins Snoozed and the context with a separator only when both are there", () => {
+  const snoozed = en["section.snoozed"]
+  assert.equal(M.rowSubtitle(finding({ kind: "tool-kev-stale", snoozed: true }), t), snoozed)
+  assert.equal(M.rowSubtitle(finding({ kind: "kernel-reboot", snoozed: true, params: { running: "6.9.2", newest: "6.9.3" } }), t),
+    snoozed + " · Running 6.9.2 · newer 6.9.3")
+  assert.equal(M.rowSubtitle(finding({ kind: "kernel-reboot", params: { running: "6.9.2", newest: "6.9.3" } }), t), "Running 6.9.2 · newer 6.9.3")
+  assert.equal(M.rowSubtitle(finding({ kind: "tool-kev-stale" }), t), "")
 })
 
 test("versionLine and mirrorLine say what is installed, fixed, and on your mirror now", () => {

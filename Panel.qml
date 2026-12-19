@@ -675,7 +675,7 @@ Item {
                   required property int index
                   required property var modelData
                   readonly property var described: Model.describe(row.modelData, strings.t)
-                  readonly property string context: Model.rowContext(row.modelData, strings.t)
+                  readonly property string subtitle: Model.rowSubtitle(row.modelData, strings.t)
                   readonly property bool current: index === root.selectedIndex
                   width: ListView.view.width
                   height: Style.space(54)
@@ -714,7 +714,7 @@ Item {
                     Caption {
                       width: parent.width
                       visible: text !== ""
-                      text: row.modelData.snoozed ? strings.t("section.snoozed") + " · " + row.context : row.context
+                      text: row.subtitle
                       elide: Text.ElideRight
                     }
                   }
