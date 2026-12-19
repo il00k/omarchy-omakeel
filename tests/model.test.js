@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine", "barHeadline"]
+const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine", "barHeadline"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -86,21 +86,9 @@ test("a large scan still loads, with every urgent and warning finding", () => {
   const all = many(400, "urgent").concat(many(30, "warning"), many(600, "quiet"))
   const doc = M.parseDocument(JSON.stringify(document(all)))
   assert.notEqual(doc, null)
-  const shown = M.groups(doc.findings)
-  assert.equal(shown.urgent.length, 400)
-  assert.equal(shown.warning.length, 30)
-})
-
-test("a large scan shows a bounded number of quiet and snoozed rows and counts the rest", () => {
-  const all = many(600, "quiet").concat(many(70, "urgent", { snoozed: true }))
-  const shown = M.groups(all)
-  assert.equal(shown.quiet.length, M.QUIET_ROWS)
-  assert.equal(shown.snoozed.length, M.QUIET_ROWS)
-  assert.equal(shown.hidden, 600 + 70 - 2 * M.QUIET_ROWS)
-})
-
-test("a small scan hides nothing", () => {
-  assert.equal(M.groups(many(3, "quiet")).hidden, 0)
+  assert.equal(M.boardFindings(doc.findings, "urgent", "").length, 400)
+  assert.equal(M.boardFindings(doc.findings, "warning", "").length, 30)
+  assert.equal(M.boardFindings(doc.findings, "quiet", "").length, 600)
 })
 
 // ---- fill
@@ -113,21 +101,6 @@ test("fill replaces %1 and %2 in order and leaves unknown placeholders alone", (
 
 test("fill handles a repeated placeholder and zero", () => {
   assert.equal(M.fill("%1 and %1", [0]), "0 and 0")
-})
-
-// ---- groups
-
-test("groups sorts active findings by level and moves snoozed ones aside", () => {
-  const out = M.groups([
-    finding({ id: "u", level: "urgent" }),
-    finding({ id: "w", level: "warning" }),
-    finding({ id: "q", level: "quiet" }),
-    finding({ id: "s", level: "urgent", snoozed: true }),
-  ])
-  assert.deepEqual(out.urgent.map((f) => f.id), ["u"])
-  assert.deepEqual(out.warning.map((f) => f.id), ["w"])
-  assert.deepEqual(out.quiet.map((f) => f.id), ["q"])
-  assert.deepEqual(out.snoozed.map((f) => f.id), ["s"])
 })
 
 // ---- describe
@@ -254,9 +227,8 @@ test("copyable returns the fix command only when it is a sensible length", () =>
 
 // ---- summary text
 
-test("tooltip, summaryLine and driftLine use the counts", () => {
+test("tooltip and driftLine use the counts", () => {
   assert.equal(M.tooltip({ urgent: 1, warning: 2 }, t), "1 urgent, 2 warning. Click for a quick look.")
-  assert.equal(M.summaryLine({ urgent: 0, warning: 1, quiet: 4 }, t), "0 urgent, 1 warning, 4 quiet")
   assert.equal(M.driftLine({ newCount: 2, resolvedCount: 1 }, t), "Since the last scan: 2 new, 1 resolved.")
   assert.equal(M.driftLine(null, t), "")
 })
@@ -431,8 +403,7 @@ test("coverageLine names what could not be checked, and is empty when everything
   assert.ok(!/All clear/.test(line), line)
 })
 
-test("summaryLineFull and quietSummary name every count the bar card shows", () => {
-  assert.equal(M.summaryLineFull({ urgent: 1, warning: 2, quiet: 3, snoozed: 4 }, t), "1 urgent, 2 warning, 3 quiet, 4 snoozed")
+test("quietSummary names the quiet and snoozed counts the bar card shows", () => {
   assert.equal(M.quietSummary({ quiet: 0, snoozed: 0 }, t), "All clear. Nothing on this machine needs attention.")
   assert.equal(M.quietSummary({ quiet: 5, snoozed: 0 }, t), "All clear. 5 quiet items on the board.")
   assert.equal(M.quietSummary({ quiet: 0, snoozed: 2 }, t), "All clear. 2 snoozed items on the board.")

@@ -1,8 +1,6 @@
 {
   "title": "OmaKeel",
   "bar.tooltip": "%1 urgent, %2 warning. Click for a quick look.",
-  "summary": "%1 urgent, %2 warning, %3 quiet",
-  "summary.full": "%1 urgent, %2 warning, %3 quiet, %4 snoozed",
   "scanned": "Last scan %1",
   "scanning": "Scanning this machine",
   "scan.failed": "The scan failed: %1",
@@ -30,7 +28,6 @@
   "section.warning": "Warning",
   "section.quiet": "Quiet",
   "section.snoozed": "Snoozed",
-  "section.hidden": "%1 more quiet or snoozed findings are not shown. Run omakeel-scan status to list them all.",
   "filter.all": "All",
   "board.search": "Search package, CVE, port, or process",
   "board.empty": "No findings match this filter.",

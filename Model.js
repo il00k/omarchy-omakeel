@@ -1,15 +1,11 @@
 .pragma library
 
 // Pure view logic for OmaKeel: it reads latest.json and turns findings into
-// the words, groups, bar preview, board filters, and CVE links the UI shows.
+// the words, bar preview, board filters, and CVE links the UI shows.
 // No QML and no I/O, so tests/ can run it under node.
 
 var SCHEMA = 1
 var MAX_INPUT = 16 * 1024 * 1024
-// Quiet and snoozed rows past this many are counted, not drawn. Urgent and
-// warning rows are always all drawn. The review board lists every finding
-// through boardFindings(); this cap is only for the older grouped view.
-var QUIET_ROWS = 50
 // The bar popover shows this many urgent/warning titles, then a count of the rest.
 var BAR_PREVIEW = 3
 var LEVELS = ["urgent", "warning", "quiet"]
@@ -46,26 +42,6 @@ function parseDocument(text) {
 function fill(template, args) {
   var out = String(template)
   for (var i = 0; i < args.length; i++) out = out.split("%" + (i + 1)).join(String(args[i]))
-  return out
-}
-
-// Active findings in panel order, then the snoozed ones. hidden counts the
-// quiet and snoozed rows left out past QUIET_ROWS.
-function groups(findings) {
-  var out = { urgent: [], warning: [], quiet: [], snoozed: [], hidden: 0 }
-  for (var i = 0; i < findings.length; i++) {
-    var f = findings[i]
-    if (f.snoozed) out.snoozed.push(f)
-    else out[f.level].push(f)
-  }
-  var capped = ["quiet", "snoozed"]
-  for (var j = 0; j < capped.length; j++) {
-    var rows = out[capped[j]]
-    if (rows.length > QUIET_ROWS) {
-      out.hidden += rows.length - QUIET_ROWS
-      out[capped[j]] = rows.slice(0, QUIET_ROWS)
-    }
-  }
   return out
 }
 
@@ -159,10 +135,6 @@ function copyable(f) {
 // The bar's tooltip, as the count of active urgent and warning findings.
 function tooltip(summary, t) {
   return fill(t("bar.tooltip"), [summary.urgent, summary.warning])
-}
-
-function summaryLine(summary, t) {
-  return fill(t("summary"), [summary.urgent, summary.warning, summary.quiet])
 }
 
 function driftLine(drift, t) {
@@ -313,7 +285,7 @@ function matchesFilter(finding, filter) {
 }
 
 // Every finding the board should list, in scan order, after the status tab
-// and the search box. Unlike groups(), this never hides quiet rows.
+// and the search box. It never hides quiet rows.
 function boardFindings(findings, filter, query) {
   var list = Array.isArray(findings) ? findings : []
   var out = []
@@ -358,11 +330,6 @@ function indexOfFinding(rows, findingId) {
     if (rows[i] && rows[i].id === findingId) return i
   }
   return -1
-}
-
-function summaryLineFull(summary, t) {
-  if (!summary) return ""
-  return fill(t("summary.full"), [summary.urgent, summary.warning, summary.quiet, summary.snoozed])
 }
 
 function quietSummary(summary, t) {
