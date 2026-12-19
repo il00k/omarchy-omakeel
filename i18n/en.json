@@ -58,6 +58,7 @@
   "firewall.why": "Nothing filters incoming connections, so services listening on the network are open to your LAN.",
 
   "docker.title": "Docker publishes %1 port %2 on every interface",
+  "docker.range.title": "Docker publishes %1 ports %2 on every interface",
   "docker.why": "Docker writes its own firewall rules, so ufw never sees this port. Publish it on 127.0.0.1 instead. Container: %1.",
   "docker.why.nocontainer": "Docker writes its own firewall rules, so ufw never sees this port. Publish it on 127.0.0.1 instead.",
   "listener.title": "%1 port %2 listens on every interface",

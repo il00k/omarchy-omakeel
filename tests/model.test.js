@@ -157,6 +157,11 @@ test("a Docker port names the container when there is one", () => {
   assert.doesNotMatch(bare.why, /Container/)
 })
 
+test("a published port range names its first and last port", () => {
+  const d = M.describe(finding({ kind: "exposure-docker", category: "exposure", level: "urgent", params: { proto: "udp", port: 30000, last: 40000, containers: ["game"] } }), t)
+  assert.equal(d.title, "Docker publishes UDP ports 30000-40000 on every interface")
+})
+
 test("a listener that is new says so, and the blocked and open wording differs", () => {
   const blocked = M.describe(finding({ kind: "exposure-listener", category: "exposure", level: "quiet", reach: "listening", params: { proto: "udp", port: 5353, blocked: true } }), t)
   const open = M.describe(finding({ kind: "exposure-listener", category: "exposure", level: "urgent", reach: "listening", new: true, params: { proto: "tcp", port: 9000, blocked: false } }), t)

@@ -49,16 +49,22 @@ def split_host_port(value):
     return _ip_text(host), int(port)
 
 
-def _port_span(spec):
-    """'8080' -> [8080]; '8000-8002' -> [8000, 8001, 8002]; anything else -> []."""
+def _port_spans(spec):
+    """'8080' -> [(8080, 8080)]; '8000-8002' -> one span per port.
+
+    A range wider than MAX_PORT_SPAN stays one (first, last) span, so a huge
+    publication is one finding instead of thousands. Anything else -> [].
+    """
     start, _, end = spec.partition("-")
     if not start.isdigit() or (end and not end.isdigit()):
         return []
     first = int(start)
     last = int(end) if end else first
-    if last < first or last - first + 1 > MAX_PORT_SPAN:
+    if last < first:
         return []
-    return list(range(first, last + 1))
+    if last - first + 1 > MAX_PORT_SPAN:
+        return [(first, last)]
+    return [(port, port) for port in range(first, last + 1)]
 
 
 def parse_ss(text):
@@ -91,7 +97,8 @@ def parse_docker_ps(text):
     """Published ports from `docker ps --format`, as name, a tab, then ports.
 
     Only mappings with a host side count ('0.0.0.0:8080->80/tcp'). Unpublished
-    ports ('5432/tcp') are skipped. Returns dicts: container, proto, address, port.
+    ports ('5432/tcp') are skipped. Returns dicts: container, proto, address,
+    port, and last (equal to port unless this is a wide range).
     """
     published = []
     for line in _text(text).splitlines():
@@ -109,8 +116,8 @@ def parse_docker_ps(text):
             if not sep:
                 continue
             address = _ip_text(host)
-            for port in _port_span(spec):
-                published.append({"container": name.strip(), "proto": proto, "address": address, "port": port})
+            for port, last in _port_spans(spec):
+                published.append({"container": name.strip(), "proto": proto, "address": address, "port": port, "last": last})
     return published
 
 

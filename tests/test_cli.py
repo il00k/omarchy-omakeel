@@ -189,6 +189,13 @@ class DockerScanTests(CliTestCase):
         self.assertEqual(web["params"]["containers"], ["web"])
         self.assertNotIn("exposure:tcp:5432", self.finding_ids())
 
+    def test_a_wide_published_range_is_one_urgent_range_finding(self):
+        self.machine.routes["docker ps"] = docker_ps_verbatim([("game", "0.0.0.0:30000-40000->30000-40000/udp")])
+        self.machine.invoke("scan")
+        game = self.finding("exposure:udp:30000-40000")
+        self.assertEqual((game["kind"], game["level"]), ("exposure-docker", "urgent"))
+        self.assertEqual((game["params"]["port"], game["params"]["last"]), (30000, 40000))
+
 
 class SnoozeCommandTests(CliTestCase):
     def setUp(self):

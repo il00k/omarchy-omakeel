@@ -64,6 +64,10 @@ class DockerPsParsingTests(unittest.TestCase):
         ranged = [p for p in self.published if p["container"] == "ranged"]
         self.assertEqual([(p["port"], p["proto"]) for p in ranged], [(7000, "udp"), (7001, "udp"), (7002, "udp")])
 
+    def test_a_range_wider_than_the_expansion_limit_is_kept_as_one_range(self):
+        wide = parse.parse_docker_ps("game\t0.0.0.0:30000-40000->30000-40000/udp\n")
+        self.assertEqual(wide, [{"container": "game", "proto": "udp", "address": "0.0.0.0", "port": 30000, "last": 40000}])
+
     def test_empty_output_means_nothing_published(self):
         self.assertEqual(parse.parse_docker_ps(""), [])
 

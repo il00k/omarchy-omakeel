@@ -83,7 +83,9 @@ function describe(f, t) {
       break
     case "exposure-docker":
       var proto = String(p.proto || "").toUpperCase()
-      out.title = fill(t("docker.title"), [proto, p.port])
+      out.title = p.last > p.port
+        ? fill(t("docker.range.title"), [proto, p.port + "-" + p.last])
+        : fill(t("docker.title"), [proto, p.port])
       out.why = (p.containers && p.containers.length > 0)
         ? fill(t("docker.why"), [p.containers.join(", ")])
         : t("docker.why.nocontainer")

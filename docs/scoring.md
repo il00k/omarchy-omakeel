@@ -58,6 +58,7 @@ A port counts as **blocked** only when ufw is active and its input policy is DRO
 A container port published on every interface (`0.0.0.0` or `::`). Docker writes its own iptables rules, so ufw does not see these ports.
 
 - Always **Urgent**. Publish the port on `127.0.0.1` instead, or put it behind a reverse proxy.
+- A published range of up to 256 ports gives one finding per port. A wider range is one finding for the whole range, with an id such as `exposure:udp:30000-40000`.
 
 ## Drift
 

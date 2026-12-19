@@ -231,15 +231,15 @@ def _exposure_findings(facts):
 
     groups = {}
 
-    def group_for(proto, port):
-        return groups.setdefault((proto, port), {
+    def group_for(proto, port, last):
+        return groups.setdefault((proto, port, last), {
             "addresses": set(), "processes": set(), "containers": set(), "docker": False,
         })
 
     for listener in listeners or []:
         if bind_class(listener["address"]) != "wildcard":
             continue
-        group = group_for(listener["proto"], listener["port"])
+        group = group_for(listener["proto"], listener["port"], listener["port"])
         group["addresses"].add(listener["address"])
         if listener["process"] == DOCKER_PROXY:
             group["docker"] = True
@@ -249,20 +249,21 @@ def _exposure_findings(facts):
     for published in facts["docker"] or []:
         if bind_class(published["address"]) != "wildcard":
             continue
-        group = group_for(published["proto"], published["port"])
+        group = group_for(published["proto"], published["port"], published["last"])
         group["docker"] = True
         group["addresses"].add(published["address"])
         group["containers"].add(published["container"])
 
-    for (proto, port), group in sorted(groups.items()):
+    for (proto, port, last), group in sorted(groups.items()):
         params = {
             "proto": proto,
             "port": port,
+            "last": last,
             "addresses": sorted(group["addresses"]),
             "processes": sorted(group["processes"]),
             "containers": sorted(group["containers"]),
         }
-        finding_id = f"exposure:{proto}:{port}"
+        finding_id = f"exposure:{proto}:{port}" if last == port else f"exposure:{proto}:{port}-{last}"
         if group["docker"]:
             # Docker writes its own iptables rules, so ufw never sees these ports.
             containers = sorted(group["containers"])

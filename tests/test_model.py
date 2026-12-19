@@ -115,13 +115,13 @@ class FirewallAndExposureScoringTests(unittest.TestCase):
         self.assertEqual(result["exposure:tcp:9000"], URGENT)
 
     def test_a_docker_publication_on_all_interfaces_is_urgent_even_behind_ufw(self):
-        published = [{"container": "api", "proto": "tcp", "address": "0.0.0.0", "port": 3001}]
+        published = [{"container": "api", "proto": "tcp", "address": "0.0.0.0", "port": 3001, "last": 3001}]
         self.assertEqual(level(docker=published)["exposure:tcp:3001"], URGENT)
 
     def test_docker_proxy_and_docker_ps_for_one_port_make_a_single_finding(self):
         result = model.evaluate(facts(
             listeners=[listener("0.0.0.0", 8080, process="docker-proxy"), listener("::", 8080, process="docker-proxy")],
-            docker=[{"container": "api", "proto": "tcp", "address": "0.0.0.0", "port": 8080}],
+            docker=[{"container": "api", "proto": "tcp", "address": "0.0.0.0", "port": 8080, "last": 8080}],
         ), None, {}, 1)[0]["findings"]
         ids = [f["id"] for f in result if f["id"] == "exposure:tcp:8080"]
         self.assertEqual(len(ids), 1)
@@ -136,7 +136,7 @@ class FirewallAndExposureScoringTests(unittest.TestCase):
                 listener("::1", 631),
                 listener("100.65.61.101", 443),
             ],
-            docker=[{"container": "pg", "proto": "tcp", "address": "127.0.0.1", "port": 5432}],
+            docker=[{"container": "pg", "proto": "tcp", "address": "127.0.0.1", "port": 5432, "last": 5432}],
         ))
         self.assertEqual([f for f in found if f["category"] == "exposure"], [])
 
@@ -171,7 +171,7 @@ class MissingToolFallbackTests(unittest.TestCase):
             kernel=status,
             firewall={"state": "inactive", "policy": None},
             listeners=[listener("0.0.0.0", 9100)],
-            docker=[{"container": "api", "proto": "tcp", "address": "0.0.0.0", "port": 3001}],
+            docker=[{"container": "api", "proto": "tcp", "address": "0.0.0.0", "port": 3001, "last": 3001}],
         ), None, {}, 1)[0]
         ids = {f["id"] for f in result["findings"]}
         self.assertTrue({"kernel:reboot", "firewall:ufw", "exposure:tcp:9100", "exposure:tcp:3001"} <= ids)
