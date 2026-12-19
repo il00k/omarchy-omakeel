@@ -48,6 +48,7 @@ TEXT_SUFFIXES = (
     ".conf", ".cfg", ".ini", ".json", ".toml", ".yaml", ".yml", ".txt", ".md",
     ".rules", ".list", ".env", ".service", ".socket", ".timer", ".hook",
 )
+CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
 def normalize_config(raw):
@@ -116,15 +117,25 @@ def is_local_path(value):
     )
 
 
+def is_closed_path(path):
+    """True for a path the board never opens or lists, whatever the scan says.
+
+    Kernel and device trees, desktop launchers (xdg-open runs them) and shared
+    libraries. path must already be resolved, so '//proc' arrives as '/proc'.
+    """
+    name = posixpath.basename(path).lower()
+    in_tree = any(path == tree or path.startswith(tree + "/") for tree in CLOSED_TREES)
+    return in_tree or name.endswith(".desktop") or re.search(r"\.so(\.|$)", name) is not None
+
+
 def is_text_name(path):
     """True for a config or text file name. Libraries, launchers and /proc never qualify.
 
-    The scanner also requires a regular, non-executable file (collect.kinds).
+    The scanner also requires a regular, non-executable file (collect.judge).
     """
-    name = posixpath.basename(path).lower()
-    if path.startswith(("/proc/", "/sys/", "/dev/")) or name.endswith(".desktop") or re.search(r"\.so(\.|$)", name):
+    if is_closed_path(path):
         return False
-    return path.startswith("/etc/") or name.endswith(TEXT_SUFFIXES)
+    return path.startswith("/etc/") or posixpath.basename(path).lower().endswith(TEXT_SUFFIXES)
 
 
 def empty_evidence():

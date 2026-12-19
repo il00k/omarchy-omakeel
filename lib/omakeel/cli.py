@@ -16,6 +16,7 @@ from . import collect, model, snooze, state
 EXIT_OK = 0
 EXIT_UNKNOWN_FINDING = 2
 EXIT_NO_SCAN = 3
+EXIT_REFUSED = 4
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
@@ -130,6 +131,9 @@ def build_parser():
     config_cmd = commands.add_parser("config", help="show or change the category switches")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
                             help="host_cves, kernel or exposure")
+
+    open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
+    open_cmd.add_argument("path")
     return parser
 
 
@@ -176,6 +180,13 @@ def main(argv=None, env=None, now=None, deps=None):
         else:
             current = model.normalize_config(state.read_json(paths.config, {}))
         _say(json.dumps(current, sort_keys=True))
+        return EXIT_OK
+
+    if args.command == "open-check":
+        target = collect.open_target(args.path)
+        if target is None:
+            return EXIT_REFUSED
+        _say(json.dumps(target, sort_keys=True))
         return EXIT_OK
 
     return EXIT_UNKNOWN_FINDING

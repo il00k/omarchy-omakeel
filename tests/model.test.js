@@ -557,6 +557,24 @@ test("openTarget opens a folder or a text file, and never a program", () => {
   assert.equal(M.openTarget(null), null)
 })
 
+test("openTarget refuses a program the document mislabels as a folder, and any path inside a program folder", () => {
+  for (const openPath of ["/usr/bin/bash", "/bin/sh", "/usr/local/bin/tool", "/usr/libexec/helper", "//usr//bin/bash"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "folder" }), null, openPath)
+    assert.equal(M.openTarget({ openPath, openKind: "file" }), null, openPath)
+  }
+  assert.deepEqual(M.openTarget({ openPath: "/usr/bin", openKind: "folder" }),
+    { kind: "folder", path: "/usr/bin", url: "file:///usr/bin" })
+})
+
+test("openTarget collapses repeated slashes, so //proc, //sys and //dev cannot slip through", () => {
+  for (const openPath of ["//proc/version", "///proc/1/maps", "/./proc/version", "//sys/kernel", "//dev/sda", "//proc"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "file" }), null, openPath)
+    assert.equal(M.openTarget({ openPath, openKind: "folder" }), null, openPath)
+  }
+  assert.deepEqual(M.openTarget({ openPath: "//etc//ufw/./ufw.conf", openKind: "file" }),
+    { kind: "file", path: "/etc/ufw/ufw.conf", url: "file:///etc/ufw/ufw.conf" })
+})
+
 test("openTarget never hands xdg-open a /proc file, a launcher, a library or a device", () => {
   for (const openPath of ["/proc/version", "/usr/share/applications/x.desktop", "/etc/xdg/autostart/x.desktop",
     "/usr/lib/libssl.so.3", "/usr/lib/libz.so", "/sys/kernel/notes.txt", "/dev/sda"]) {

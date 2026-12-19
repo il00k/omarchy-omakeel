@@ -213,30 +213,54 @@ def preferred_files(paths):
     return sorted(keep, key=rank)[:CANDIDATES_PER_PACKAGE]
 
 
+def judge(path):
+    """(kind, resolved path) for one existing path, or (None, None).
+
+    kind is 'dir', 'text' or 'file'. 'text' is a regular file nobody can
+    execute, with a config or text name; only it and 'dir' may be opened.
+    Programs, libraries, launchers and /proc files are 'file'.
+    """
+    if not path or not path.startswith("/"):
+        return None, None
+    try:
+        target = os.path.realpath(path)
+        info = os.stat(target)
+    except OSError:
+        return None, None
+    if stat.S_ISDIR(info.st_mode):
+        return "dir", target
+    if stat.S_ISREG(info.st_mode):
+        text = model.is_text_name(target) and not info.st_mode & 0o111
+        return ("text" if text else "file"), target
+    return None, None
+
+
+def open_target(path):
+    """The resolved folder or text file the board may open for path, or None.
+
+    The board asks again at click time (omakeel-scan open-check), because
+    latest.json is only a file: whatever it says, a program, a launcher, a
+    library or an executable script never comes back.
+    """
+    if not model.is_local_path(path):
+        return None
+    kind, target = judge(path)
+    if kind not in ("dir", "text") or model.is_closed_path(target):
+        return None
+    return {"openPath": target, "openKind": "folder" if kind == "dir" else "file"}
+
+
 def kinds(paths):
     """What each existing path is, judged by its resolved target, and where symlinks lead.
 
-    Returns ({path: 'dir', 'text' or 'file'}, {path: resolved path}). 'text' is
-    a regular file nobody can execute, with a config or text name; only it and
-    'dir' may be opened. Programs, libraries, launchers and /proc files are
-    'file'. The folder of each file is added, so a program opens its folder.
+    Returns ({path: kind}, {path: resolved path}), with kinds from judge(). The
+    folder of each file is added, so a program opens its folder.
     """
     found = {}
     real = {}
     for path in paths:
-        if not path or not path.startswith("/"):
-            continue
-        try:
-            target = os.path.realpath(path)
-            info = os.stat(target)
-        except OSError:
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            kind = "dir"
-        elif stat.S_ISREG(info.st_mode):
-            text = model.is_text_name(target) and not info.st_mode & 0o111
-            kind = "text" if text else "file"
-        else:
+        kind, target = judge(path)
+        if kind is None:
             continue
         found[path] = kind
         if target != path:

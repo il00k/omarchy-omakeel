@@ -533,5 +533,67 @@ class EvidenceScanTests(CliTestCase):
         self.assertEqual(self.finding("pkg:openssl")["fingerprint"], before)
 
 
+class OpenCheckTests(CliTestCase):
+    """open-check re-judges a path on disk at click time, whatever latest.json claims."""
+
+    def make(self, name, mode=0o644):
+        path = os.path.join(self.tmp.name, name)
+        self.machine.write(path, "x")
+        os.chmod(path, mode)
+        return path
+
+    def link(self, name, target):
+        path = os.path.join(self.tmp.name, name)
+        os.symlink(target, path)
+        return path
+
+    def check(self, path):
+        code, out, _ = self.machine.invoke("open-check", "--", path)
+        return code, (json.loads(out) if out else None)
+
+    def test_a_folder_and_a_plain_text_file_come_back_resolved(self):
+        conf = self.make("ufw.conf")
+        self.assertEqual(self.check(conf), (0, {"openPath": conf, "openKind": "file"}))
+        self.assertEqual(self.check(self.tmp.name), (0, {"openPath": self.tmp.name, "openKind": "folder"}))
+        folder_link = self.link("dir-link", self.tmp.name)
+        self.assertEqual(self.check(folder_link)[1]["openPath"], self.tmp.name)
+
+    def test_a_program_is_refused_even_when_the_document_calls_it_a_folder(self):
+        for program in ("/usr/bin/bash", "/bin/sh"):
+            if os.path.exists(program):
+                self.assertEqual(self.check(program), (cli.EXIT_REFUSED, None), program)
+
+    def test_symlinks_to_launchers_and_libraries_are_refused(self):
+        launcher = self.make("app.desktop")
+        library = self.make("libx.so.1")
+        for name, target in (("notes.conf", launcher), ("settings.json", library)):
+            self.assertEqual(self.check(self.link(name, target)), (cli.EXIT_REFUSED, None), name)
+
+    def test_an_executable_config_file_is_refused(self):
+        self.assertEqual(self.check(self.make("hook.conf", 0o755)), (cli.EXIT_REFUSED, None))
+
+    def test_an_executable_file_under_etc_is_refused(self):
+        found = None
+        for folder, _, names in os.walk("/etc"):
+            for name in names:
+                path = os.path.join(folder, name)
+                if os.path.isfile(path) and not os.path.islink(path) and os.access(path, os.X_OK):
+                    found = path
+                    break
+            if found:
+                break
+        if found is None:
+            self.skipTest("no executable file under /etc on this machine")
+        self.assertEqual(self.check(found), (cli.EXIT_REFUSED, None), found)
+
+    def test_kernel_trees_are_refused_however_the_path_is_written(self):
+        for path in ("/proc/version", "//proc/version", "/./proc/version", "//sys", "//dev", "/proc"):
+            self.assertEqual(self.check(path), (cli.EXIT_REFUSED, None), path)
+
+    def test_open_check_writes_no_state(self):
+        self.check(self.make("a.conf"))
+        self.assertFalse(os.path.exists(self.machine.path("latest.json")))
+
+
 if __name__ == "__main__":
     unittest.main()

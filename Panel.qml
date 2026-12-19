@@ -13,7 +13,8 @@ import "Model.js" as Model
 //
 // The board reads latest.json and never writes the system. It opens only
 // allowlisted CVE tracker URLs, and only the folder or text file the scanner
-// recorded (checked again by Model.openTarget). Fixes and proof are copied
+// recorded, after open-check confirms it on disk at click time and
+// Model.openTarget accepts the answer. Fixes and proof are copied
 // with wl-copy; OmaKeel never runs a command.
 Item {
   id: root
@@ -224,12 +225,28 @@ Item {
     Qt.openUrlExternally(safe)
   }
 
-  // Opens the folder or text file the scanner recorded. Model.openTarget has
-  // already refused anything that is not one.
+  // Opens the folder or text file the scanner recorded. latest.json is only a
+  // file, so its openKind is not trusted: open-check resolves symlinks and
+  // stats the path now, and prints it only for a real folder or a regular,
+  // non-executable text file. Model.openTarget then checks that answer too.
   function openSelectedTarget() {
     var target = root.selectedTarget
-    if (!target || !target.url) return
-    Qt.openUrlExternally(target.url)
+    if (!target || openCheck.running) return
+    openCheck.command = ["python3", root.scannerPath, "open-check", "--", target.path]
+    openCheck.running = true
+  }
+
+  Process {
+    id: openCheck
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var checked = null
+        try { checked = JSON.parse(text) } catch (e) { return }
+        var target = Model.openTarget(checked)
+        if (target) Qt.openUrlExternally(target.url)
+      }
+    }
   }
 
   // The color at a given opacity, for tints behind text.

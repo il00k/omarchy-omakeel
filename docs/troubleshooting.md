@@ -136,7 +136,7 @@ If `checkupdates` is not installed, the board asks you to install `pacman-contri
 
 ## The Open file or Open folder button is missing
 
-OmaKeel opens only an existing folder, or a regular text or config file that nobody can execute, such as a `.conf`, a `.json`, or a config file under `/etc/`. It judges the file after resolving symlinks and opens the resolved path. It never opens a program, a `.so` library, a `.desktop` launcher, or anything under `/proc`, `/sys`, or `/dev`. A program or library opens its folder instead. When the finding has a location but no button, the card lists the path, and **Copy path** copies it. When nothing is recorded, the card says "No local file or folder to open."
+OmaKeel opens only an existing folder, or a regular text or config file that nobody can execute, such as a `.conf`, a `.json`, or a config file under `/etc/`. It judges the file after resolving symlinks and opens the resolved path. It never opens a program, a `.so` library, a `.desktop` launcher, or anything under `/proc`, `/sys`, or `/dev`. A program or library opens its folder instead. When you click, OmaKeel runs `omakeel-scan open-check` to check the path on disk again. If the file changed into a program, or became executable, since the scan, nothing opens. Rescan to refresh the target. When the finding has a location but no button, the card lists the path, and **Copy path** copies it. When nothing is recorded, the card says "No local file or folder to open."
 
 ## Proof says "No local proof was recorded"
 

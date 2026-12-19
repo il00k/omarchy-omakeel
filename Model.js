@@ -454,8 +454,26 @@ function isLocalPath(value) {
   return value.split("/").indexOf("..") < 0
 }
 
+// Folders that hold programs. The folder itself may open; nothing inside it
+// may, whatever kind the document claims.
+var PROGRAM_DIRS = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin", "/usr/libexec"]
+
+// The path with repeated slashes and "." segments collapsed, so "//proc"
+// cannot slip past the checks below. "" when the path is not local.
+function canonicalPath(value) {
+  if (!isLocalPath(value)) return ""
+  return "/" + value.split("/").filter(function (part) { return part !== "" && part !== "." }).join("/")
+}
+
+function inProgramDir(path) {
+  for (var i = 0; i < PROGRAM_DIRS.length; i++) {
+    if (path.indexOf(PROGRAM_DIRS[i] + "/") === 0) return true
+  }
+  return false
+}
+
 // Never opened, whatever the scanner says: kernel and device trees, desktop
-// launchers (xdg-open runs them) and shared libraries.
+// launchers (xdg-open runs them) and shared libraries. path is canonical.
 function isClosedPath(path) {
   if (/^\/(proc|sys|dev)(\/|$)/.test(path)) return true
   var name = path.slice(path.lastIndexOf("/") + 1).toLowerCase()
@@ -487,14 +505,17 @@ function fileUrl(path) {
   }
 }
 
-// What the Open button may do: a folder, or a text file. Anything else (a
-// program, an unknown kind, a traversal path) gives null and no button.
+// What the Open button may offer: a folder, or a text file. Anything else (a
+// program, a path inside a program folder, an unknown kind, a traversal path)
+// gives null and no button. This only reads the document, so the board asks
+// the scanner to check the path on disk again before opening it.
 function openTarget(evidence) {
-  if (!evidence || !isLocalPath(evidence.openPath) || isClosedPath(evidence.openPath)) return null
-  var url = fileUrl(evidence.openPath)
+  var path = canonicalPath(evidence ? evidence.openPath : "")
+  if (path === "" || isClosedPath(path) || inProgramDir(path)) return null
+  var url = fileUrl(path)
   if (url === "") return null
-  if (evidence.openKind === "folder") return { kind: "folder", path: evidence.openPath, url: url }
-  if (evidence.openKind === "file" && isTextPath(evidence.openPath)) return { kind: "file", path: evidence.openPath, url: url }
+  if (evidence.openKind === "folder") return { kind: "folder", path: path, url: url }
+  if (evidence.openKind === "file" && isTextPath(path)) return { kind: "file", path: path, url: url }
   return null
 }
 
