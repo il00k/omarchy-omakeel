@@ -1,0 +1,11 @@
+[Unit]
+Description=OmaKeel: scan this machine for exposed ports and known vulnerabilities
+Documentation=https://github.com/il00k/omarchy-omakeel/blob/main/docs/installation.md
+
+[Service]
+Type=oneshot
+# Runs as your user, reads the system, and writes only under ~/.local/state/omakeel.
+# Lowest CPU and disk priority, so a scan never slows your work.
+ExecStart=/usr/bin/python3 %h/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan
+Nice=19
+IOSchedulingClass=idle

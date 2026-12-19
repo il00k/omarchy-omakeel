@@ -1,0 +1,21 @@
+# Opt-in: refresh the OmaKeel scan after every package transaction.
+#
+# This file is not installed by OmaKeel. To enable it:
+#   1. Replace YOUR_USER below with your login name.
+#   2. sudo install -Dm644 contrib/pacman/omakeel-scan.hook /etc/pacman.d/hooks/omakeel-scan.hook
+#
+# The hook asks your user systemd manager to start omakeel-scan.service in the
+# background (--no-block), so pacman never waits on the scan. It needs the user
+# unit from contrib/systemd/ to be installed.
+
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Refreshing the OmaKeel exposure scan...
+When = PostTransaction
+Exec = /usr/bin/systemctl --no-block --machine=YOUR_USER@.host --user start omakeel-scan.service

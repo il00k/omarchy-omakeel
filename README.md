@@ -1,17 +1,70 @@
 # OmaKeel
 
-Quiet, blast-radius-aware security posture and vulnerability monitor for the Omarchy bar.
+A quiet security posture monitor for the Omarchy bar. It stays hidden while your machine is clean, and when something needs attention it says what, why it matters here, and how to fix it.
 
-## Overview
+OmaKeel ranks findings by their real blast radius on this machine: whether an exploited CVE is loaded by a running program, whether a service is reachable past the firewall, and whether a kernel fix is waiting for a reboot.
 
-OmaKeel stays completely hidden in the Omarchy bar while your machine is clean and only surfaces actionable security findings ranked by real local blast radius:
+## What it watches
 
-- **Urgent (red):** Active CISA KEV CVEs, vulnerable packages loaded by running processes or listening sockets, unbooted patched kernels, or Docker/local services exposed on `0.0.0.0`/`::` bypassing `ufw`.
-- **Warning (amber):** High-severity `arch-audit` packages with a `pacman` fix available, `ufw` disabled/inactive, or new exposure drift.
-- **Quiet (panel-only):** Unpatched/upstream-only or low-severity CVEs.
+| Level | Bar | Examples |
+| --- | --- | --- |
+| **Urgent** (red) | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block |
+| **Warning** (amber) | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks |
+| **Quiet** | panel only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed |
 
-Designed for low-I/O, zero-polling operation on Omarchy 4.6.1+.
+The full rules, with the reasons for each decision, are in [docs/scoring.md](docs/scoring.md).
+
+## Features
+
+- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those.
+- **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from.
+- **One copyable fix.** Click a fix to copy it with `wl-copy`. OmaKeel never runs it.
+- **Snoozes.** Acknowledge a finding for 7 or 30 days. Snoozes end early if the finding changes, for example when a fix appears.
+- **Drift.** Each scan shows how many findings are new and how many resolved since the last one.
+- **Zero polling.** The widget reads one file and watches it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
+- **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
+- **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/il00k/omarchy-omakeel --enable
+```
+
+For the optional package checker and the scheduled scan, see [docs/installation.md](docs/installation.md).
+
+## Documentation
+
+- [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
+- [Scoring rules](docs/scoring.md): what each level means and why
+- [Snoozes](docs/snoozes.md): acknowledging, un-snoozing, and when a snooze wakes early
+- [Architecture](docs/architecture.md): scanner layers, widget, data files, and design choices
+- [Troubleshooting](docs/troubleshooting.md): what the panel messages mean and how to fix them
+
+## Command line
+
+The scanner is `bin/omakeel-scan`, plain Python 3. Run it from the plugin folder (shown below as `omakeel-scan`):
+
+```bash
+omakeel-scan scan                              # scan now and write latest.json
+omakeel-scan status [--json]                   # show the last scan
+omakeel-scan snooze <finding-id> --days 7|30   # hide one finding
+omakeel-scan unsnooze <finding-id>             # show it again
+omakeel-scan config --set kernel=off           # switch a category on or off
+```
+
+Switches: `host_cves`, `kernel`, `exposure`.
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests -t tests   # scanner
+node --test tests/                               # widget logic
+omarchy plugin validate .                        # manifest and entry points
+```
+
+The scanner keeps parsing, scoring, snoozing, and I/O in separate modules, so the logic is tested without root, a firewall, or network access. See [docs/architecture.md](docs/architecture.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

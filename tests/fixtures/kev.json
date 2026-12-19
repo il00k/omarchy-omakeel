@@ -1,0 +1,9 @@
+{
+  "title": "CISA Catalog of Known Exploited Vulnerabilities",
+  "catalogVersion": "2026.12.01",
+  "count": 2,
+  "vulnerabilities": [
+    {"cveID": "CVE-2026-0002", "vendorProject": "OpenSSL", "product": "OpenSSL", "dateAdded": "2026-12-01"},
+    {"cveID": "CVE-2025-99999", "vendorProject": "Acme", "product": "Widget", "dateAdded": "2025-01-01"}
+  ]
+}

@@ -1,0 +1,181 @@
+"""omakeel-scan: scan the machine, and manage snoozes and category switches.
+
+Every command is stdlib only and read-only toward the system. The only files
+it writes are its own, under XDG state and config directories.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+from . import collect, model, snooze, state
+
+EXIT_OK = 0
+EXIT_UNKNOWN_FINDING = 2
+EXIT_NO_SCAN = 3
+
+ON_VALUES = {"on", "true", "yes", "1"}
+OFF_VALUES = {"off", "false", "no", "0"}
+
+
+def _valid_document(raw):
+    return (
+        isinstance(raw, dict)
+        and isinstance(raw.get("scannedAt"), int)
+        and isinstance(raw.get("findings"), list)
+        and isinstance(raw.get("summary"), dict)
+    )
+
+
+def _load_document(paths):
+    raw = state.read_json(paths.latest, None)
+    return raw if _valid_document(raw) else None
+
+
+def _say(text):
+    sys.stdout.write(text + "\n")
+
+
+def _report(document):
+    summary = document["summary"]
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(document["scannedAt"]))
+    _say(f"OmaKeel, last scan {stamp}")
+    _say(f"  urgent {summary['urgent']}  warning {summary['warning']}  quiet {summary['quiet']}  snoozed {summary['snoozed']}")
+    if summary["drift"] is not None:
+        drift = summary["drift"]
+        _say(f"  since the previous scan: +{drift['newCount']} new, -{drift['resolvedCount']} resolved")
+    for finding in document["findings"]:
+        marker = "snoozed" if finding["snoozed"] else finding["level"]
+        _say(f"  [{marker}] {finding['id']}")
+
+
+def _scan(paths, now, deps):
+    with state.locked(paths.state_dir):
+        config = model.normalize_config(state.read_json(paths.config, {}))
+        facts = collect.collect_facts(config, now, paths, deps)
+        previous = _load_document(paths)
+        records = snooze.parse_store(state.read_json(paths.snoozes, {}))
+        document, kept = model.evaluate(facts, previous, records, now)
+        if previous is not None:
+            state.write_json(paths.previous, previous)
+        if kept != records:
+            state.write_json(paths.snoozes, snooze.dump_store(kept))
+        state.write_json(paths.latest, document)
+    return document
+
+
+def _change_snooze(paths, now, finding_id, days):
+    """Set a snooze (days is 7 or 30) or clear one (days is None), then refresh latest.json.
+
+    Returns (document, exit_code, message). The document is None on failure.
+    """
+    with state.locked(paths.state_dir):
+        document = _load_document(paths)
+        if document is None:
+            return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
+        finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+        if finding is None and days is not None:
+            return None, EXIT_UNKNOWN_FINDING, f"No finding named {finding_id}."
+        records = snooze.parse_store(state.read_json(paths.snoozes, {}))
+        if days is None:
+            records.pop(finding_id, None)
+        else:
+            records[finding_id] = snooze.make(finding, days, now)
+        refreshed, kept = model.refresh(document, records, now)
+        state.write_json(paths.snoozes, snooze.dump_store(kept))
+        state.write_json(paths.latest, refreshed)
+    return refreshed, EXIT_OK, ""
+
+
+def _config_set(paths, assignments):
+    current = model.normalize_config(state.read_json(paths.config, {}))
+    for assignment in assignments:
+        key, _, value = assignment.partition("=")
+        if key not in model.DEFAULT_CONFIG:
+            return None, f"Unknown switch {key!r}. Use one of: {', '.join(sorted(model.DEFAULT_CONFIG))}."
+        if value.lower() in ON_VALUES:
+            current[key] = True
+        elif value.lower() in OFF_VALUES:
+            current[key] = False
+        else:
+            return None, f"Value for {key} must be on or off."
+    with state.locked(paths.state_dir):
+        state.write_json(paths.config, current)
+    return current, None
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="omakeel-scan",
+        description="Scan this machine for security exposure that matters here.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    scan_cmd = commands.add_parser("scan", help="scan now and write latest.json")
+    scan_cmd.add_argument("--json", action="store_true", help="print the document as JSON")
+
+    status_cmd = commands.add_parser("status", help="show the last scan")
+    status_cmd.add_argument("--json", action="store_true", help="print the document as JSON")
+
+    snooze_cmd = commands.add_parser("snooze", help="hide one finding for 7 or 30 days")
+    snooze_cmd.add_argument("finding", help="finding id, such as pkg:openssl")
+    snooze_cmd.add_argument("--days", type=int, choices=snooze.ALLOWED_DAYS, required=True)
+
+    unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed finding again")
+    unsnooze_cmd.add_argument("finding")
+
+    config_cmd = commands.add_parser("config", help="show or change the category switches")
+    config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
+                            help="host_cves, kernel or exposure")
+    return parser
+
+
+def main(argv=None, env=None, now=None, deps=None):
+    args = build_parser().parse_args(argv)
+    paths = state.Paths(env)
+    now = int(time.time()) if now is None else now
+    deps = deps or collect.Deps()
+
+    if args.command == "scan":
+        document = _scan(paths, now, deps)
+        if args.json:
+            _say(json.dumps(document, indent=2, sort_keys=True))
+        else:
+            _report(document)
+        return EXIT_OK
+
+    if args.command == "status":
+        document = _load_document(paths)
+        if document is None:
+            sys.stderr.write("No scan yet. Run `omakeel-scan scan` first.\n")
+            return EXIT_NO_SCAN
+        if args.json:
+            _say(json.dumps(document, indent=2, sort_keys=True))
+        else:
+            _report(document)
+        return EXIT_OK
+
+    if args.command in ("snooze", "unsnooze"):
+        days = args.days if args.command == "snooze" else None
+        document, code, message = _change_snooze(paths, now, args.finding, days)
+        if document is None:
+            sys.stderr.write(message + "\n")
+            return code
+        _report(document)
+        return EXIT_OK
+
+    if args.command == "config":
+        if args.set:
+            current, error = _config_set(paths, args.set)
+            if error is not None:
+                sys.stderr.write(error + "\n")
+                return EXIT_UNKNOWN_FINDING
+        else:
+            current = model.normalize_config(state.read_json(paths.config, {}))
+        _say(json.dumps(current, sort_keys=True))
+        return EXIT_OK
+
+    return EXIT_UNKNOWN_FINDING

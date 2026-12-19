@@ -1,0 +1,97 @@
+# Installation
+
+OmaKeel needs Omarchy 4.6.1 or later. Its scanner uses only the Python 3 standard library, so there is nothing to `pip install`.
+
+## Requirements
+
+| Needed for | Package | Required? |
+| --- | --- | --- |
+| Running the scanner | `python3`, `pacman` (in Arch) | Yes |
+| Listening ports | `ss` (part of `iproute2`) | Recommended |
+| Package vulnerabilities | `arch-audit` | Optional. Without it, OmaKeel shows a quiet hint and still runs the other checks |
+| Firewall state | `ufw` | Optional. Without it, OmaKeel reports the firewall as not installed |
+| Docker ports | `docker` (your user must reach the daemon) | Optional |
+| Copy-to-clipboard for fixes | `wl-clipboard` (`wl-copy`) | Optional |
+
+Install the optional package checker with:
+
+```bash
+sudo pacman -S --needed arch-audit
+```
+
+OmaKeel never runs this for you.
+
+## Add the plugin
+
+```bash
+omarchy plugin add https://github.com/il00k/omarchy-omakeel --enable
+```
+
+This clones the plugin into `~/.config/omarchy/plugins/io.github.il00k.omakeel/`. `--enable` puts the bar widget in the right section of the bar. You can move it later with `omarchy plugin enable io.github.il00k.omakeel <placement>`.
+
+To check a copy of the repository before adding it:
+
+```bash
+omarchy plugin validate .
+```
+
+## First scan
+
+On first run there is no scan yet, so the widget starts one automatically. The bar icon stays hidden until a scan finds something urgent or a warning.
+
+To scan on demand:
+
+- Open the OmaKeel panel and press **Rescan**, or
+- From a terminal:
+
+```bash
+python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan
+python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan status
+```
+
+Results are written to `~/.local/state/omakeel/latest.json`. The scanner never runs in the background unless you turn on one of the optional helpers below.
+
+## Optional: daily scan with a systemd user timer
+
+The timer runs the scan once a day, with a random delay of up to 30 minutes. It runs at the lowest CPU and I/O priority (`Nice=19`, `IOSchedulingClass=idle`).
+
+```bash
+PLUGIN=~/.config/omarchy/plugins/io.github.il00k.omakeel
+install -Dm644 "$PLUGIN/contrib/systemd/omakeel-scan.service" ~/.config/systemd/user/omakeel-scan.service
+install -Dm644 "$PLUGIN/contrib/systemd/omakeel-scan.timer" ~/.config/systemd/user/omakeel-scan.timer
+systemctl --user daemon-reload
+systemctl --user enable --now omakeel-scan.timer
+```
+
+Check it with `systemctl --user list-timers omakeel-scan.timer`. To remove it:
+
+```bash
+systemctl --user disable --now omakeel-scan.timer
+rm ~/.config/systemd/user/omakeel-scan.{service,timer}
+systemctl --user daemon-reload
+```
+
+## Optional: rescan after every package change (pacman hook)
+
+This hook asks your systemd user manager to start the scan after each `pacman` transaction. It does not wait for the scan. It needs the user service above.
+
+The hook writes to `/etc`, which OmaKeel will not do for you. Install it by hand:
+
+1. Edit `contrib/pacman/omakeel-scan.hook` and replace `YOUR_USER` with your login name.
+2. Install it as root:
+
+```bash
+sudo install -Dm644 ~/.config/omarchy/plugins/io.github.il00k.omakeel/contrib/pacman/omakeel-scan.hook \
+  /etc/pacman.d/hooks/omakeel-scan.hook
+```
+
+Remove it with `sudo rm /etc/pacman.d/hooks/omakeel-scan.hook`.
+
+## Update and remove
+
+```bash
+omarchy plugin update io.github.il00k.omakeel
+omarchy plugin remove io.github.il00k.omakeel
+```
+
+Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel/` and `~/.config/omakeel/`. Delete those directories to clear everything.

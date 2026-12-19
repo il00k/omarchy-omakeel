@@ -1,0 +1,8 @@
+[
+  {"name": "ASA-202601-1", "packages": ["openssl"], "status": "Vulnerable", "type": "Denial of Service", "severity": "High", "fixed": "3.4.1-1", "issues": ["CVE-2026-0001"]},
+  {"name": "ASA-202601-2", "packages": ["openssl"], "status": "Vulnerable", "type": "Remote Code Execution", "severity": "Critical", "fixed": "3.4.1-1", "issues": ["CVE-2026-0002", "CVE-2026-0003"]},
+  {"name": "ASA-202602-1", "packages": ["zlib"], "status": "Vulnerable", "type": "Memory corruption", "severity": "High", "fixed": null, "issues": ["CVE-2026-0100"]},
+  {"name": "ASA-202603-1", "packages": ["libxml2"], "status": "Vulnerable", "type": "Information leak", "severity": "Low", "fixed": "2.13.0-1", "issues": ["CVE-2026-0200"]},
+  {"name": "ASA-202604-1", "packages": ["curl"], "status": "Testing", "type": "Denial of Service", "severity": "High", "fixed": "8.9.0-1", "issues": ["CVE-2026-0300"]},
+  {"name": "bogus", "packages": ["../etc passwd"], "status": "Vulnerable", "severity": "Critical", "fixed": "1-1", "issues": ["CVE-2026-9999"]}
+]
