@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import cli, collect, kev, model
+from omakeel import cli, collect, kev, model, osv, parse
 from support import FakeRun
 
 NOW = 1_800_000_000
@@ -83,6 +83,8 @@ class Harness:
         def request(url, body=None):
             self.requests.append((url, body))
             outcome = self.http.get(url, OSError("offline"))
+            if callable(outcome):
+                outcome = outcome(url, body)
             if isinstance(outcome, BaseException):
                 raise outcome
             return outcome
@@ -198,6 +200,221 @@ class PrereqTests(HarnessCase):
         self.machine.invoke("config", "--set", "host_cves=off", "--set", "exposure=off")
         self.machine.invoke("scan")
         self.assertEqual(self.machine.document()["prereqs"], [])
+
+
+def osv_batch(answers):
+    """A querybatch answer: answers maps a package name to the advisory ids OSV returns for it."""
+    def respond(url, body):
+        results = [{"vulns": [{"id": vid} for vid in answers.get(q["package"]["name"], [])]} for q in body["queries"]]
+        return json.dumps({"results": results})
+    return respond
+
+
+def osv_detail(fixed_by_id):
+    """An advisory answer with one affected package and an optional fixed event."""
+    def respond(url, body):
+        vid = url.rsplit("/", 1)[1]
+        version = fixed_by_id.get(vid)
+        events = [{"introduced": "0"}] + ([{"fixed": version}] if version else [])
+        affected = [{"package": {"ecosystem": "npm", "name": "@anthropic-ai/claude-code"}, "ranges": [{"type": "ECOSYSTEM", "events": events}]}]
+        return json.dumps({"id": vid, "affected": affected})
+    return respond
+
+
+class OsvParseTests(unittest.TestCase):
+    def test_a_batch_keeps_malicious_and_advisory_ids_per_query_in_order(self):
+        text = json.dumps({"results": [{"vulns": [{"id": "MAL-2026-7"}, {"id": "GHSA-abcd-efgh-ijkl"}]}, {}]})
+        self.assertEqual(osv.parse_batch(text, 2), ([["GHSA-abcd-efgh-ijkl", "MAL-2026-7"], []], False))
+
+    def test_an_empty_results_list_with_no_queries_is_accepted(self):
+        self.assertEqual(osv.parse_batch('{"results": []}', 0), ([], False))
+
+    def test_a_next_page_token_is_reported_as_an_incomplete_answer(self):
+        text = json.dumps({"results": [{"vulns": [], "next_page_token": "x"}]})
+        self.assertEqual(osv.parse_batch(text, 1), ([[]], True))
+
+    def test_malformed_batch_answers_are_refused(self):
+        bad = [
+            "not json", "[]", '{"results": {}}', '{"results": [{"vulns": null}]}',
+            '{"results": [{"vulns": "x"}]}', '{"results": [5]}',
+            '{"results": [{"vulns": [{"id": "../../etc"}]}]}',
+            '{"results": [{"vulns": [{"id": 7}]}]}',
+        ]
+        for text in bad:
+            with self.assertRaises((parse.ParseError, ValueError), msg=text):
+                osv.parse_batch(text, 1)
+
+    def test_a_batch_whose_result_count_does_not_match_the_queries_is_refused(self):
+        with self.assertRaises(parse.ParseError):
+            osv.parse_batch('{"results": [{}, {}]}', 1)
+
+    def test_an_oversized_batch_answer_is_refused_before_it_is_parsed(self):
+        with self.assertRaises(parse.ParseError):
+            osv.parse_batch(" " * (osv.MAX_RESPONSE + 1), 0)
+
+    def test_the_fixed_version_of_an_advisory_is_read_for_its_package(self):
+        text = json.dumps({"affected": [{"package": {"ecosystem": "npm", "name": "left-pad"},
+                                          "ranges": [{"events": [{"introduced": "0"}, {"fixed": "1.2.0"}]}]}]})
+        self.assertEqual(osv.parse_vuln(text), {"npm:left-pad": "1.2.0"})
+
+    def test_a_withdrawn_advisory_and_a_bad_shape_give_no_fix(self):
+        self.assertEqual(osv.parse_vuln('{"withdrawn": "2026-01-01", "affected": []}'), {})
+        with self.assertRaises(parse.ParseError):
+            osv.parse_vuln("[]")
+        with self.assertRaises(parse.ParseError):
+            osv.parse_vuln("x" * (osv.MAX_RESPONSE + 1))
+
+    def test_only_valid_package_names_and_versions_become_targets(self):
+        targets, dropped = osv.mcp_targets({"packages": [
+            {"ecosystem": "npm", "name": "@scope/tool", "version": "1.0.0", "path": "/opt/x/package.json"},
+            {"ecosystem": "npm", "name": "../evil", "version": "1.0.0"},
+            {"ecosystem": "Go", "name": "x", "version": "1"},
+            {"ecosystem": "PyPI", "name": "mcp-thing", "version": "2.0\n"},
+            "not a dict",
+        ]})
+        self.assertEqual([t["name"] for t in targets], ["@scope/tool"])
+        self.assertEqual(dropped, 4)
+
+    def test_a_missing_agents_fact_means_no_mcp_packages(self):
+        self.assertEqual(osv.mcp_targets(None), ([], 0))
+        self.assertEqual(osv.mcp_targets({}), ([], 0))
+
+
+class OsvLookupTests(HarnessCase):
+    def install_cli(self, binary, package, version, decoy=False):
+        """A fake npm install: <bin>/<binary> links to dist/cli.js, with the package.json at the package root.
+
+        decoy adds a bundled package.json under dist/ with another name, which the walk must skip.
+        """
+        base = os.path.join(self.tmp.name, "npm", "lib", "node_modules", *package.split("/"))
+        dist = os.path.join(base, "dist")
+        self.machine.write(os.path.join(base, "package.json"), json.dumps({"name": package, "version": version}))
+        self.machine.write(os.path.join(dist, "cli.js"), "// not executed\n")
+        if decoy:
+            self.machine.write(os.path.join(dist, "package.json"), json.dumps({"name": "bundled-helper", "version": "9.9.9"}))
+        link_dir = os.path.join(self.tmp.name, "npm", "bin")
+        os.makedirs(link_dir, exist_ok=True)
+        link = os.path.join(link_dir, binary)
+        os.symlink(os.path.join(dist, "cli.js"), link)
+        self.machine.tools[binary] = link
+        return base
+
+    def stored_snoozes(self):
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            return set(json.load(handle)["snoozes"])
+
+    def test_the_installed_version_is_read_from_the_nearest_matching_package_json(self):
+        base = self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5", decoy=True)
+        real = os.path.realpath(os.path.join(base, "dist", "cli.js"))
+        self.assertEqual(osv.installed_version(real, "@anthropic-ai/claude-code"), ("1.0.5", base))
+        self.assertIsNone(osv.installed_version(real, "@openai/codex"))
+
+    def test_a_cli_on_path_is_queried_by_name_and_version_only(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.machine.http[osv.BATCH_URL] = osv_batch({})
+        self.set_switches("osv")
+        self.machine.invoke("scan")
+        url, body = self.machine.requests[0]
+        self.assertEqual(url, osv.BATCH_URL)
+        self.assertEqual(body, {"queries": [{"package": {"name": "@anthropic-ai/claude-code", "ecosystem": "npm"}, "version": "1.0.5"}]})
+        self.assertNotIn(self.machine.home, json.dumps(body))
+
+    def test_a_malicious_package_is_urgent_with_a_stable_id(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.machine.http[osv.BATCH_URL] = osv_batch({"@anthropic-ai/claude-code": ["MAL-2026-0001"]})
+        self.set_switches("osv")
+        self.machine.invoke("scan")
+        finding = self.finding("intel:osv:npm:@anthropic-ai/claude-code:MAL-2026-0001")
+        self.assertEqual((finding["kind"], finding["level"], finding["installed"]), ("osv-malicious", "urgent", "1.0.5"))
+        self.assertEqual(finding["params"], {"ecosystem": "npm", "package": "@anthropic-ai/claude-code", "version": "1.0.5", "id": "MAL-2026-0001"})
+        self.assertEqual(finding["evidence"]["openKind"], "file")
+        self.assertTrue(finding["evidence"]["openPath"].endswith("package.json"))
+
+    def test_an_advisory_with_a_fixed_version_is_a_warning_and_one_without_is_quiet(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.machine.http[osv.BATCH_URL] = osv_batch({"@anthropic-ai/claude-code": ["GHSA-fixed-0000-0001", "PYSEC-2026-1"]})
+        self.machine.http[osv.VULN_URL + "GHSA-fixed-0000-0001"] = osv_detail({"GHSA-fixed-0000-0001": "1.0.6"})
+        self.machine.http[osv.VULN_URL + "PYSEC-2026-1"] = osv_detail({})
+        self.set_switches("osv")
+        self.machine.invoke("scan")
+        fixed = self.finding("intel:osv:npm:@anthropic-ai/claude-code:GHSA-fixed-0000-0001")
+        self.assertEqual((fixed["kind"], fixed["level"], fixed["fixed"]), ("osv-advisory", "warning", "1.0.6"))
+        unfixed = self.finding("intel:osv:npm:@anthropic-ai/claude-code:PYSEC-2026-1")
+        self.assertEqual((unfixed["level"], unfixed["fixed"]), ("quiet", None))
+
+    def test_an_advisory_gets_its_detail_fetched_once_and_then_read_from_cache(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.machine.http[osv.BATCH_URL] = osv_batch({"@anthropic-ai/claude-code": ["GHSA-once-0000-0001"]})
+        self.machine.http[osv.VULN_URL + "GHSA-once-0000-0001"] = osv_detail({"GHSA-once-0000-0001": "1.0.6"})
+        self.set_switches("osv")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("scan", now=NOW + DAY // 2)
+        urls = [url for url, _ in self.machine.requests]
+        self.assertEqual(urls.count(osv.BATCH_URL), 1)
+        self.assertEqual(urls.count(osv.VULN_URL + "GHSA-once-0000-0001"), 1)
+        self.machine.invoke("scan", now=NOW + DAY + 1)
+        self.assertEqual(sum(1 for url, _ in self.machine.requests if url == osv.BATCH_URL), 2)
+
+    def test_an_unreachable_osv_is_one_quiet_notice_and_the_rest_of_the_scan_runs(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.machine.write(self.machine.ufw_conf, "ENABLED=no\n")
+        self.set_switches("osv")
+        code, _, _ = self.machine.invoke("scan")
+        self.assertEqual(code, 0)
+        notice = self.finding("tool:osv")
+        self.assertEqual((notice["kind"], notice["level"]), ("tool-osv-unavailable", "quiet"))
+        self.assertFalse([i for i in self.ids() if i.startswith("intel:osv:")])
+        self.assertIn("firewall:ufw", self.ids())
+
+    def test_a_malformed_or_oversized_answer_is_the_same_quiet_notice(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.set_switches("osv")
+        for answer in ('{"results": 3}', " " * (osv.MAX_RESPONSE + 1)):
+            self.machine.http[osv.BATCH_URL] = answer
+            self.machine.invoke("scan", now=NOW + len(answer))
+            self.assertEqual(self.finding("tool:osv")["kind"], "tool-osv-unavailable")
+
+    def test_a_network_error_is_not_cached_so_the_next_scan_retries(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.set_switches("osv")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(sum(1 for url, _ in self.machine.requests if url == osv.BATCH_URL), 2)
+
+    def test_no_targets_means_no_request_at_all(self):
+        self.set_switches("osv")
+        self.machine.invoke("scan")
+        self.assertEqual(self.machine.requests, [])
+        self.assertEqual(self.ids(prefix="intel:osv:"), set())
+
+    def test_more_targets_than_the_cap_are_cut_and_the_check_is_not_settled(self):
+        agents = {"packages": [{"ecosystem": "PyPI", "name": f"mcp-{n}", "version": "1.0"} for n in range(osv.MAX_QUERIES + 3)]}
+        result = osv.gather(agents, lambda name: None, os.path.join(self.tmp.name, "osv.json"), NOW, osv_batch({}))
+        self.assertEqual(result["state"], "ok")
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["targets"], osv.MAX_QUERIES + 3)
+
+    def test_a_check_that_ran_fully_drops_a_stale_osv_snooze_and_a_failed_one_keeps_it(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        finding_id = "intel:osv:npm:@anthropic-ai/claude-code:MAL-2026-0002"
+        self.set_switches("osv")
+        self.machine.http[osv.BATCH_URL] = osv_batch({"@anthropic-ai/claude-code": ["MAL-2026-0002"]})
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", finding_id, "--days", "7", now=NOW + 1)
+
+        # A complete answer with no advisory: the snooze has nothing left to hide, so it is dropped.
+        self.machine.http[osv.BATCH_URL] = osv_batch({})
+        self.machine.invoke("scan", now=NOW + DAY + 10)
+        self.assertNotIn(finding_id, self.stored_snoozes())
+
+        # Malicious again, snoozed again; then OSV fails, and the snooze must survive the failed check.
+        self.machine.http[osv.BATCH_URL] = osv_batch({"@anthropic-ai/claude-code": ["MAL-2026-0002"]})
+        self.machine.invoke("scan", now=NOW + 2 * DAY + 10)
+        self.machine.invoke("snooze", finding_id, "--days", "7", now=NOW + 2 * DAY + 11)
+        self.machine.http[osv.BATCH_URL] = '{"results": 3}'
+        self.machine.invoke("scan", now=NOW + 3 * DAY + 20)
+        self.assertIn(finding_id, self.stored_snoozes())
+        self.assertEqual(self.finding("tool:osv")["kind"], "tool-osv-unavailable")
 
 
 if __name__ == "__main__":

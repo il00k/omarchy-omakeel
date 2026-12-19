@@ -612,6 +612,16 @@ def _mapping_text(entry):
     return f"{entry['address']}:{span}"
 
 
+def _intel_findings(facts):
+    """Findings from the opt-in checks (intel.py). Each spec becomes a finding with the same shape as the rest."""
+    return [
+        _finding(spec["id"], spec["category"], spec["kind"], reach=spec["reach"], params=spec["params"],
+                 fix=spec["fix"], installed=spec["installed"], fixed=spec["fixed"],
+                 evidence=_evidence(facts, spec["candidates"], spec["proof"]))
+        for spec in intel.findings(facts)
+    ]
+
+
 def build_findings(facts):
     """Every finding the enabled checks produce, before drift and levels."""
     config = {**DEFAULT_CONFIG, **facts["config"]}
@@ -622,6 +632,7 @@ def build_findings(facts):
         found += _kernel_findings(facts)
     if config["exposure"]:
         found += _exposure_findings(facts)
+    found += _intel_findings(facts)
     return found
 
 
@@ -645,6 +656,7 @@ def settled(facts):
             out.append("firewall:")
         if facts["listeners"] is not None and facts["docker"] is not None:
             out.append("exposure:")
+    out += intel.settled_prefixes(facts)
     return tuple(out)
 
 
@@ -684,6 +696,12 @@ def level_of(finding):
             return URGENT
         return WARNING if finding["new"] else QUIET
     if kind == "firewall-off":
+        return WARNING
+    if kind == "osv-malicious":
+        return URGENT
+    if kind == "osv-advisory":
+        return WARNING if finding["fixed"] else QUIET
+    if kind == "firmware-update":
         return WARNING
     return QUIET
 
