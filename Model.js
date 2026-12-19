@@ -178,6 +178,33 @@ function barShown(hasAlert, popupOpen, alwaysShow) {
   return hasAlert === true || popupOpen === true || alwaysShow === true || alwaysShow === "true"
 }
 
+// Findings that mean a check could not run, so a quiet scan says nothing about
+// it. A stale KEV copy still covers its check, so it is not a gap.
+var COVERAGE_GAPS = {
+  "tool-arch-audit-missing": "coverage.arch-audit-missing",
+  "tool-arch-audit-failed": "coverage.arch-audit-failed",
+  "tool-kev-unavailable": "coverage.kev-unavailable"
+}
+
+function coverageGaps(findings) {
+  var list = Array.isArray(findings) ? findings : []
+  return list.filter(function (f) { return f && COVERAGE_GAPS.hasOwnProperty(f.kind) })
+}
+
+// What the bar shows: "alert" for urgent or warning findings, "unknown" when
+// nothing alerts but a check could not run, else "clear". A snooze does not
+// hide a gap; switching the check off is how to opt out of it.
+function barState(summary, findings) {
+  if (summary && summary.barVisible === true) return "alert"
+  return coverageGaps(findings).length > 0 ? "unknown" : "clear"
+}
+
+// One line naming the checks that could not run, or "" when all of them ran.
+function coverageLine(findings, t) {
+  var parts = coverageGaps(findings).map(function (f) { return t(COVERAGE_GAPS[f.kind]) })
+  return parts.length > 0 ? fill(t("coverage.line"), [parts.join(", ")]) : ""
+}
+
 // A CVE id the trackers accept: CVE-YYYY-N..., with at least four digits
 // after the year. Anything else is dropped before a URL is built.
 function isCveId(value) {

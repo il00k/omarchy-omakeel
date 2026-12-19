@@ -73,7 +73,8 @@ node --test tests/*.test.js
 - The peek shows count tiles (urgent, warning, quiet, snoozed), last scan, drift, and at most four urgent or warning titles, urgent first. Titles wrap to two lines before they end in an ellipsis. The card is 400px wide, and its secondary text uses the popup foreground at `Model.SECONDARY_ALPHA` (0.9), not the theme's muted token. 0.9 clears WCAG 4.5:1 on every stock theme, including the tinted tiles on rose-pine and catppuccin-latte. Quiet findings never appear as a long list on this card. When nothing is urgent or a warning, the card says all clear and how many quiet or snoozed items sit on the board.
 - **Open board** closes the peek and calls `bar.shell.summon(manifest.id, "{}")`, with `omarchy-shell shell summon` as the fallback.
 - Uses Omarchy's `Commons.Color`, `Style`, `Button`, and `WidgetButton`.
-- The icon's visibility is `Model.barShown(hasAlert, popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
+- `Model.barState` gives `alert`, `unknown`, or `clear`. `unknown` means nothing alerts but arch-audit is missing or failed, or KEV is not available. The icon then shows a neutral `?`, and the card shows `Model.coverageLine` in place of "All clear".
+- The icon's visibility is `Model.barShown(barState !== "clear", popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
 
 ## Review board (`Panel.qml`)
 

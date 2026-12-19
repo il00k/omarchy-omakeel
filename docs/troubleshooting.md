@@ -18,6 +18,16 @@ The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 - **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
 - The finding is not snoozed. Snoozed findings never count. The **Snoozed** tab on the board lists them.
 
+## The icon shows "?"
+
+A check could not run, so OmaKeel cannot say the machine is clear. The card names what was not checked:
+
+- **arch-audit is not installed:** see [Install arch-audit for package checks](#install-arch-audit-for-package-checks).
+- **arch-audit failed:** see [arch-audit could not check packages](#arch-audit-could-not-check-packages).
+- **CISA's exploited list (not available):** see [CISA's exploited list is not available](#cisas-exploited-list-is-not-available).
+
+Fix the cause and press **Rescan**. To stop checking packages instead, switch **Host CVEs** off on the board.
+
 ## "The scan failed" in the card or board
 
 The card and the board show the first line of the scanner's error output. Run the scan in a terminal to see the full message:

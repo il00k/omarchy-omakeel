@@ -16,7 +16,8 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 
 ## Features
 
-- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
+- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those.
+- **Never a false all-clear.** When a check could not run (arch-audit is missing or failed, or CISA's exploited list is not available), the bar shows a neutral **?** and the card names what was not checked. Switch the category off to opt out. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
 - **Compact bar peek.** A click opens a short card with count tiles for urgent, warning, and quiet findings, the last scan, drift, and a few urgent or warning titles. Quiet findings stay off this card.
 - **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with count tiles, a **System posture** strip (kernel, reboot, firewall), live counts on every filter tab, search, snoozes, and detail cards.
 - **Detail cards.** Each finding's detail pane is split into **Overview**, **Proof & location**, **CVEs**, and **Recommended fix**.

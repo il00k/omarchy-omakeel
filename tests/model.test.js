@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "repoLine", "SECONDARY_ALPHA"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "repoLine", "SECONDARY_ALPHA", "barState", "coverageLine"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -404,6 +404,30 @@ test("boardFindings lists every matching row, including quiet ones the bar hides
   assert.deepEqual(M.boardFindings(findings, "all", "sshd").map((f) => f.id), ["exposure:tcp:22"])
   assert.deepEqual(M.boardFindings(findings, "all", "22").map((f) => f.id), ["exposure:tcp:22"])
   assert.equal(M.boardFindings(findings, "urgent", "zlib").length, 0)
+})
+
+test("barState shows a neutral unknown state when a coverage check could not run", () => {
+  const clean = { urgent: 0, warning: 0, quiet: 0, snoozed: 0, barVisible: false }
+  assert.equal(M.barState(clean, []), "clear")
+  assert.equal(M.barState(null, []), "clear")
+  for (const kind of ["tool-arch-audit-missing", "tool-arch-audit-failed", "tool-kev-unavailable"]) {
+    assert.equal(M.barState(clean, [finding({ id: kind, kind, level: "quiet" })]), "unknown", kind)
+  }
+  // A snooze does not hide a gap: switching the check off is the opt-out.
+  assert.equal(M.barState(clean, [finding({ id: "g", kind: "tool-arch-audit-missing", level: "quiet", snoozed: true })]), "unknown")
+  // A stale KEV copy still covers the check.
+  assert.equal(M.barState(clean, [finding({ id: "k", kind: "tool-kev-stale", level: "quiet" })]), "clear")
+  // Real alerts win over the unknown state.
+  const alert = { urgent: 1, warning: 0, quiet: 0, snoozed: 0, barVisible: true }
+  assert.equal(M.barState(alert, [finding({ id: "g", kind: "tool-arch-audit-missing", level: "quiet" })]), "alert")
+})
+
+test("coverageLine names what could not be checked, and is empty when everything ran", () => {
+  assert.equal(M.coverageLine([], t), "")
+  const line = M.coverageLine([finding({ id: "g", kind: "tool-arch-audit-missing", level: "quiet" }), finding({ id: "q", kind: "kernel-reboot", level: "quiet" })], t)
+  assert.ok(line.startsWith("Not checked:"), line)
+  assert.ok(line.includes("arch-audit"), line)
+  assert.ok(!/All clear/.test(line), line)
 })
 
 test("summaryLineFull and quietSummary name every count the bar card shows", () => {

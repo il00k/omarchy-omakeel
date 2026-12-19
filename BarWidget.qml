@@ -7,7 +7,9 @@ import qs.Ui
 import "Model.js" as Model
 
 // OmaKeel bar widget: stays out of the bar while the last scan found nothing
-// urgent and no warnings, unless "Always show icon in bar" is on. A click
+// urgent and no warnings, unless "Always show icon in bar" is on. When a
+// check could not run (arch-audit missing or failing, KEV unavailable) it
+// shows a neutral "?" instead, so a partial scan never looks all clear. A click
 // opens a compact peek: count tiles, last scan, a few urgent or warning
 // titles, Rescan, and Open board. The full review lives in Panel.qml.
 //
@@ -43,12 +45,14 @@ BarWidget {
   property bool popupOpen: false
 
   readonly property var summary: doc ? doc.summary : null
-  readonly property bool hasAlert: summary ? summary.barVisible === true : false
+  readonly property string barState: Model.barState(summary, doc ? doc.findings : [])
+  readonly property bool hasAlert: barState === "alert"
+  readonly property string coverageLine: Model.coverageLine(doc ? doc.findings : [], strings.t)
   readonly property var preview: Model.barPreview(doc ? doc.findings : [])
 
   // Hidden while nothing is urgent or a warning, except while its card is open
   // or "Always show icon in bar" is on, so a clean machine can still be opened.
-  visible: Model.barShown(root.hasAlert, root.popupOpen, setting("alwaysShow", false))
+  visible: Model.barShown(root.barState !== "clear", root.popupOpen, setting("alwaysShow", false))
   implicitWidth: visible ? button.implicitWidth : 0
   implicitHeight: button.implicitHeight
 
@@ -136,8 +140,9 @@ BarWidget {
     active: root.summary !== null && root.summary.urgent > 0
     text: root.hasAlert
       ? root.shieldIcon + " " + Commons.I18n.formatNumber(root.summary.urgent + root.summary.warning)
-      : root.shieldIcon
-    tooltipText: root.summary ? Model.tooltip(root.summary, strings.t) : strings.t("title")
+      : root.barState === "unknown" ? root.shieldIcon + " ?" : root.shieldIcon
+    tooltipText: root.barState === "unknown" ? strings.t("bar.unknown.tooltip")
+      : root.summary ? Model.tooltip(root.summary, strings.t) : strings.t("title")
     onPressed: function(mouseButton) { root.popupOpen = !root.popupOpen }
   }
 
@@ -307,8 +312,14 @@ BarWidget {
 
       Caption {
         width: parent.width
-        visible: root.doc !== null && root.preview.quietOnly
+        visible: root.doc !== null && root.preview.quietOnly && root.coverageLine === ""
         text: Model.quietSummary(root.summary, strings.t)
+      }
+
+      Label {
+        width: parent.width
+        visible: root.coverageLine !== ""
+        text: root.coverageLine
       }
 
       Divider { width: parent.width; visible: root.preview.highlights.length > 0 }

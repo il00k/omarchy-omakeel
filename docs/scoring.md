@@ -88,7 +88,9 @@ A new listener that is blocked is a **Warning**, not Urgent. A new listener that
 
 ## Tool notices (`tool-*`)
 
-Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never lights the bar. The other checks still run.
+Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never turns the bar red or amber. The other checks still run.
+
+Three of them mean a whole check is missing: arch-audit missing, arch-audit failed, and KEV not available. When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy still covers its check, so it does not show the **?**.
 
 ## Recommended fixes for other findings
 
