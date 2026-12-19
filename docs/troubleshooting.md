@@ -15,6 +15,7 @@ The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 
 - A scan has run. The panel says "No scan yet" otherwise. Press **Rescan**.
 - `status` shows `urgent 0 warning 0`. Quiet findings alone never show the icon. Open the panel to see them.
+- **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
 - The finding is not snoozed. Snoozed findings never count. The **Snoozed** section lists them.
 
 ## "The scan failed" in the panel

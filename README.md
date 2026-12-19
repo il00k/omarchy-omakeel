@@ -16,7 +16,7 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 
 ## Features
 
-- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those.
+- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
 - **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from.
 - **One copyable fix.** Click a fix to copy it with `wl-copy`. OmaKeel never runs it.
 - **Snoozes.** Acknowledge a finding for 7 or 30 days. Snoozes end early if the finding changes, for example when a fix appears.
@@ -24,6 +24,27 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **Zero polling.** The widget reads one file and watches it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
 - **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
 - **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. |
+
+With the default (off), OmaKeel stays hidden while the machine is clean. To look at the icon on a clean machine, turn the setting on, then off again when you are done:
+
+```bash
+omarchy bar set io.github.il00k.omakeel alwaysShow true --json    # show the icon while clean
+omarchy bar set io.github.il00k.omakeel alwaysShow false --json   # hide it again while clean
+```
+
+Keep `--json`, so the value is saved as a boolean. The change applies to the running bar. You can also add the key by hand to the OmaKeel entry in the `right` section of `~/.config/omarchy/shell.json`:
+
+```json
+{ "id": "io.github.il00k.omakeel", "alwaysShow": true }
+```
+
+If the bar does not update after an edit, run `omarchy-shell shell reloadPlugins`.
 
 ## Install
 

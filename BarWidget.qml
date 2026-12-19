@@ -7,9 +7,9 @@ import qs.Ui
 import "Model.js" as Model
 
 // OmaKeel: stays out of the bar while the last scan found nothing urgent and
-// no warnings. When it did, the icon shows the count, and a click opens the
-// card: what each finding means here, one copyable fix, and 7 or 30 day
-// snoozes.
+// no warnings, unless "Always show icon in bar" is on. When it did, the icon
+// shows the count, and a click opens the card: what each finding means here,
+// one copyable fix, and 7 or 30 day snoozes.
 //
 // It reads one file, latest.json, through a FileView watch (inotify, no
 // polling). The scanner runs on Rescan, on the optional user timer, or from the
@@ -38,8 +38,9 @@ BarWidget {
   readonly property var config: doc && doc.config ? doc.config : defaultConfig
   readonly property var grouped: Model.groups(doc ? doc.findings : [])
 
-  // Hidden while nothing is urgent or a warning, except while its card is open.
-  visible: hasAlert || popupOpen
+  // Hidden while nothing is urgent or a warning, except while its card is open
+  // or "Always show icon in bar" is on, so a clean machine can still be opened.
+  visible: Model.barShown(root.hasAlert, root.popupOpen, setting("alwaysShow", false))
   implicitWidth: visible ? button.implicitWidth : 0
   implicitHeight: button.implicitHeight
 

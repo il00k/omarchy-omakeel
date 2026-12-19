@@ -6,12 +6,11 @@ const os = require("os")
 const path = require("path")
 
 const root = path.join(__dirname, "..")
-
 // Model.js is a Qt QML `.pragma library` script with no exports, so Node cannot
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "SCHEMA", "QUIET_ROWS"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -268,4 +267,23 @@ test("every reach value the scanner writes has a translated label", () => {
   for (const reach of ["loaded", "installed", "listening", "docker", "kernel", "firewall"]) {
     assert.notEqual(M.reachText(finding({ reach }), t), "", reach)
   }
+})
+
+// ---- barShown
+
+test("the bar icon stays hidden while clean and alwaysShow is off or unset", () => {
+  assert.equal(M.barShown(false, false, false), false)
+  assert.equal(M.barShown(false, false, undefined), false)
+  assert.equal(M.barShown(false, false, "false"), false)
+})
+
+test("the bar icon still shows on an alert or while its card is open", () => {
+  assert.equal(M.barShown(true, false, false), true)
+  assert.equal(M.barShown(false, true, false), true)
+  assert.equal(M.barShown(false, true, undefined), true)
+})
+
+test("alwaysShow keeps the bar icon visible while clean, from a JSON true or the string true", () => {
+  assert.equal(M.barShown(false, false, true), true)
+  assert.equal(M.barShown(false, false, "true"), true)
 })

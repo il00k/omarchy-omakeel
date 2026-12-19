@@ -17,6 +17,18 @@
     "description": "Appears only when a vulnerability, reboot, or exposed port needs attention, and says why",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "right",
+    "defaults": {
+      "alwaysShow": false
+    },
+    "schema": [
+      {
+        "key": "alwaysShow",
+        "type": "boolean",
+        "label": "Always show icon in bar",
+        "description": "Keep the OmaKeel icon on the bar while nothing is urgent or a warning. A click still opens the card.",
+        "defaultValue": false
+      }
+    ]
   }
 }

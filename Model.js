@@ -162,3 +162,11 @@ function driftLine(drift, t) {
   if (!drift) return ""
   return fill(t("drift"), [drift.newCount, drift.resolvedCount])
 }
+
+// Whether the bar icon is shown. It shows while something is urgent or a
+// warning, and while its card is open. The alwaysShow setting keeps it up
+// while the scan is clean too. The setting arrives from shell.json: a JSON
+// true, or the string "true" when it was set without --json.
+function barShown(hasAlert, popupOpen, alwaysShow) {
+  return hasAlert === true || popupOpen === true || alwaysShow === true || alwaysShow === "true"
+}
