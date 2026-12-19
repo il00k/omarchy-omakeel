@@ -64,6 +64,7 @@
   "detail.unblocked": "The firewall does not block this port.",
   "detail.severity": "Severity: %1",
   "detail.versions": "Installed %1, fixed in %2",
+  "detail.fixed-in": "Fixed in %1",
   "detail.installed-only": "Installed %1",
   "detail.cves": "CVEs",
   "detail.kev": "CISA KEV",
