@@ -11,7 +11,7 @@ import json
 import sys
 import time
 
-from . import collect, model, snooze, state
+from . import agents, collect, model, snooze, state
 
 EXIT_OK = 0
 EXIT_UNKNOWN_FINDING = 2
@@ -64,8 +64,20 @@ def _scan(paths, now, deps):
             state.write_json(paths.previous, previous)
         if kept != records:
             state.write_json(paths.snoozes, snooze.dump_store(kept))
+        agent_facts = facts.get("agents")
+        if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
+            state.write_json(paths.agents_baseline, agent_facts["baseline_next"])
         state.write_json(paths.latest, document)
     return document
+
+
+def _pin(paths, sources):
+    """Accept the current MCP servers and skills as the baseline. Writes only the baseline."""
+    with state.locked(paths.state_dir):
+        agent_facts = collect.agent_scan(paths, sources)
+        merged, lines = agents.pin(agent_facts)
+        state.write_json(paths.agents_baseline, merged)
+    return lines
 
 
 def _change_snooze(paths, now, finding_id, days):
@@ -130,7 +142,9 @@ def build_parser():
 
     config_cmd = commands.add_parser("config", help="show or change the category switches")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
-                            help="host_cves, kernel or exposure")
+                            help="host_cves, kernel, exposure or agents")
+
+    commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
     open_cmd.add_argument("path")
@@ -180,6 +194,11 @@ def main(argv=None, env=None, now=None, deps=None):
         else:
             current = model.normalize_config(state.read_json(paths.config, {}))
         _say(json.dumps(current, sort_keys=True))
+        return EXIT_OK
+
+    if args.command == "agents-pin":
+        for line in _pin(paths, deps.sources):
+            _say(line)
         return EXIT_OK
 
     if args.command == "open-check":
