@@ -196,6 +196,16 @@ class DockerScanTests(CliTestCase):
         self.assertEqual((game["kind"], game["level"]), ("exposure-docker", "urgent"))
         self.assertEqual((game["params"]["port"], game["params"]["last"]), (30000, 40000))
 
+    def test_docker_proxy_listeners_inside_a_wide_range_join_the_range_finding(self):
+        self.machine.routes["docker ps"] = docker_ps_verbatim([("game", "0.0.0.0:30000-40000->30000-40000/udp")])
+        proxies = "".join(
+            f'udp UNCONN 0 0 0.0.0.0:{port} 0.0.0.0:* users:(("docker-proxy",pid=9,fd=4))\n' for port in range(30000, 30300)
+        )
+        self.machine.routes["ss -H"] = (0, proxies, "")
+        self.machine.invoke("scan")
+        exposures = [i for i in self.finding_ids() if i.startswith("exposure:")]
+        self.assertEqual(exposures, ["exposure:udp:30000-40000"])
+
 
 class LargeScanTests(CliTestCase):
     def test_every_urgent_finding_of_a_large_scan_is_written_with_its_count(self):

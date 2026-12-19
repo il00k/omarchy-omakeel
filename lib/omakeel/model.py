@@ -236,23 +236,32 @@ def _exposure_findings(facts):
             "addresses": set(), "processes": set(), "containers": set(), "docker": False,
         })
 
+    published = [p for p in facts["docker"] or [] if bind_class(p["address"]) == "wildcard"]
+    wide = [(p["proto"], p["port"], p["last"]) for p in published if p["last"] > p["port"]]
+
+    def span_of(listener):
+        # docker-proxy runs one listener per port of a published range; fold them into the range.
+        if listener["process"] == DOCKER_PROXY:
+            for proto, first, last in wide:
+                if proto == listener["proto"] and first <= listener["port"] <= last:
+                    return first, last
+        return listener["port"], listener["port"]
+
     for listener in listeners or []:
         if bind_class(listener["address"]) != "wildcard":
             continue
-        group = group_for(listener["proto"], listener["port"], listener["port"])
+        group = group_for(listener["proto"], *span_of(listener))
         group["addresses"].add(listener["address"])
         if listener["process"] == DOCKER_PROXY:
             group["docker"] = True
         elif listener["process"]:
             group["processes"].add(listener["process"])
 
-    for published in facts["docker"] or []:
-        if bind_class(published["address"]) != "wildcard":
-            continue
-        group = group_for(published["proto"], published["port"], published["last"])
+    for entry in published:
+        group = group_for(entry["proto"], entry["port"], entry["last"])
         group["docker"] = True
-        group["addresses"].add(published["address"])
-        group["containers"].add(published["container"])
+        group["addresses"].add(entry["address"])
+        group["containers"].add(entry["container"])
 
     for (proto, port, last), group in sorted(groups.items()):
         params = {
