@@ -9,11 +9,12 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import circl, cli, collect, kev, model, osv, parse, web
+from omakeel import circl, cli, collect, firmware, kev, model, osv, parse, web
 from support import FakeRun
 
 NOW = 1_800_000_000
@@ -613,6 +614,90 @@ class KevNotifyTests(HarnessCase):
         self.machine.invoke("scan", now=NOW)
         self.assertEqual(self.sent(), [])
         self.assertFalse(os.path.exists(self.machine.path("notified.json")))
+
+
+FWUPD_JSON = json.dumps({"Devices": [
+    {"Name": "ThinkPad X1 Embedded", "DeviceId": "abc123", "Serial": "SN-998877", "Version": "0.1.14",
+     "Releases": [{"Version": "0.1.18", "Summary": "fix"}]},
+    {"Name": "Nothing to install", "Version": "1.2", "Releases": []},
+    {"Name": "Bad\x07Name", "Version": None, "Releases": [{"Version": "2.0"}]},
+]})
+
+
+class FirmwareParseTests(unittest.TestCase):
+    def test_only_devices_with_a_release_are_kept_with_name_versions_and_no_ids(self):
+        found = firmware.parse_updates(FWUPD_JSON)
+        self.assertEqual(found, [
+            {"device": "ThinkPad X1 Embedded", "version": "0.1.14", "release": "0.1.18"},
+            {"device": "Bad Name", "version": None, "release": "2.0"},
+        ])
+
+    def test_an_empty_or_missing_device_list_means_no_updates(self):
+        self.assertEqual(firmware.parse_updates('{"Devices": []}'), [])
+        self.assertEqual(firmware.parse_updates("{}"), [])
+
+    def test_a_non_object_or_non_list_answer_is_refused(self):
+        for text in ("[]", '{"Devices": {}}', "not json"):
+            with self.assertRaises((parse.ParseError, ValueError), msg=text):
+                firmware.parse_updates(text)
+
+    def test_the_gather_states_cover_missing_failed_timed_out_and_nothing_to_do(self):
+        def run_with(outcome):
+            return FakeRun({"fwupdmgr get-updates": outcome})
+
+        self.assertEqual(firmware.gather(lambda name: None, run_with((0, FWUPD_JSON, ""))),
+                         {"state": "missing", "error": "", "devices": []})
+        self.assertEqual(firmware.gather(lambda name: "/usr/bin/fwupdmgr", run_with(FileNotFoundError))["state"], "missing")
+        failed = firmware.gather(lambda name: "/usr/bin/fwupdmgr", run_with((1, "", "Failed to connect\nsecond line\n")))
+        self.assertEqual((failed["state"], failed["error"]), ("failed", "Failed to connect"))
+        timed = firmware.gather(lambda name: "/usr/bin/fwupdmgr", run_with(subprocess.TimeoutExpired("fwupdmgr", 60)))
+        self.assertEqual(timed["state"], "failed")
+        nothing = firmware.gather(lambda name: "/usr/bin/fwupdmgr", run_with((2, "", "No updates available\n")))
+        self.assertEqual(nothing, {"state": "ok", "error": "", "devices": []})
+        garbled = firmware.gather(lambda name: "/usr/bin/fwupdmgr", run_with((0, "garbage", "")))
+        self.assertEqual((garbled["state"], garbled["error"]), ("failed", "unreadable output"))
+
+
+class FirmwareScanTests(HarnessCase):
+    def test_each_device_with_an_update_is_a_warning_and_no_serial_or_id_is_stored(self):
+        self.machine.tools = {"fwupdmgr": "/usr/bin/fwupdmgr"}
+        self.machine.routes["fwupdmgr get-updates"] = (0, FWUPD_JSON, "")
+        self.set_switches("firmware")
+        self.machine.invoke("scan")
+        device = self.finding("intel:firmware:thinkpad-x1-embedded")
+        self.assertEqual((device["kind"], device["level"]), ("firmware-update", "warning"))
+        self.assertEqual(device["params"], {"device": "ThinkPad X1 Embedded", "version": "0.1.14", "release": "0.1.18"})
+        raw = json.dumps(self.machine.document())
+        self.assertNotIn("SN-998877", raw)
+        self.assertNotIn("abc123", raw)
+        self.assertEqual([c for c in self.machine.commands() if "fwupdmgr" in c], ["fwupdmgr get-updates --json"])
+
+    def test_a_missing_fwupdmgr_is_a_quiet_install_hint_and_nothing_is_run(self):
+        self.set_switches("firmware")
+        self.machine.invoke("scan")
+        hint = self.finding("tool:fwupd")
+        self.assertEqual((hint["kind"], hint["level"], hint["fix"]), ("tool-fwupd-missing", "quiet", "sudo pacman -Syu --needed fwupd"))
+        self.assertFalse([c for c in self.machine.commands() if "fwupdmgr" in c])
+
+    def test_a_failed_fwupdmgr_is_a_quiet_notice_with_its_first_stderr_line(self):
+        self.machine.tools = {"fwupdmgr": "/usr/bin/fwupdmgr"}
+        self.machine.routes["fwupdmgr get-updates"] = (1, "", "daemon not running\nmore\n")
+        self.set_switches("firmware")
+        self.machine.invoke("scan")
+        notice = self.finding("tool:fwupd")
+        self.assertEqual((notice["kind"], notice["level"], notice["params"]), ("tool-fwupd-failed", "quiet", {"error": "daemon not running"}))
+
+    def test_a_device_that_is_updated_away_drops_its_snooze_on_a_complete_check(self):
+        self.machine.tools = {"fwupdmgr": "/usr/bin/fwupdmgr"}
+        self.machine.routes["fwupdmgr get-updates"] = (0, FWUPD_JSON, "")
+        self.set_switches("firmware")
+        self.machine.invoke("scan", now=NOW)
+        finding_id = "intel:firmware:thinkpad-x1-embedded"
+        self.machine.invoke("snooze", finding_id, "--days", "7", now=NOW + 1)
+        self.machine.routes["fwupdmgr get-updates"] = (0, '{"Devices": []}', "")
+        self.machine.invoke("scan", now=NOW + 2)
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            self.assertNotIn(finding_id, json.load(handle)["snoozes"])
 
 
 if __name__ == "__main__":

@@ -13,10 +13,14 @@ from __future__ import annotations
 
 import os
 
-from . import circl, notify, osv, prereq
+import re
+
+from . import circl, firmware, notify, osv, prereq
 
 OFF = "off"
 OSV_ID = "intel:osv:"
+FIRMWARE_ID = "intel:firmware:"
+STALE_ID = "intel:stale:"
 
 
 def _off(**extra):
@@ -43,6 +47,8 @@ def gather(config, paths, now, deps, facts):
         data["circl"] = circl.gather(cves, os.path.join(paths.cache_dir, circl.CACHE_FILE), now, deps.request)
     if config.get("kev_notify"):
         data["notify"] = {"enabled": True, "tool": notify.pick_tool(deps.which)}
+    if config.get("firmware"):
+        data["firmware"] = firmware.gather(deps.which, deps.run)
     return data
 
 
@@ -59,6 +65,8 @@ def settled_prefixes(facts):
     osv_fact = data.get("osv") or {}
     if osv_fact.get("state") == "ok" and osv_fact.get("complete"):
         out.append(OSV_ID)
+    if (data.get("firmware") or {}).get("state") == "ok":
+        out.append(FIRMWARE_ID)
     return tuple(out)
 
 
@@ -112,6 +120,31 @@ def enrich_cve_details(findings_list, facts):
     return out
 
 
+def _slug(name, used):
+    """A stable id part for a device name, unique within one scan."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "device"
+    slug, number = base, 2
+    while slug in used:
+        slug = f"{base}-{number}"
+        number += 1
+    used.add(slug)
+    return slug
+
+
+def _firmware_findings(firmware_fact):
+    state = firmware_fact.get("state")
+    if state == "missing":
+        return [_spec("tool:fwupd", "firmware", "tool-fwupd-missing", fix="sudo pacman -Syu --needed fwupd")]
+    if state == "failed":
+        return [_spec("tool:fwupd", "firmware", "tool-fwupd-failed", params={"error": firmware_fact.get("error") or ""})]
+    out, used = [], set()
+    for device in firmware_fact.get("devices") or []:
+        params = {"device": device["device"], "version": device["version"], "release": device["release"]}
+        out.append(_spec(f"{FIRMWARE_ID}{_slug(device['device'], used)}", "firmware", "firmware-update",
+                         params=params, installed=device["version"], fixed=device["release"]))
+    return out
+
+
 def findings(facts):
     """Every intelligence finding spec for this scan. Empty when the facts are missing (tests, old documents)."""
     data = facts.get("intel") or {}
@@ -119,6 +152,7 @@ def findings(facts):
     out += _osv_findings(data.get("osv") or {})
     if (data.get("circl") or {}).get("state") == "failed":
         out.append(_spec("tool:circl", "host-cves", "tool-circl-unavailable"))
+    out += _firmware_findings(data.get("firmware") or {})
     notify_fact = data.get("notify") or {}
     if notify_fact.get("enabled") and notify_fact.get("tool") is None:
         out.append(_spec("tool:notify", "host-cves", "tool-notify-missing",
