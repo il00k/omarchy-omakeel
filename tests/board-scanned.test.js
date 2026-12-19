@@ -68,8 +68,10 @@ test("describe falls back to the kind name and a generic note when the catalog h
   const out = M.describe(scanned({}), bare)
   assert.equal(out.title, AGENT_KIND)
   assert.equal(out.why, "board.why.fallback")
-  const real = M.describe(scanned({}), t)
-  assert.equal(real.why, en["board.why.fallback"], "the shipped catalog has the fallback key")
+  const withheld = (key) => (key === "agent.plaintext-secret.why" ? key : t(key))
+  const real = M.describe(scanned({}), withheld)
+  assert.equal(real.why, en["board.why.fallback"], "a known kind with its why key missing gets the shipped fallback")
+  assert.notEqual(M.describe(scanned({}), t).why, "", "the shipped catalog has the why key")
 })
 
 test("describe reads intel text by its full kind and never crashes on an unknown kind", () => {
@@ -80,9 +82,10 @@ test("describe reads intel text by its full kind and never crashes on an unknown
 })
 
 test("kindText is empty for a key the catalog lacks, and for a non-scanner kind", () => {
-  assert.equal(M.kindText(scanned({}), "title", bare), "")
-  assert.equal(M.kindText(scanned({}), "title", t), "")
-  assert.equal(M.kindText(scanned({}), "why", (k) => k), "")
+  const unknown = scanned({ kind: "agent-not-in-catalog" })
+  assert.equal(M.kindText(unknown, "title", bare), "")
+  assert.equal(M.kindText(unknown, "title", t), "")
+  assert.equal(M.kindText(unknown, "why", (k) => k), "")
   assert.equal(M.kindText({ kind: "cve-package" }, "title", (k) => k + "!"), "")
 })
 
