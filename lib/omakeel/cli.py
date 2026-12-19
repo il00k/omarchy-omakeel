@@ -130,7 +130,7 @@ def build_parser():
 
     config_cmd = commands.add_parser("config", help="show or change the category switches")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
-                            help="host_cves, kernel or exposure")
+                            help="switches: " + ", ".join(sorted(model.DEFAULT_CONFIG)))
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
     open_cmd.add_argument("path")

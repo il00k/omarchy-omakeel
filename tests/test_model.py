@@ -232,7 +232,7 @@ class SummaryTests(unittest.TestCase):
     def test_normalize_config_takes_only_real_booleans(self):
         self.assertEqual(
             model.normalize_config({"host_cves": False, "kernel": "no", "exposure": 0}),
-            {"host_cves": False, "kernel": True, "exposure": True},
+            {**model.DEFAULT_CONFIG, "host_cves": False, "kernel": True, "exposure": True},
         )
 
 

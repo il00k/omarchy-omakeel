@@ -30,7 +30,13 @@ SEVERITY_RANK = {"Unknown": 0, "Low": 1, "Medium": 2, "High": 3, "Critical": 4}
 BLOCKING_POLICIES = ("DROP", "REJECT")
 DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
-DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True}
+# The category switches are on by default. The opt-in intelligence checks
+# (docs/intel.md) are off until the user turns them on; each one sends nothing
+# and runs nothing while off.
+DEFAULT_CONFIG = {
+    "host_cves": True, "kernel": True, "exposure": True,
+    "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
+}
 SCHEMA = 1
 
 # The one command OmaKeel suggests for a package fix: a full system upgrade,
@@ -52,7 +58,7 @@ CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
 def normalize_config(raw):
-    """The three category switches. Anything but a real boolean falls back to on."""
+    """The switches in DEFAULT_CONFIG. Anything but a real boolean keeps that switch's default."""
     config = dict(DEFAULT_CONFIG)
     if isinstance(raw, dict):
         for key in DEFAULT_CONFIG:
