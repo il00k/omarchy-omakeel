@@ -43,6 +43,14 @@ Item {
   property int selectedIndex: 0
   property string selectedId: ""
   property var rows: []
+  // findings | mcp | checks: the tab the left and right panes show.
+  property string view: "findings"
+  property string promptTarget: Model.TARGETS[0].id
+  // Send to agent: "" | reading | sent | none | unsupported | failed. The
+  // finding is captured at the click, so a reply never lands on another card.
+  property string sendState: ""
+  property string sendAgent: ""
+  property var sendFinding: null
 
   readonly property var summary: doc ? doc.summary : null
   readonly property var config: doc && doc.config ? doc.config : defaultConfig
@@ -59,6 +67,25 @@ Item {
   readonly property string selectedCopyPath: selected ? Model.copyablePath(selected.evidence) : ""
   readonly property var selectedPaths: selected ? Model.evidencePaths(selected.evidence) : []
   readonly property var selectedProof: selected ? Model.proofLines(selected.evidence) : []
+  readonly property var selectedChips: selected ? Model.owaspChips(selected) : []
+  readonly property var selectedDocs: selected ? Model.docLinks(selected) : []
+  readonly property string selectedRule: selected && selected.params && typeof selected.params.rule === "string" && selected.params.rule !== ""
+    ? strings.t("board.detail.rule").arg(selected.params.rule) : ""
+  readonly property string selectedLine: selected && selected.params && typeof selected.params.line === "number"
+    && selected.params.line >= 1 && Math.floor(selected.params.line) === selected.params.line
+    ? strings.t("board.detail.line").arg(selected.params.line) : ""
+  readonly property var mcp: Model.mcpView(doc)
+  readonly property var switches: Model.switchRows(root.config, strings.t)
+  readonly property var prereqs: Model.prereqRows(doc, strings.t)
+  readonly property string sendStatus: {
+    if (root.sendState === "reading") return strings.t("send.reading")
+    if (root.sendState === "none") return strings.t("send.none")
+    if (root.sendState === "unsupported") return root.sendAgent !== ""
+      ? strings.t("send.unsupported").arg(root.sendAgent) : strings.t("send.unsupported.bare")
+    if (root.sendState === "failed") return strings.t("send.failed")
+    if (root.sendState === "sent") return strings.t("send.sent").arg(root.sendAgent)
+    return ""
+  }
 
   property color background: Commons.Color.popups.background
   property color foreground: Commons.Color.popups.text
@@ -76,6 +103,8 @@ Item {
     root.opened = true
     root.filter = "all"
     root.query = ""
+    root.view = "findings"
+    root.sendState = ""
     searchField.text = ""
     root.selectedIndex = 0
     root.selectedId = ""
@@ -86,6 +115,7 @@ Item {
 
   function close() {
     root.opened = false
+    root.sendState = ""
     if (root.hiding) return
     root.hiding = true
     if (root.shell && typeof root.shell.hide === "function")
@@ -118,8 +148,17 @@ Item {
     if (root.rows.length === 0) return
     root.selectedIndex = Math.max(0, Math.min(index, root.rows.length - 1))
     root.rememberSelection()
+    // A send status belongs to the card it was sent from; moving on clears it.
+    root.sendState = ""
     findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
     detailFlick.contentY = 0
+  }
+
+  // Switches between the findings, MCP and Checks tabs. MCP needs servers in
+  // the document, so the tab cannot open without them.
+  function setView(next) {
+    if (next === "mcp" && root.mcp === null) return
+    root.view = next
   }
 
   function selectDelta(delta) {
@@ -223,6 +262,66 @@ Item {
     var safe = Model.safeUrl(url)
     if (safe === "") return
     Qt.openUrlExternally(safe)
+  }
+
+  // Send to agent, on an explicit click only: read the default agent id, then
+  // launch the mapped harness with the ask-first prompt. Both steps are argv
+  // arrays. Nothing launches for "" (no default) or an unknown id.
+  function startSend() {
+    if (!root.selected || defaultAgentProcess.running) return
+    root.sendFinding = root.selected
+    root.sendAgent = ""
+    root.sendState = "reading"
+    defaultAgentProcess.command = ["omarchy-default-agent"]
+    defaultAgentProcess.running = true
+  }
+
+  function onDefaultAgent(output) {
+    if (root.sendState !== "reading" || !root.sendFinding) return
+    var plan = Model.sendPlan(output, root.sendFinding, strings.t)
+    if (plan.state === "none") {
+      root.sendState = "none"
+    } else if (plan.state === "unsupported") {
+      root.sendAgent = plan.agent
+      root.sendState = "unsupported"
+    } else {
+      root.sendAgent = plan.label
+      root.sendState = "sent"
+      root.launchAgent(plan.argv)
+    }
+  }
+
+  // A terminal lives as long as its window, so each launch gets a Process of
+  // its own; a shared one would refuse the next send until the window closed.
+  Component {
+    id: launchComponent
+    Process {
+      onExited: function(exitCode) {
+        if (exitCode !== 0) root.sendState = "failed"
+      }
+    }
+  }
+
+  function launchAgent(argv) {
+    var launch = launchComponent.createObject(root, { command: argv })
+    if (launch === null) {
+      root.sendState = "failed"
+      return
+    }
+    launch.running = true
+  }
+
+  Process {
+    id: defaultAgentProcess
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.onDefaultAgent(text)
+    }
+    // A failed read (command missing) reports here; a clean exit is handled
+    // by the output above, whichever of the two arrives first.
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.sendState === "reading") root.sendState = "failed"
+    }
   }
 
   // Opens the folder or text file the scanner recorded. latest.json is only a
@@ -348,6 +447,58 @@ Item {
         font.bold: true
         font.letterSpacing: 0.6
       }
+    }
+  }
+
+  // A small tag: foreground text on a tint of its color, never colored text.
+  component Badge: Rectangle {
+    id: badge
+    property string text: ""
+    property color tint: Commons.Color.muted
+
+    width: badgeText.implicitWidth + Style.space(12)
+    height: badgeText.implicitHeight + Style.space(6)
+    radius: root.cornerRadius
+    color: root.tinted(badge.tint, 0.18)
+    border.color: root.tinted(badge.tint, 0.6)
+    border.width: Math.max(1, Style.space(1))
+
+    Label {
+      id: badgeText
+      anchors.centerIn: parent
+      text: badge.text
+      font.pixelSize: Style.font.bodySmall
+      font.bold: true
+    }
+  }
+
+  // An OWASP tag. With a safe reference page it is underlined and opens that
+  // page; without one it is plain text.
+  component OwaspChip: Rectangle {
+    id: chip
+    property string tag: ""
+    property string url: ""
+
+    width: chipText.implicitWidth + Style.space(14)
+    height: chipText.implicitHeight + Style.space(6)
+    radius: root.cornerRadius
+    color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
+    border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.3)
+    border.width: Math.max(1, Style.space(1))
+
+    Label {
+      id: chipText
+      anchors.centerIn: parent
+      text: chip.tag
+      font.bold: true
+      font.underline: chip.url !== ""
+      font.pixelSize: Style.font.bodySmall
+    }
+    MouseArea {
+      anchors.fill: parent
+      enabled: chip.url !== ""
+      cursorShape: chip.url !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+      onClicked: root.openCve(chip.url)
     }
   }
 
@@ -591,11 +742,24 @@ Item {
             }
           }
 
-          Caption {
+          // Urgent red as text fails 4.5:1 on light themes, so the notice keeps
+          // red in its tint and draws its words in the foreground.
+          Rectangle {
             width: parent.width
             visible: root.scanFailed
-            color: Commons.Color.urgent
-            text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+            height: scanFailedText.implicitHeight + Style.space(12)
+            radius: root.cornerRadius
+            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
+            border.color: Commons.Color.urgent
+            border.width: Math.max(1, Style.space(1))
+
+            Label {
+              id: scanFailedText
+              x: Style.space(8)
+              y: Style.space(6)
+              width: parent.width - Style.space(16)
+              text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+            }
           }
           Caption {
             width: parent.width
@@ -618,11 +782,40 @@ Item {
             color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
           }
 
+          // Tabs: the findings board, the shared MCP servers (only when the
+          // document has some), and the Checks switches.
+          Row {
+            id: viewTabs
+            width: parent.width
+            spacing: Style.space(6)
+
+            Button {
+              text: strings.t("board.view.findings")
+              bordered: true
+              selected: root.view === "findings"
+              onClicked: root.setView("findings")
+            }
+            Button {
+              visible: root.mcp !== null
+              text: strings.t("board.view.mcp")
+              bordered: true
+              selected: root.view === "mcp"
+              onClicked: root.setView("mcp")
+            }
+            Button {
+              text: strings.t("board.view.checks")
+              bordered: true
+              selected: root.view === "checks"
+              onClicked: root.setView("checks")
+            }
+          }
+
           // Master-detail
           Row {
             width: parent.width
             height: parent.height - y
             spacing: Style.space(12)
+            visible: root.view === "findings"
 
             Column {
               width: Math.floor(parent.width * 0.42)
@@ -814,6 +1007,48 @@ Item {
                     visible: text !== ""
                     text: Model.mirrorLine(root.selected, strings.t)
                   }
+                  Caption {
+                    width: parent.width
+                    visible: text !== ""
+                    text: root.selectedRule
+                  }
+                }
+
+                // OWASP tags, each to its reference page, and the reference list
+                Card {
+                  visible: root.selectedChips.length > 0 || root.selectedDocs.length > 0
+                  heading: strings.t("board.owasp.title")
+
+                  Flow {
+                    width: parent.width
+                    spacing: Style.space(6)
+                    visible: root.selectedChips.length > 0
+
+                    Repeater {
+                      model: root.selectedChips
+                      delegate: OwaspChip {
+                        required property var modelData
+                        tag: modelData.tag
+                        url: modelData.url
+                      }
+                    }
+                  }
+                  Repeater {
+                    model: root.selectedDocs
+                    delegate: Label {
+                      required property var modelData
+                      width: parent.width
+                      text: modelData
+                      font.pixelSize: Style.font.bodySmall
+                      font.underline: true
+                      wrapMode: Text.WrapAnywhere
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openCve(modelData)
+                      }
+                    }
+                  }
                 }
 
                 // Local location and proof, with the verified snippet
@@ -821,6 +1056,11 @@ Item {
                   visible: root.selected !== null
                   heading: strings.t("card.proof")
 
+                  Caption {
+                    width: parent.width
+                    visible: text !== ""
+                    text: root.selectedLine
+                  }
                   Caption {
                     width: parent.width
                     visible: root.selectedPaths.length > 0
@@ -956,9 +1196,16 @@ Item {
                         text: [
                           cveRow.modelData.advisory,
                           cveRow.modelData.fixed ? strings.t("detail.fixed-in").arg(cveRow.modelData.fixed) : "",
-                          cveRow.modelData.status
+                          cveRow.modelData.status,
+                          cveRow.modelData.cvss !== null ? strings.t("board.detail.cvss").arg(cveRow.modelData.cvss) : "",
+                          cveRow.modelData.published !== "" ? strings.t("board.detail.published").arg(cveRow.modelData.published) : ""
                         ].filter(function(part) { return part !== "" }).join(" · ")
                         visible: text !== ""
+                      }
+                      Caption {
+                        width: parent.width
+                        visible: cveRow.modelData.circlSummary !== ""
+                        text: cveRow.modelData.circlSummary
                       }
 
                       Row {
@@ -1032,6 +1279,64 @@ Item {
                     visible: root.selectedFix !== null
                     text: root.selectedFix ? root.selectedFix.guidance : ""
                   }
+                  Button {
+                    visible: root.selectedFix !== null && root.selectedFix.command !== ""
+                    text: root.selected !== null && root.copiedKey === "fix:" + root.selected.id ? strings.t("copy.done") : strings.t("copy.fix")
+                    bordered: true
+                    onClicked: if (root.selected && root.selectedFix) root.copyText("fix:" + root.selected.id, root.selectedFix.command)
+                  }
+
+                  // Copy fix prompt: a Markdown prompt for the chosen harness,
+                  // built from the finding fields only. Copying never runs anything.
+                  Caption {
+                    width: parent.width
+                    visible: root.selected !== null
+                    text: strings.t("copy.prompt.target")
+                    font.bold: true
+                  }
+                  Flow {
+                    width: parent.width
+                    spacing: Style.space(6)
+                    visible: root.selected !== null
+
+                    Repeater {
+                      model: Model.TARGETS
+                      delegate: Button {
+                        required property var modelData
+                        text: modelData.label
+                        bordered: true
+                        selected: root.promptTarget === modelData.id
+                        onClicked: root.promptTarget = modelData.id
+                      }
+                    }
+                  }
+                  Button {
+                    visible: root.selected !== null
+                    text: root.selected !== null && root.copiedKey === "prompt:" + root.selected.id
+                      ? strings.t("copy.prompt.done") : strings.t("copy.prompt")
+                    bordered: true
+                    onClicked: if (root.selected) root.copyText("prompt:" + root.selected.id,
+                      Model.fixPrompt(root.selected, Model.targetLabel(root.promptTarget), strings.t))
+                  }
+
+                  // Send to agent: asks first, and never claims a fix. Verify with Rescan.
+                  Caption {
+                    width: parent.width
+                    visible: root.selected !== null
+                    text: strings.t("send.hint")
+                  }
+                  Button {
+                    visible: root.selected !== null
+                    text: strings.t("send.button")
+                    bordered: true
+                    enabled: root.sendState !== "reading"
+                    onClicked: root.startSend()
+                  }
+                  Caption {
+                    width: parent.width
+                    visible: text !== ""
+                    text: root.sendStatus
+                  }
                 }
 
                 Row {
@@ -1061,6 +1366,165 @@ Item {
                     text: strings.t("unsnooze")
                     bordered: true
                     onClicked: if (root.selected) root.unsnooze(root.selected.id)
+                  }
+                }
+              }
+            }
+          }
+
+          // The MCP and Checks tabs. Read-only except for the switches, which
+          // run the scanner's config command exactly as the header buttons do.
+          Flickable {
+            id: otherFlick
+            visible: root.view !== "findings"
+            width: parent.width
+            height: parent.height - y
+            clip: true
+            contentWidth: width
+            contentHeight: otherColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+            onVisibleChanged: if (visible) contentY = 0
+
+            Column {
+              id: otherColumn
+              width: otherFlick.width
+              spacing: Style.space(10)
+
+              Card {
+                visible: root.view === "mcp" && root.mcp !== null
+                heading: strings.t("board.mcp.title")
+
+                Caption {
+                  width: parent.width
+                  text: strings.t("board.mcp.intro")
+                }
+              }
+
+              Repeater {
+                model: root.view === "mcp" && root.mcp !== null ? root.mcp.servers : []
+                delegate: Card {
+                  id: serverCard
+                  required property var modelData
+
+                  Label {
+                    width: parent.width
+                    text: serverCard.modelData.name
+                    font.bold: true
+                    wrapMode: Text.WrapAnywhere
+                  }
+                  Caption {
+                    width: parent.width
+                    visible: serverCard.modelData.agents.length > 0
+                    text: strings.t("board.mcp.agents").arg(serverCard.modelData.agents.join(", "))
+                  }
+                  Row {
+                    spacing: Style.space(6)
+                    visible: serverCard.modelData.shared || serverCard.modelData.drift
+
+                    Badge {
+                      visible: serverCard.modelData.shared
+                      text: strings.t("board.mcp.shared")
+                      tint: Commons.Color.accent
+                    }
+                    Badge {
+                      visible: serverCard.modelData.drift
+                      text: strings.t("board.mcp.drift")
+                      tint: Commons.Color.warning
+                    }
+                  }
+                  Caption {
+                    width: parent.width
+                    text: strings.t("board.mcp.linked").arg(serverCard.modelData.findings)
+                  }
+                }
+              }
+
+              Card {
+                visible: root.view === "checks"
+                heading: strings.t("checks")
+
+                Caption {
+                  width: parent.width
+                  text: strings.t("board.checks.intro")
+                }
+                Repeater {
+                  model: root.view === "checks" ? root.switches : []
+                  delegate: Row {
+                    id: switchRow
+                    required property var modelData
+                    width: parent.width
+                    spacing: Style.space(10)
+
+                    Column {
+                      width: parent.width - switchToggle.width - switchRow.spacing
+                      spacing: Style.space(2)
+
+                      Label {
+                        width: parent.width
+                        text: switchRow.modelData.label
+                        font.bold: true
+                      }
+                      Caption {
+                        width: parent.width
+                        text: switchRow.modelData.hint
+                      }
+                    }
+                    Button {
+                      id: switchToggle
+                      text: switchRow.modelData.on ? strings.t("board.check.on") : strings.t("board.check.off")
+                      bordered: true
+                      selected: switchRow.modelData.on
+                      onClicked: root.setSwitch(switchRow.modelData.key, !switchRow.modelData.on)
+                    }
+                  }
+                }
+              }
+
+              Card {
+                visible: root.view === "checks" && root.prereqs.length > 0
+                heading: strings.t("board.prereq.title")
+
+                Repeater {
+                  model: root.view === "checks" ? root.prereqs : []
+                  delegate: Column {
+                    id: prereqItem
+                    required property var modelData
+                    width: parent.width
+                    spacing: Style.space(4)
+
+                    Label {
+                      width: parent.width
+                      text: prereqItem.modelData.package !== ""
+                        ? prereqItem.modelData.tool + " (" + prereqItem.modelData.package + ")"
+                        : prereqItem.modelData.tool
+                      font.bold: true
+                      wrapMode: Text.WrapAnywhere
+                    }
+                    Caption {
+                      width: parent.width
+                      text: strings.t("board.prereq.needed").arg(prereqItem.modelData.featureLabel)
+                    }
+                    Snippet {
+                      visible: prereqItem.modelData.command !== ""
+                      Label {
+                        width: parent.width
+                        text: prereqItem.modelData.command
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.bodySmall
+                        wrapMode: Text.WrapAnywhere
+                      }
+                    }
+                    Button {
+                      visible: prereqItem.modelData.command !== ""
+                      text: root.copiedKey === "command:" + prereqItem.modelData.tool ? strings.t("copy.done") : strings.t("copy.command")
+                      bordered: true
+                      onClicked: root.copyText("command:" + prereqItem.modelData.tool, prereqItem.modelData.command)
+                    }
+                    Caption {
+                      width: parent.width
+                      text: strings.t("board.prereq.never")
+                    }
                   }
                 }
               }
