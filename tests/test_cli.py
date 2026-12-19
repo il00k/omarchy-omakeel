@@ -206,6 +206,23 @@ class DockerScanTests(CliTestCase):
         exposures = [i for i in self.finding_ids() if i.startswith("exposure:")]
         self.assertEqual(exposures, ["exposure:udp:30000-40000"])
 
+    def test_root_owned_proxies_without_a_process_name_join_the_range_finding(self):
+        self.machine.routes["docker ps"] = docker_ps_verbatim([("game", "0.0.0.0:30000-40000->30000-40000/udp")])
+        unnamed = "".join(f"udp UNCONN 0 0 0.0.0.0:{port} 0.0.0.0:*\n" for port in range(30000, 30300))
+        self.machine.routes["ss -H"] = (0, unnamed, "")
+        self.machine.invoke("scan")
+        exposures = [i for i in self.finding_ids() if i.startswith("exposure:")]
+        self.assertEqual(exposures, ["exposure:udp:30000-40000"])
+
+    def test_a_named_program_inside_a_wide_range_is_still_its_own_finding(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.routes["docker ps"] = docker_ps_verbatim([("game", "0.0.0.0:30000-40000->30000-40000/udp")])
+        self.machine.routes["ss -H"] = (0, 'udp UNCONN 0 0 [::]:35000 [::]:* users:(("syncthing",pid=7,fd=9))\n', "")
+        self.machine.invoke("scan")
+        own = self.finding("exposure:udp:35000")
+        self.assertEqual((own["kind"], own["level"], own["params"]["processes"]), ("exposure-listener", "urgent", ["syncthing"]))
+        self.assertIn("exposure:udp:30000-40000", self.finding_ids())
+
 
 class LargeScanTests(CliTestCase):
     def test_every_urgent_finding_of_a_large_scan_is_written_with_its_count(self):

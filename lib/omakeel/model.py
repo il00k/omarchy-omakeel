@@ -241,7 +241,8 @@ def _exposure_findings(facts):
 
     def span_of(listener):
         # docker-proxy runs one listener per port of a published range; fold them into the range.
-        if listener["process"] == DOCKER_PROXY:
+        # It runs as root, so ss usually shows it with no process name to a normal user.
+        if listener["process"] in (DOCKER_PROXY, ""):
             for proto, first, last in wide:
                 if proto == listener["proto"] and first <= listener["port"] <= last:
                     return first, last
