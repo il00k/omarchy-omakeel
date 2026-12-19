@@ -18,6 +18,7 @@
   "section.warning": "Warning",
   "section.quiet": "Quiet",
   "section.snoozed": "Snoozed",
+  "section.hidden": "%1 more quiet or snoozed findings are not shown. Run omakeel-scan status to list them all.",
   "fix.label": "Fix",
   "fix.copy": "Click to copy",
   "fix.copied": "Copied",

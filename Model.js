@@ -5,8 +5,10 @@
 // it under node.
 
 var SCHEMA = 1
-var MAX_INPUT = 2000000
-var MAX_FINDINGS = 300
+var MAX_INPUT = 16 * 1024 * 1024
+// Quiet and snoozed rows past this many are counted, not drawn. Urgent and
+// warning rows are always all drawn.
+var QUIET_ROWS = 50
 var LEVELS = ["urgent", "warning", "quiet"]
 var KINDS = [
   "cve-package", "kernel-reboot", "firewall-off", "exposure-docker",
@@ -23,7 +25,6 @@ function parseDocument(text) {
   var doc
   try { doc = JSON.parse(text) } catch (e) { return null }
   if (!doc || doc.schema !== SCHEMA || !doc.summary || !Array.isArray(doc.findings)) return null
-  if (doc.findings.length > MAX_FINDINGS) return null
   var findings = []
   for (var i = 0; i < doc.findings.length; i++) {
     var f = doc.findings[i]
@@ -41,13 +42,22 @@ function fill(template, args) {
   return out
 }
 
-// Active findings in panel order, then the snoozed ones.
+// Active findings in panel order, then the snoozed ones. hidden counts the
+// quiet and snoozed rows left out past QUIET_ROWS.
 function groups(findings) {
-  var out = { urgent: [], warning: [], quiet: [], snoozed: [] }
+  var out = { urgent: [], warning: [], quiet: [], snoozed: [], hidden: 0 }
   for (var i = 0; i < findings.length; i++) {
     var f = findings[i]
     if (f.snoozed) out.snoozed.push(f)
     else out[f.level].push(f)
+  }
+  var capped = ["quiet", "snoozed"]
+  for (var j = 0; j < capped.length; j++) {
+    var rows = out[capped[j]]
+    if (rows.length > QUIET_ROWS) {
+      out.hidden += rows.length - QUIET_ROWS
+      out[capped[j]] = rows.slice(0, QUIET_ROWS)
+    }
   }
   return out
 }

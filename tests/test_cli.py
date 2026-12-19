@@ -197,6 +197,18 @@ class DockerScanTests(CliTestCase):
         self.assertEqual((game["params"]["port"], game["params"]["last"]), (30000, 40000))
 
 
+class LargeScanTests(CliTestCase):
+    def test_every_urgent_finding_of_a_large_scan_is_written_with_its_count(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        lines = "".join(f"tcp LISTEN 0 128 0.0.0.0:{port} 0.0.0.0:*\n" for port in range(20000, 20400))
+        self.machine.routes["ss -H"] = (0, lines, "")
+        self.machine.invoke("scan")
+        doc = self.machine.document()
+        urgent = [f for f in doc["findings"] if f["level"] == "urgent"]
+        self.assertEqual(len(urgent), 400)
+        self.assertEqual(doc["summary"]["urgent"], 400)
+
+
 class SnoozeCommandTests(CliTestCase):
     def setUp(self):
         super().setUp()

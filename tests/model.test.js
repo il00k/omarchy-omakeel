@@ -6,7 +6,7 @@ const path = require("path")
 
 const root = path.join(__dirname, "..")
 const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
-const M = new Function(source + "\nreturn { parseDocument, fill, groups, describe, reachText, wakeText, copyable, tooltip, summaryLine, driftLine, SCHEMA, MAX_FINDINGS }")()
+const M = new Function(source + "\nreturn { parseDocument, fill, groups, describe, reachText, wakeText, copyable, tooltip, summaryLine, driftLine, SCHEMA, QUIET_ROWS }")()
 
 const en = JSON.parse(fs.readFileSync(path.join(root, "i18n", "en.json"), "utf8"))
 const t = (key) => (Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key)
@@ -39,7 +39,7 @@ test("parseDocument rejects text that is not JSON, empty, or too large", () => {
   assert.equal(M.parseDocument("{not json"), null)
   assert.equal(M.parseDocument(""), null)
   assert.equal(M.parseDocument(null), null)
-  assert.equal(M.parseDocument("x".repeat(2000001)), null)
+  assert.equal(M.parseDocument("x".repeat(16 * 1024 * 1024 + 1)), null)
 })
 
 test("parseDocument rejects another schema version or a missing summary", () => {
@@ -58,10 +58,31 @@ test("parseDocument drops findings with an unknown level or kind instead of show
   assert.deepEqual(doc.findings.map((f) => f.id), ["ok"])
 })
 
-test("parseDocument rejects a document with more findings than the panel can show", () => {
-  const many = []
-  for (let i = 0; i <= M.MAX_FINDINGS; i++) many.push(finding({ id: "f" + i, kind: "firewall-off", level: "warning" }))
-  assert.equal(M.parseDocument(JSON.stringify(document(many))), null)
+function many(count, level, extra) {
+  const out = []
+  for (let i = 0; i < count; i++) out.push(finding(Object.assign({ id: level + i, kind: "exposure-listener", level }, extra || {})))
+  return out
+}
+
+test("a large scan still loads, with every urgent and warning finding", () => {
+  const all = many(400, "urgent").concat(many(30, "warning"), many(600, "quiet"))
+  const doc = M.parseDocument(JSON.stringify(document(all)))
+  assert.notEqual(doc, null)
+  const shown = M.groups(doc.findings)
+  assert.equal(shown.urgent.length, 400)
+  assert.equal(shown.warning.length, 30)
+})
+
+test("a large scan shows a bounded number of quiet and snoozed rows and counts the rest", () => {
+  const all = many(600, "quiet").concat(many(70, "urgent", { snoozed: true }))
+  const shown = M.groups(all)
+  assert.equal(shown.quiet.length, M.QUIET_ROWS)
+  assert.equal(shown.snoozed.length, M.QUIET_ROWS)
+  assert.equal(shown.hidden, 600 + 70 - 2 * M.QUIET_ROWS)
+})
+
+test("a small scan hides nothing", () => {
+  assert.equal(M.groups(many(3, "quiet")).hidden, 0)
 })
 
 // ---- fill

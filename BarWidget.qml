@@ -428,6 +428,12 @@ BarWidget {
           items: root.grouped.snoozed
         }
 
+        Caption {
+          width: parent.width
+          visible: root.grouped.hidden > 0
+          text: strings.t("section.hidden").arg(Commons.I18n.formatNumber(root.grouped.hidden))
+        }
+
         Divider { width: parent.width }
 
         Label {
