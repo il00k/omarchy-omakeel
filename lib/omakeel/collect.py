@@ -21,6 +21,13 @@ PACMAN_TIMEOUT = 30
 KEV_FETCH_TIMEOUT = 15
 MAX_KEV_BYTES = 8 * 1024 * 1024
 USER_AGENT = "omakeel/1 (+https://github.com/il00k/omarchy-omakeel)"
+# Files per package OmaKeel checks on disk. Ranked first, then stat'ed.
+CANDIDATES_PER_PACKAGE = 12
+# Package paths that are never useful evidence: docs, headers, man pages.
+SKIP_PACKAGE_PATHS = (
+    "/usr/share/doc/", "/usr/share/man/", "/usr/share/info/", "/usr/include/",
+    "/usr/share/licenses/", "/usr/share/locale/",
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +38,7 @@ class Sources:
     ufw_conf: str = "/etc/ufw/ufw.conf"
     ufw_default: str = "/etc/default/ufw"
     proc_dir: str = "/proc"
+    docker_daemon: str = "/etc/docker/daemon.json"
 
 
 def run_command(argv, timeout):
@@ -75,7 +83,11 @@ def _first_line(text):
 
 
 def arch_audit(run):
-    """Advisories for installed packages, from `arch-audit --json`."""
+    """Advisories for installed packages, from `arch-audit --json`.
+
+    arch-audit fetches the current security tracker on every run, so each scan
+    starts from fresh advisory data. OmaKeel never refreshes it with sudo.
+    """
     try:
         code, out, err = run(["arch-audit", "--json"], ARCH_AUDIT_TIMEOUT)
     except FileNotFoundError:
@@ -101,6 +113,24 @@ def installed_versions(run, names):
     except (OSError, subprocess.TimeoutExpired):
         return {}
     return parse.parse_pacman_q(out)
+
+
+def repo_versions(run, names):
+    """Versions in the local sync database, from `pacman -Si` (read-only, no sudo).
+
+    Returns {name: version}, with names the database does not have left out. A
+    package that is not in the database is not an error. None means the database
+    could not be read at all, so the fix could not be checked.
+    """
+    if not names:
+        return {}
+    try:
+        code, out, err = run(["pacman", "-Si", *names], PACMAN_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if code != 0 and not out.strip() and "was not found" not in err:
+        return None
+    return parse.parse_pacman_si(out)
 
 
 def mapped_paths(proc_dir):
@@ -129,28 +159,88 @@ def mapped_paths(proc_dir):
     return paths
 
 
-def loaded_packages(run, names, proc_dir):
-    """The packages (among names) that own a file a running process uses."""
+def owned_files(run, names):
+    """{package: [file paths]} from `pacman -Ql`, for the packages named."""
     if not names:
-        return []
+        return {}
     try:
         _, out, _ = run(["pacman", "-Ql", *names], PACMAN_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    owned = parse.parse_pacman_ql(out)
+        return {}
+    return parse.parse_pacman_ql(out)
+
+
+def loaded_paths(owned, proc_dir):
+    """{package: [paths]} for each package whose file a running process maps or runs."""
     mapped = mapped_paths(proc_dir)
-    return sorted(name for name in names if any(path in mapped for path in owned.get(name, [])))
+    out = {}
+    for name, files in owned.items():
+        hits = sorted(path for path in files if path in mapped)
+        if hits:
+            out[name] = hits
+    return out
 
 
-def listeners(run):
-    """Listening TCP and UDP sockets, or None if ss cannot run."""
+def preferred_files(paths):
+    """The program and library files of one package, most useful first, capped for stat."""
+    keep = [path for path in paths if not path.startswith(SKIP_PACKAGE_PATHS)]
+
+    def rank(path):
+        if "/bin/" in path or "/sbin/" in path:
+            return (0, path)
+        if ".so" in os.path.basename(path):
+            return (1, path)
+        return (2, path)
+
+    return sorted(keep, key=rank)[:CANDIDATES_PER_PACKAGE]
+
+
+def kinds(paths):
+    """{path: 'file' or 'dir'} for each path that exists, plus the folder of each file.
+
+    The folder of a file is included, so the board can open it when the file is a program.
+    """
+    found = {}
+    for path in paths:
+        if not path or not path.startswith("/"):
+            continue
+        try:
+            if os.path.isdir(path):
+                found[path] = "dir"
+            elif os.path.isfile(path):
+                found[path] = "file"
+                folder = os.path.dirname(path)
+                if os.path.isdir(folder):
+                    found[folder] = "dir"
+        except OSError:
+            continue
+    return found
+
+
+def listeners(run, proc_dir):
+    """Listening TCP and UDP sockets, or None if ss cannot run.
+
+    Each one carries its ss line and, when the owner's program is readable, the
+    path it runs from (exe). Root-owned programs are unreadable without root,
+    so exe is None for them.
+    """
     try:
         code, out, _ = run(["ss", "-H", "-t", "-u", "-l", "-n", "-p"], SS_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if code != 0:
         return None
-    return parse.parse_ss(out)
+    found = parse.parse_ss(out)
+    for listener in found:
+        listener["exe"] = _exe(proc_dir, listener["pid"]) if listener["pid"] else None
+    return found
+
+
+def _exe(proc_dir, pid):
+    try:
+        return parse.strip_deleted(os.readlink(os.path.join(proc_dir, str(pid), "exe")))
+    except OSError:
+        return None
 
 
 def docker_published(run):
@@ -194,52 +284,97 @@ def kernel_entries(modules_dir):
 
 
 def firewall(sources):
-    """ufw's state from its config files, which are readable without root."""
+    """ufw's state from its config files, which are readable without root.
+
+    The raw ENABLED and DEFAULT_INPUT_POLICY lines come back too, so the board can
+    quote exactly what the file says.
+    """
+    paths = {"confPath": sources.ufw_conf, "defaultPath": sources.ufw_default}
     try:
         conf = _read_text(sources.ufw_conf)
     except FileNotFoundError:
-        return {"state": "missing", "policy": None}
+        return {**paths, "state": "missing", "policy": None, "enabledLine": None, "policyLine": None}
     except OSError:
-        return {"state": "unknown", "policy": None}
+        return {**paths, "state": "unknown", "policy": None, "enabledLine": None, "policyLine": None}
     enabled = (parse.parse_ufw_value(conf, "ENABLED") or "").lower()
     state_name = {"yes": "active", "no": "inactive"}.get(enabled, "unknown")
     policy = None
+    policy_line = None
     try:
-        policy = parse.parse_ufw_value(_read_text(sources.ufw_default), "DEFAULT_INPUT_POLICY")
+        default_text = _read_text(sources.ufw_default)
+        policy = parse.parse_ufw_value(default_text, "DEFAULT_INPUT_POLICY")
+        policy_line = parse.config_line(default_text, "DEFAULT_INPUT_POLICY")
     except OSError:
         pass
-    return {"state": state_name, "policy": policy.upper() if policy else None}
+    return {
+        **paths,
+        "state": state_name,
+        "policy": policy.upper() if policy else None,
+        "enabledLine": parse.config_line(conf, "ENABLED"),
+        "policyLine": policy_line,
+    }
 
 
 def collect_facts(config, now, paths, deps):
     """Every fact a scan needs, for the checks that are switched on."""
     running = deps.running or os.uname().release
+    sources = deps.sources
     facts = {"config": config}
 
     if config["host_cves"]:
         audit = arch_audit(deps.run)
         names = sorted({name for advisory in audit["advisories"] for name in advisory["packages"]})
+        owned = owned_files(deps.run, names)
         facts["arch_audit"] = audit
         facts["installed"] = installed_versions(deps.run, names)
-        facts["loaded"] = loaded_packages(deps.run, names, deps.sources.proc_dir)
+        facts["loaded_paths"] = loaded_paths(owned, sources.proc_dir)
+        facts["loaded"] = sorted(facts["loaded_paths"])
+        facts["files"] = {name: preferred_files(owned.get(name, [])) for name in names}
+        versions = repo_versions(deps.run, names)
+        facts["repo"] = {"state": "unavailable"} if versions is None else {"state": "ok", "versions": versions}
         facts["kev"] = kev.load(paths.kev_cache, now, deps.fetch).as_facts()
     else:
         facts["arch_audit"] = {"state": "ok", "advisories": [], "error": ""}
         facts["installed"] = {}
         facts["loaded"] = []
+        facts["loaded_paths"] = {}
+        facts["files"] = {}
+        facts["repo"] = {"state": "unavailable"}
         facts["kev"] = {"status": "off", "cves": [], "fetchedAt": None}
 
     if config["kernel"]:
-        facts["kernel"] = model.kernel_status(running, kernel_entries(deps.sources.modules_dir))
+        status = model.kernel_status(running, kernel_entries(sources.modules_dir))
+        status["dir"] = os.path.join(sources.modules_dir, status["newest"]) if status["newest"] else None
+        facts["kernel"] = status
     else:
         facts["kernel"] = None
+    facts["proc_version"] = os.path.join(sources.proc_dir, "version")
 
     if config["exposure"]:
-        facts["firewall"] = firewall(deps.sources)
-        facts["listeners"] = listeners(deps.run)
+        facts["firewall"] = firewall(sources)
+        facts["listeners"] = listeners(deps.run, sources.proc_dir)
         facts["docker"] = docker_published(deps.run)
     else:
         facts["firewall"] = {"state": "unknown", "policy": None}
         facts["listeners"] = None
         facts["docker"] = None
+    facts["docker_config"] = sources.docker_daemon
+
+    facts["fs"] = kinds(_candidate_paths(facts))
     return facts
+
+
+def _candidate_paths(facts):
+    """Every path a finding might cite, so each one is checked on disk once."""
+    found = [facts.get("docker_config"), facts.get("proc_version")]
+    for files in (facts.get("files") or {}).values():
+        found += files
+    for files in (facts.get("loaded_paths") or {}).values():
+        found += files
+    kernel = facts.get("kernel") or {}
+    found.append(kernel.get("dir"))
+    firewall = facts.get("firewall") or {}
+    found += [firewall.get("confPath"), firewall.get("defaultPath")]
+    for listener in facts.get("listeners") or []:
+        found.append(listener.get("exe"))
+    return [path for path in found if path]

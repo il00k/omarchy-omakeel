@@ -66,7 +66,10 @@ class DockerPsParsingTests(unittest.TestCase):
 
     def test_a_range_wider_than_the_expansion_limit_is_kept_as_one_range(self):
         wide = parse.parse_docker_ps("game\t0.0.0.0:30000-40000->30000-40000/udp\n")
-        self.assertEqual(wide, [{"container": "game", "proto": "udp", "address": "0.0.0.0", "port": 30000, "last": 40000}])
+        self.assertEqual(wide, [{
+            "container": "game", "proto": "udp", "address": "0.0.0.0", "port": 30000, "last": 40000,
+            "mapping": "0.0.0.0:30000-40000->30000-40000/udp",
+        }])
 
     def test_empty_output_means_nothing_published(self):
         self.assertEqual(parse.parse_docker_ps(""), [])
@@ -160,6 +163,49 @@ class UfwConfigTests(unittest.TestCase):
 
     def test_comments_are_ignored(self):
         self.assertIsNone(parse.parse_ufw_value("# ENABLED=yes\n", "ENABLED"))
+
+    def test_the_raw_line_is_quoted_exactly_as_written(self):
+        self.assertEqual(parse.config_line('# x\nENABLED=no\n', "ENABLED"), "ENABLED=no")
+        self.assertEqual(parse.config_line('DEFAULT_INPUT_POLICY="DROP"\n', "DEFAULT_INPUT_POLICY"), 'DEFAULT_INPUT_POLICY="DROP"')
+        self.assertIsNone(parse.config_line("# ENABLED=yes\n", "ENABLED"))
+
+
+class AdvisoryTypeTests(unittest.TestCase):
+    def test_the_advisory_type_is_kept_as_arch_audit_prints_it(self):
+        raw = '[{"name": "AVG-2901", "packages": ["pam"], "status": "Vulnerable", "type": "arbitrary filesystem access", "severity": "High", "fixed": null, "issues": ["CVE-2025-6020"]}]'
+        self.assertEqual(parse.parse_arch_audit(raw)[0]["type"], "arbitrary filesystem access")
+
+    def test_a_missing_or_blank_type_falls_back_to_unknown(self):
+        raw = ('[{"name": "A", "packages": ["x"], "severity": "Low", "issues": ["CVE-2026-0001"]},'
+               ' {"name": "B", "packages": ["y"], "type": "  ", "severity": "Low", "issues": []}]')
+        self.assertEqual([a["type"] for a in parse.parse_arch_audit(raw)], ["unknown", "unknown"])
+
+    def test_the_fixture_type_is_carried_through(self):
+        types = {a["name"]: a["type"] for a in parse.parse_arch_audit(fixture("arch-audit.json"))}
+        self.assertEqual(types["ASA-202601-1"], "Denial of Service")
+
+
+class PacmanSyncParsingTests(unittest.TestCase):
+    def test_each_block_gives_its_name_and_version(self):
+        text = (
+            "Repository      : core\nName            : openssl\nVersion         : 4.1.1-1\n"
+            "Description     : The Open Source toolkit\nOptional Deps   : ca-certificates\n                  perl\n\n"
+            "Repository      : core\nName            : zlib\nVersion         : 1:1.4-1\n"
+        )
+        self.assertEqual(parse.parse_pacman_si(text), {"openssl": "4.1.1-1", "zlib": "1:1.4-1"})
+
+    def test_packages_missing_from_the_database_are_left_out(self):
+        self.assertEqual(parse.parse_pacman_si("error: package 'nope' was not found\n"), {})
+
+    def test_a_block_with_an_invalid_name_is_skipped(self):
+        self.assertEqual(parse.parse_pacman_si("Name : ../etc\nVersion : 1-1\n"), {})
+
+
+class ListenerLineTests(unittest.TestCase):
+    def test_each_listener_keeps_the_ss_line_it_came_from(self):
+        listeners = parse.parse_ss(fixture("ss.txt"))
+        self.assertTrue(all(item["line"] for item in listeners))
+        self.assertTrue(any(item["line"].startswith("tcp") for item in listeners))
 
 
 if __name__ == "__main__":

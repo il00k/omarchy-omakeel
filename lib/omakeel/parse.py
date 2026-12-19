@@ -89,6 +89,7 @@ def parse_ss(text):
             "port": port,
             "process": owner.group(1) if owner else "",
             "pid": int(owner.group(2)) if owner else None,
+            "line": line.strip()[:240],
         })
     return listeners
 
@@ -117,7 +118,10 @@ def parse_docker_ps(text):
                 continue
             address = _ip_text(host)
             for port, last in _port_spans(spec):
-                published.append({"container": name.strip(), "proto": proto, "address": address, "port": port, "last": last})
+                published.append({
+                    "container": name.strip(), "proto": proto, "address": address, "port": port, "last": last,
+                    "mapping": mapping.strip()[:120],
+                })
     return published
 
 
@@ -126,7 +130,7 @@ def parse_arch_audit(text):
 
     arch-audit prints a list of {name, packages, status, type, severity, fixed,
     issues}. It already drops advisories that do not touch this system. Entries
-    with no usable package names are skipped.
+    with no usable package names are skipped. A missing type is 'unknown'.
     """
     data = json.loads(_text(text))
     if not isinstance(data, list):
@@ -140,9 +144,11 @@ def parse_arch_audit(text):
             continue
         severity = item.get("severity")
         fixed = item.get("fixed")
+        advisory_type = item.get("type")
         advisories.append({
             "name": item.get("name") if isinstance(item.get("name"), str) else "",
             "packages": sorted(set(packages)),
+            "type": advisory_type.strip()[:80] if isinstance(advisory_type, str) and advisory_type.strip() else "unknown",
             "status": item.get("status") if isinstance(item.get("status"), str) else "Unknown",
             "severity": severity if severity in SEVERITIES else "Unknown",
             "fixed": fixed if isinstance(fixed, str) and fixed else None,
@@ -161,6 +167,26 @@ def parse_pacman_q(text):
     return installed
 
 
+def parse_pacman_si(text):
+    """Versions in the sync database from `pacman -Si`, as {name: version}.
+
+    Each package is a block that starts with a Name line and has a Version line.
+    Continuation lines of wrapped fields never start with those keys.
+    """
+    versions = {}
+    name = None
+    for line in _text(text).splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "Name":
+            name = value if PACKAGE_NAME.match(value) else None
+        elif key == "Version" and name and value:
+            versions[name] = value
+    return versions
+
+
 def parse_pacman_ql(text):
     """`pacman -Ql` output ('name path' per line) as {name: [paths]}. Directories are dropped."""
     files = {}
@@ -170,6 +196,21 @@ def parse_pacman_ql(text):
             continue
         files.setdefault(name, []).append(path)
     return files
+
+
+def config_line(text, key):
+    """The first KEY=value line of a config file, exactly as written, or None.
+
+    Comments and blank lines are skipped. The line is returned trimmed, so a
+    proof snippet can quote what the file says.
+    """
+    for line in _text(text).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#") or "=" not in stripped:
+            continue
+        if stripped.partition("=")[0].strip() == key:
+            return stripped[:200]
+    return None
 
 
 def strip_deleted(path):
