@@ -24,7 +24,7 @@ jobs:
       - name: Scanner tests (Python)
         run: python3 -m unittest discover -s tests -t tests
       - name: Widget model tests (Node)
-        run: node --test tests/
+        run: node --test tests/*.test.js
       - name: Check manifest and translations are valid JSON
         run: |
           jq empty manifest.json
