@@ -714,7 +714,8 @@ def level_of(finding):
     if kind == "osv-malicious":
         return URGENT
     if kind == "osv-advisory":
-        return WARNING if finding["fixed"] else QUIET
+        # "" means OSV lists no fix for this package, so there is nothing to install yet.
+        return QUIET if finding["fixed"] == "" else WARNING
     if kind == "firmware-update":
         return WARNING
     return QUIET

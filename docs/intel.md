@@ -38,8 +38,9 @@ reads the nearest `package.json` with the matching package name. It checks
 agents facts when the scanner has them.
 
 - One batch request per scan, with at most 50 packages. A malicious id (`MAL-`)
-  is urgent. Any other advisory is a warning only when OSV lists a fixed version
-  for that package, and quiet otherwise. Looking up a fixed version uses one
+  is urgent. Any other advisory is a warning when OSV lists a fixed version for
+  that package, or when its detail could not be read this scan. It is quiet only
+  when OSV lists no fix for the package. Looking up a fixed version uses one
   request per advisory (at most 20 per scan), cached like the batch.
 - A response over 1 MiB, a bad shape, or a timeout counts as unavailable.
 - When the lookup fails, its findings are left out of that scan and their
@@ -88,9 +89,12 @@ Every scan writes `prereqs` to `latest.json`. It lists the optional tools that
 the enabled checks rely on:
 
 ```json
-{"tool": "fwupdmgr", "feature": "firmware", "present": false,
+{"tool": "fwupdmgr", "feature": "firmware", "label": "firmware", "present": false,
  "package": "fwupd", "command": "sudo pacman -Syu --needed fwupd"}
 ```
+
+`feature` is the switch key the board matches on, and `label` is the words it
+shows. The command is text to copy. OmaKeel never runs it.
 
 | Tool | Package | Relevant when |
 | --- | --- | --- |
@@ -115,7 +119,7 @@ the values the i18n strings fill, in order: `%1`, `%2`, `%3`.
 | Kind | Level | `params` (in order) | i18n key |
 | --- | --- | --- | --- |
 | `osv-malicious` | urgent | `ecosystem`, `package`, `version`, `id` | `intel.osv-malicious.*` |
-| `osv-advisory` | warning if `fixed`, else quiet | `ecosystem`, `package`, `version`, `id` | `intel.osv-advisory.*` (`fixed` is the fixed version, or empty) |
+| `osv-advisory` | warning if `fixed` is a version or unknown, quiet if `fixed` is empty | `ecosystem`, `package`, `version`, `id` | `intel.osv-advisory.*` (`fixed` is the fixed version, or empty) |
 | `firmware-update` | warning | `device`, `version`, `release` | `intel.firmware-update.*` |
 | `stale-app` | quiet | `name`, `program` | `intel.stale-app.*` |
 | `stale-app` (AppImage) | quiet | `name`, `kind` (`appimage`), `age_days` | `intel.stale-appimage.*` |

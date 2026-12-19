@@ -229,6 +229,7 @@
   "intel.osv-advisory.title": "%1 has a known advisory",
   "intel.osv-advisory.why": "OSV lists an advisory for version %2 of %1. Fixed in %3.",
   "intel.osv-advisory.unfixed.why": "OSV lists an advisory for version %2 of %1. No fixed version is listed yet.",
+  "intel.osv-advisory.unknown.why": "OSV lists an advisory for version %2 of %1. OmaKeel could not read its fixed version this scan.",
   "intel.firmware-update.title": "Firmware update for %1",
   "intel.firmware-update.why": "fwupd has release %3 for %1 (installed: %2). Save your work, then update in a terminal with fwupdmgr.",
   "intel.stale-app.title": "%1 starts a program that is gone",

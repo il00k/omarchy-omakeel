@@ -128,7 +128,7 @@ function describe(f, t) {
     // Scanner-written kinds: the catalog owns the words. A missing key falls
     // back to the kind name and a generic note, never to a crash.
     var titleText = kindText(f, "title", t)
-    var whyText = kindText(f, "why", t)
+    var whyText = kindText(f, osvWhySuffix(f), t)
     out.title = titleText !== "" ? fill(titleText, i18nArgs(f)) : String(f.kind)
     out.why = whyText !== "" ? fill(whyText, i18nArgs(f)) : t("board.why.fallback")
   }
@@ -142,6 +142,15 @@ function kindKeyBase(kind) {
   if (kind.indexOf("agent-") === 0 && AGENT_KINDS.indexOf(kind) >= 0) return "agent." + kind.slice("agent-".length)
   if (INTEL_KINDS.indexOf(kind) >= 0) return "intel." + kind
   return ""
+}
+
+// An OSV advisory's why depends on its fix status: "" means OSV lists no fix,
+// null means the detail could not be read this scan.
+function osvWhySuffix(f) {
+  if (!f || f.kind !== "osv-advisory") return "why"
+  if (f.fixed === "") return "unfixed.why"
+  if (!isText(f.fixed)) return "unknown.why"
+  return "why"
 }
 
 // The translated text under one kind key, or "" when the catalog lacks it.

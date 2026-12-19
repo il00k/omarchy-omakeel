@@ -74,6 +74,16 @@ test("describe falls back to the kind name and a generic note when the catalog h
   assert.notEqual(M.describe(scanned({}), t).why, "", "the shipped catalog has the why key")
 })
 
+test("an OSV advisory says no fix is listed only when OSV lists none, and says unknown when the detail was not read", () => {
+  const params = { package: "openssl", version: "3.2.1" }
+  const unfixed = M.describe(intel("osv-advisory", params, { fixed: "" }), t)
+  assert.equal(unfixed.why, en["intel.osv-advisory.unfixed.why"].replace("%1", "openssl").replace("%2", "3.2.1"))
+  const unknown = M.describe(intel("osv-advisory", params, { fixed: null }), t)
+  assert.equal(unknown.why, en["intel.osv-advisory.unknown.why"].replace("%1", "openssl").replace("%2", "3.2.1"))
+  const fixed = M.describe(intel("osv-advisory", params, { fixed: "3.2.2" }), t)
+  assert.match(fixed.why, /3\.2\.2/)
+})
+
 test("describe reads intel text by its full kind and never crashes on an unknown kind", () => {
   const catalog = (key) => (key === "intel.osv-malicious.title" ? "Malicious package" : key)
   assert.equal(M.describe(intel("osv-malicious", {}), catalog).title, "Malicious package")

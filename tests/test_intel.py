@@ -341,7 +341,16 @@ class OsvLookupTests(HarnessCase):
         fixed = self.finding("intel:osv:npm:@anthropic-ai/claude-code:GHSA-fixed-0000-0001")
         self.assertEqual((fixed["kind"], fixed["level"], fixed["fixed"]), ("osv-advisory", "warning", "1.0.6"))
         unfixed = self.finding("intel:osv:npm:@anthropic-ai/claude-code:PYSEC-2026-1")
-        self.assertEqual((unfixed["level"], unfixed["fixed"]), ("quiet", None))
+        self.assertEqual((unfixed["level"], unfixed["fixed"]), ("quiet", ""))
+
+    def test_an_advisory_whose_detail_cannot_be_read_is_a_warning_with_an_unknown_fix(self):
+        self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
+        self.machine.http[osv.BATCH_URL] = osv_batch({"@anthropic-ai/claude-code": ["GHSA-bad-0000-0001"]})
+        self.machine.http[osv.VULN_URL + "GHSA-bad-0000-0001"] = "not json"
+        self.set_switches("osv")
+        self.machine.invoke("scan")
+        unknown = self.finding("intel:osv:npm:@anthropic-ai/claude-code:GHSA-bad-0000-0001")
+        self.assertEqual((unknown["level"], unknown["fixed"]), ("warning", None))
 
     def test_an_advisory_gets_its_detail_fetched_once_and_then_read_from_cache(self):
         self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")

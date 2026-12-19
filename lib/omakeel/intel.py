@@ -103,6 +103,8 @@ def _osv_findings(osv_fact):
         proof = [f"OSV lists an advisory ({hit['id']}) for {hit['name']} {hit['version']}, found for {where}."]
         if fixed:
             proof.append(f"OSV lists {fixed} as the fixed version.")
+        elif fixed is None:
+            proof.append("OmaKeel could not read the fixed version this scan.")
         out.append(_spec(finding_id, "host-cves", "osv-advisory", params=params,
                          installed=hit["version"], fixed=fixed, candidates=[hit["path"]], proof=proof))
     return out
