@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import snooze
+from . import agents, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -30,7 +30,7 @@ SEVERITY_RANK = {"Unknown": 0, "Low": 1, "Medium": 2, "High": 3, "Critical": 4}
 BLOCKING_POLICIES = ("DROP", "REJECT")
 DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
-DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True}
+DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True, "agents": True}
 SCHEMA = 1
 
 # The one command OmaKeel suggests for a package fix: a full system upgrade,
@@ -586,6 +586,8 @@ def _exposure_findings(facts):
             continue
         params["blocked"] = blocked
         params["firewall"] = firewall["state"]
+        if agents.is_mcp_listener(group["processes"], group["exes"]):
+            params["mcp"] = True
         if blocked:
             fix = None
         elif firewall["state"] in ("inactive", "missing"):
@@ -616,6 +618,8 @@ def build_findings(facts):
         found += _kernel_findings(facts)
     if config["exposure"]:
         found += _exposure_findings(facts)
+    if config["agents"] and facts.get("agents"):
+        found += agents.findings(facts, _finding, _evidence)
     return found
 
 
@@ -639,6 +643,8 @@ def settled(facts):
             out.append("firewall:")
         if facts["listeners"] is not None and facts["docker"] is not None:
             out.append("exposure:")
+    if config["agents"] and facts.get("agents") and facts["agents"]["complete"]:
+        out.append("agent:")
     return tuple(out)
 
 
@@ -679,6 +685,14 @@ def level_of(finding):
         return WARNING if finding["new"] else QUIET
     if kind == "firewall-off":
         return WARNING
+    if kind in ("agent-credential-perms", "agent-plaintext-secret"):
+        return URGENT if finding["params"].get("world_readable") and finding["params"].get("live") else WARNING
+    if kind == "agent-base-url":
+        return URGENT
+    if kind in ("agent-risky-flag", "agent-hidden-unicode", "agent-injection"):
+        return WARNING
+    if kind in ("agent-mcp-drift", "agent-skill-drift"):
+        return WARNING if finding["new"] else QUIET
     return QUIET
 
 
@@ -730,6 +744,7 @@ def _document(facts, findings, drift, woke, now):
         "drift": drift,
         "summary": summarize(findings, drift, woke),
         "posture": posture(facts),
+        "mcp": agents.mcp_view(facts, findings),
         "findings": findings,
     }
 
