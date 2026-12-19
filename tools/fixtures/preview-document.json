@@ -12,7 +12,10 @@
     "firmware": false,
     "stale_apps": false
   },
-  "drift": { "newCount": 1, "resolvedCount": 0 },
+  "drift": {
+    "newCount": 1,
+    "resolvedCount": 0
+  },
   "summary": {
     "urgent": 2,
     "warning": 4,
@@ -20,27 +23,43 @@
     "snoozed": 1,
     "barVisible": true,
     "woke": [],
-    "drift": { "newCount": 1, "resolvedCount": 0 }
+    "drift": {
+      "newCount": 1,
+      "resolvedCount": 0
+    }
   },
   "posture": {
-    "kernel": { "running": "6.13.2-arch1-1", "newest": "6.13.5-arch1-1" },
-    "firewall": { "state": "active", "policy": "deny" }
+    "kernel": {
+      "running": "6.13.2-arch1-1",
+      "newest": "6.13.5-arch1-1"
+    },
+    "firewall": {
+      "state": "active",
+      "policy": "deny"
+    }
   },
   "mcp": {
     "servers": [
       {
         "name": "example-notes",
         "command": "npx -y example-notes-server",
-        "agents": ["claude", "codex"],
+        "agents": [
+          "claude",
+          "codex"
+        ],
         "shared": true,
         "drift": false,
         "hash": "0123456789ab",
-        "findings": ["agent-mcp-drift-1"]
+        "findings": [
+          "agent-mcp-drift-1"
+        ]
       },
       {
         "name": "example-files",
         "command": "uvx example-files --root /srv/example",
-        "agents": ["grok"],
+        "agents": [
+          "grok"
+        ],
         "shared": false,
         "drift": true,
         "hash": "89abcdef0123",
@@ -64,11 +83,23 @@
       "kind": "osv-malicious",
       "level": "urgent",
       "reach": "none",
-      "params": { "package": "example-npm-tool", "version": "0.3.1", "ecosystem": "npm", "id": "MAL-2026-0001" },
+      "params": {
+        "package": "example-npm-tool",
+        "version": "0.3.1",
+        "ecosystem": "npm",
+        "id": "MAL-2026-0001"
+      },
       "owasp": [],
-      "docs": ["https://owasp.org/www-project-mcp-top-10/"],
+      "docs": [
+        "https://owasp.org/www-project-mcp-top-10/"
+      ],
       "fix": null,
-      "evidence": { "paths": [], "openPath": "", "openKind": "", "proof": "" },
+      "evidence": {
+        "paths": [],
+        "openPath": "",
+        "openKind": "",
+        "proof": ""
+      },
       "severity": null,
       "installed": "0.3.1",
       "fixed": null,
@@ -82,9 +113,18 @@
       "kind": "cve-package",
       "level": "urgent",
       "reach": "loaded",
-      "params": { "package": "example-lib", "cves": ["CVE-2026-1001"] },
-      "cves": ["CVE-2026-1001"],
-      "kev": ["CVE-2026-1001"],
+      "params": {
+        "package": "example-lib",
+        "cves": [
+          "CVE-2026-1001"
+        ]
+      },
+      "cves": [
+        "CVE-2026-1001"
+      ],
+      "kev": [
+        "CVE-2026-1001"
+      ],
       "cveDetails": [
         {
           "id": "CVE-2026-1001",
@@ -92,7 +132,11 @@
           "advisory": "ASA-2026-001",
           "fixed": "2.4.2-1",
           "status": "Fixed",
-          "circl": { "cvss": 9.8, "summary": "Example parser flaw for the preview fixture.", "published": "2026-02-01" }
+          "circl": {
+            "cvss": 9.8,
+            "summary": "Example parser flaw for the preview fixture.",
+            "published": "2026-02-01"
+          }
         }
       ],
       "loaded": true,
@@ -100,9 +144,20 @@
       "severity": "High",
       "installed": "2.4.1-1",
       "fixed": "2.4.2-1",
-      "fixCheck": { "state": "available", "mirrorVersion": "2.4.2-1", "fixedVersion": "2.4.2-1" },
+      "fixCheck": {
+        "state": "available",
+        "mirrorVersion": "2.4.2-1",
+        "fixedVersion": "2.4.2-1"
+      },
       "fix": "omarchy update",
-      "evidence": { "paths": ["/usr/share/doc/example-lib"], "openPath": "/usr/share/doc/example-lib", "openKind": "folder", "proof": "installed: example-lib 2.4.1-1\nloaded by: example-app (pid 1234)" },
+      "evidence": {
+        "paths": [
+          "/usr/share/doc/example-lib"
+        ],
+        "openPath": "/usr/share/doc/example-lib",
+        "openKind": "folder",
+        "proof": "installed: example-lib 2.4.1-1\nloaded by: example-app (pid 1234)"
+      },
       "snoozed": false,
       "snoozeUntil": null,
       "fingerprint": "c0ffee01"
@@ -118,14 +173,24 @@
         "line": 12,
         "agent": "claude",
         "rule": "plaintext-secret",
-        "owasp": ["MCP01"],
-        "docs": ["https://owasp.org/www-project-mcp-top-10/"]
+        "owasp": [
+          "MCP01"
+        ],
+        "docs": [
+          "https://owasp.org/www-project-mcp-top-10/"
+        ]
       },
-      "owasp": ["MCP01"],
-      "docs": ["https://owasp.org/www-project-mcp-top-10/"],
+      "owasp": [
+        "MCP01"
+      ],
+      "docs": [
+        "https://owasp.org/www-project-mcp-top-10/"
+      ],
       "fix": "Move the key to an environment variable, then rotate it.",
       "evidence": {
-        "paths": ["/home/example/.claude/settings.json"],
+        "paths": [
+          "/home/example/.claude/settings.json"
+        ],
         "openPath": "/home/example/.claude/settings.json",
         "openKind": "file",
         "proof": "\"apiKey\": \"[redacted]\""
@@ -148,14 +213,25 @@
         "line": 4,
         "agent": "codex",
         "rule": "mcp-drift",
-        "owasp": ["MCP09"],
-        "docs": []
+        "owasp": [
+          "MCP04"
+        ],
+        "docs": [
+          "https://owasp.org/www-project-mcp-top-10/"
+        ],
+        "server": "github"
       },
-      "owasp": ["MCP09"],
-      "docs": [],
+      "owasp": [
+        "MCP04"
+      ],
+      "docs": [
+        "https://owasp.org/www-project-mcp-top-10/"
+      ],
       "fix": "Review the server change, then rescan.",
       "evidence": {
-        "paths": ["/home/example/.codex/config.toml"],
+        "paths": [
+          "/home/example/.codex/config.toml"
+        ],
         "openPath": "/home/example/.codex/config.toml",
         "openKind": "file",
         "proof": "server example-notes changed since the last scan"
@@ -176,15 +252,24 @@
       "params": {
         "proto": "tcp",
         "port": 8765,
-        "addresses": ["0.0.0.0"],
-        "processes": ["example-mcp"],
+        "addresses": [
+          "0.0.0.0"
+        ],
+        "processes": [
+          "example-mcp"
+        ],
         "blocked": false,
         "mcp": true
       },
       "new": true,
       "blocked": false,
       "fix": null,
-      "evidence": { "paths": [], "openPath": "", "openKind": "", "proof": "" },
+      "evidence": {
+        "paths": [],
+        "openPath": "",
+        "openKind": "",
+        "proof": ""
+      },
       "snoozed": false,
       "snoozeUntil": null,
       "fingerprint": "7b3c0d55"
@@ -195,9 +280,17 @@
       "kind": "kernel-reboot",
       "level": "warning",
       "reach": "kernel",
-      "params": { "running": "6.13.2-arch1-1", "newest": "6.13.5-arch1-1" },
+      "params": {
+        "running": "6.13.2-arch1-1",
+        "newest": "6.13.5-arch1-1"
+      },
       "fix": null,
-      "evidence": { "paths": [], "openPath": "", "openKind": "", "proof": "" },
+      "evidence": {
+        "paths": [],
+        "openPath": "",
+        "openKind": "",
+        "proof": ""
+      },
       "snoozed": false,
       "snoozeUntil": null,
       "fingerprint": "e4d1f09a"
@@ -208,9 +301,17 @@
       "kind": "stale-app",
       "level": "quiet",
       "reach": "none",
-      "params": { "package": "example-old-app", "version": "1.0.0" },
+      "params": {
+        "package": "example-old-app",
+        "version": "1.0.0"
+      },
       "fix": null,
-      "evidence": { "paths": [], "openPath": "", "openKind": "", "proof": "" },
+      "evidence": {
+        "paths": [],
+        "openPath": "",
+        "openKind": "",
+        "proof": ""
+      },
       "snoozed": false,
       "snoozeUntil": null,
       "fingerprint": "2f6a8b43"
@@ -223,7 +324,12 @@
       "reach": "none",
       "params": {},
       "fix": null,
-      "evidence": { "paths": [], "openPath": "", "openKind": "", "proof": "" },
+      "evidence": {
+        "paths": [],
+        "openPath": "",
+        "openKind": "",
+        "proof": ""
+      },
       "snoozed": false,
       "snoozeUntil": null,
       "fingerprint": "9c0e1d77"
@@ -234,9 +340,16 @@
       "kind": "firewall-off",
       "level": "warning",
       "reach": "firewall",
-      "params": { "state": "inactive" },
+      "params": {
+        "state": "inactive"
+      },
       "fix": null,
-      "evidence": { "paths": [], "openPath": "", "openKind": "", "proof": "" },
+      "evidence": {
+        "paths": [],
+        "openPath": "",
+        "openKind": "",
+        "proof": ""
+      },
       "snoozed": true,
       "snoozeUntil": 1798292463,
       "fingerprint": "41be7c08"
