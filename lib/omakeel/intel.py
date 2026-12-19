@@ -12,7 +12,6 @@ as the rest of the document.
 from __future__ import annotations
 
 import os
-
 import re
 
 from . import circl, firmware, notify, osv, prereq, stale
