@@ -697,6 +697,15 @@ test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not
   assert.match(missing.guidance, /pacman-contrib/)
 })
 
+test("fixPlan says a finding from an older scan is not checked yet, not that the mirror was unreachable", () => {
+  for (const fixCheck of [undefined, null]) {
+    const legacy = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "sudo pacman -Syu", fixCheck }), t)
+    assert.equal(legacy.guidance, en["fix.cve.unchecked"])
+    assert.match(legacy.guidance, /run a scan/i)
+    assert.doesNotMatch(legacy.guidance, /could not reach/)
+  }
+})
+
 test("fixPlan keeps the upgrade when one advisory has a fix and another does not", () => {
   const partial = M.fixPlan(finding({
     kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",

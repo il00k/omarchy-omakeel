@@ -175,6 +175,7 @@
   "fix.cve.pending.behind": "Arch fixed this in %1, but it is not on your mirror yet: your mirror only has %2. Run omarchy update later, or pick a faster mirror.",
   "fix.cve.not-in-repos": "%1 comes from no configured repository, so a system upgrade cannot fix it. Update it from its source, such as the AUR.",
   "fix.cve.no-arch-fix": "Arch has no fixed version of %1 yet. Nothing to install today. Watch for an update.",
+  "fix.cve.unchecked": "Not checked yet. Run a scan to check the Arch mirrors.",
   "fix.cve.unverified": "OmaKeel could not reach your mirror, so it could not verify the fix. Run omarchy update (or sudo pacman -Syu) once you are online.",
   "fix.cve.unverified.missing": "Install pacman-contrib so OmaKeel can check your mirror with checkupdates. Until then, run omarchy update (or sudo pacman -Syu) to be safe.",
   "fix.kernel": "Save your work, then reboot. Kernel %1 runs only after a reboot.",

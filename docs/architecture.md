@@ -112,7 +112,7 @@ Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 
 ## Document format
 
-`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them.
+`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them. A package finding with no `fixCheck` says it is not checked yet and asks for a scan. It does not claim the mirror was unreachable.
 
 ## Why it is built this way
 

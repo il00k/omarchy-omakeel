@@ -567,7 +567,8 @@ function fixPlan(f, t) {
       var pkg = typeof p.package === "string" ? p.package : ""
       var mirror = typeof check.mirrorVersion === "string" ? check.mirrorVersion : ""
       var needed = typeof check.fixedVersion === "string" ? check.fixedVersion : (f.fixed || "")
-      if (check.state === "available") guidance = fill(tr("fix.cve.available"), [mirror, pkg])
+      if (!f.fixCheck) guidance = tr("fix.cve.unchecked")
+      else if (check.state === "available") guidance = fill(tr("fix.cve.available"), [mirror, pkg])
       else if (check.state === "partial") guidance = fill(tr("fix.cve.partial"), [mirror, pkg])
       else if (check.state === "pending" && mirror !== "") guidance = fill(tr("fix.cve.pending.behind"), [needed, mirror])
       else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [needed])
