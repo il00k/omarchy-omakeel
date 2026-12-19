@@ -911,7 +911,6 @@ Item {
                           anchors.top: parent.top
                           text: cveRow.modelData.id
                           font.bold: true
-                          color: Commons.Color.accent
                           font.underline: true
                           MouseArea {
                             anchors.fill: parent
@@ -928,12 +927,16 @@ Item {
                           width: kevText.implicitWidth + Style.space(10)
                           height: kevText.implicitHeight + Style.space(4)
                           radius: root.cornerRadius
-                          color: root.tinted(Commons.Color.urgent, 0.2)
+                          // Red text on a red tint fails 4.5:1 on most themes, so the
+                          // badge keeps red in its fill and outline and the text stays foreground.
+                          color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
+                          border.color: Commons.Color.urgent
+                          border.width: Math.max(1, Style.space(1))
                           Label {
                             id: kevText
                             anchors.centerIn: parent
                             text: strings.t("detail.kev")
-                            color: Commons.Color.urgent
+                            font.bold: true
                             font.pixelSize: Style.font.bodySmall
                           }
                         }
@@ -962,7 +965,6 @@ Item {
                         spacing: Style.space(12)
                         Label {
                           text: strings.t("detail.arch")
-                          color: Commons.Color.accent
                           font.underline: true
                           MouseArea {
                             anchors.fill: parent
@@ -972,7 +974,6 @@ Item {
                         }
                         Label {
                           text: strings.t("detail.nvd")
-                          color: Commons.Color.accent
                           font.underline: true
                           MouseArea {
                             anchors.fill: parent

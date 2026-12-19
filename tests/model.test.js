@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "rowSubtitle", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine", "barHeadline"]
+const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "rowSubtitle", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "BADGE_TINT", "barState", "coverageLine", "barHeadline"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -455,13 +455,18 @@ function over(fg, bg, alpha) {
   return "#" + out.join("")
 }
 
+// Stock Omarchy palettes from /usr/share/omarchy/themes/<name>/colors.toml.
+// Omarchy's rose-pine is Rosé Pine Dawn and catppuccin is Mocha.
+const PALETTES = {
+  "tokyo-night": { fg: "#a9b1d6", bg: "#1a1b26", red: "#f7768e", yellow: "#e0af68", muted: "#414868", accent: "#7aa2f7" },
+  "catppuccin-mocha": { fg: "#cdd6f4", bg: "#1e1e2e", red: "#f38ba8", yellow: "#f9e2af", muted: "#585b70", accent: "#89b4fa" },
+  "flexoki-light": { fg: "#100f0f", bg: "#fffcf0", red: "#d14d41", yellow: "#d0a215", muted: "#b7b5ac", accent: "#205ea6" },
+  "rose-pine-dawn": { fg: "#575279", bg: "#faf4ed", red: "#b4637a", yellow: "#ea9d34", muted: "#cecacd", accent: "#56949f" },
+  "catppuccin-latte": { fg: "#4c4f69", bg: "#eff1f5", red: "#d20f39", yellow: "#df8e1d", muted: "#acb0be", accent: "#1e66f5" }
+}
+
 test("secondary text clears WCAG 4.5:1 on every surface of dark and light Omarchy palettes, unlike the muted token", () => {
-  const palettes = {
-    "tokyo-night": { fg: "#a9b1d6", bg: "#1a1b26", red: "#f7768e", yellow: "#e0af68", muted: "#414868" },
-    "flexoki-light": { fg: "#100f0f", bg: "#fffcf0", red: "#d14d41", yellow: "#d0a215", muted: "#b7b5ac" },
-    "rose-pine": { fg: "#575279", bg: "#faf4ed", red: "#b4637a", yellow: "#ea9d34", muted: "#cecacd" },
-    "catppuccin-latte": { fg: "#4c4f69", bg: "#eff1f5", red: "#d20f39", yellow: "#df8e1d", muted: "#acb0be" }
-  }
+  const palettes = PALETTES
   for (const [name, p] of Object.entries(palettes)) {
     // The card itself, a selected row, and the tinted count tiles.
     const surfaces = [p.bg, over(p.fg, p.bg, 0.12), over(p.red, p.bg, 0.12), over(p.yellow, p.bg, 0.12), over(p.muted, p.bg, 0.12)]
@@ -471,6 +476,17 @@ test("secondary text clears WCAG 4.5:1 on every surface of dark and light Omarch
     }
   }
   assert.ok(contrast(palettes["tokyo-night"].muted, palettes["tokyo-night"].bg) < 4.5, "the muted token is the unreadable one this change removes")
+})
+
+test("CVE links and the KEV badge clear 4.5:1 on light themes because their text is the foreground", () => {
+  for (const [name, p] of Object.entries(PALETTES)) {
+    const badge = over(p.red, p.bg, M.BADGE_TINT)
+    assert.ok(contrast(p.fg, p.bg) >= 4.5, `${name}: link text is ${contrast(p.fg, p.bg).toFixed(2)}`)
+    assert.ok(contrast(p.fg, badge) >= 4.5, `${name}: KEV badge text is ${contrast(p.fg, badge).toFixed(2)}`)
+  }
+  const dawn = PALETTES["rose-pine-dawn"]
+  assert.ok(contrast(dawn.accent, dawn.bg) < 4.5, "accent link text is what failed on Rosé Pine Dawn")
+  assert.ok(contrast(dawn.red, over(dawn.red, dawn.bg, M.BADGE_TINT)) < 4.5, "red badge text is what failed on Rosé Pine Dawn")
 })
 
 test("filterCounts gives a live count for every board tab, and All includes snoozed rows", () => {

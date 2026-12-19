@@ -378,6 +378,12 @@ function reachDetail(finding, t) {
 // never uses it.
 var SECONDARY_ALPHA = 0.9
 
+// Links and badges draw foreground text. The accent token fails 4.5:1 on
+// light themes (rose-pine 3.14), and red text on its own tint fails on most
+// themes, so color lives in the underline, fill and outline, never the text.
+// BADGE_TINT is the red fill behind the KEV badge.
+var BADGE_TINT = 0.2
+
 // Live counts for every board tab. All includes snoozed findings; each status
 // tab counts the same rows boardFindings() lists for it.
 function filterCounts(findings) {
