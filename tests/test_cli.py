@@ -238,6 +238,74 @@ class SnoozeCommandTests(CliTestCase):
         self.assertTrue(self.finding("firewall:ufw")["snoozed"])
 
 
+OPENSSL_UNFIXED = json.dumps([{
+    "name": "ASA-1", "packages": ["openssl"], "status": "Vulnerable", "type": "x",
+    "severity": "High", "fixed": None, "issues": ["CVE-2026-0001"],
+}])
+
+
+class SnoozeSurvivesSkippedChecksTests(CliTestCase):
+    def stored(self):
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            return set(json.load(handle)["snoozes"])
+
+    def test_a_failed_arch_audit_keeps_the_package_snooze(self):
+        self.machine.routes["arch-audit --json"] = (0, OPENSSL_UNFIXED, "")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", "pkg:openssl", "--days", "30", now=NOW + 1)
+
+        self.machine.routes["arch-audit --json"] = (1, "", "network unreachable")
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertIn("pkg:openssl", self.stored())
+
+        self.machine.routes["arch-audit --json"] = (0, OPENSSL_UNFIXED, "")
+        self.machine.invoke("scan", now=NOW + 3)
+        self.assertTrue(self.finding("pkg:openssl")["snoozed"])
+
+    def test_a_switched_off_category_keeps_its_snoozes(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", "firewall:ufw", "--days", "7", now=NOW + 1)
+
+        self.machine.invoke("config", "--set", "exposure=off")
+        self.machine.invoke("scan", now=NOW + 2)
+        self.machine.invoke("config", "--set", "exposure=on")
+        self.machine.invoke("scan", now=NOW + 3)
+        self.assertTrue(self.finding("firewall:ufw")["snoozed"])
+
+    def test_a_failed_port_listing_keeps_a_port_snooze(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.routes["ss -H"] = (0, "tcp LISTEN 0 128 0.0.0.0:9000 0.0.0.0:*\n", "")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", "exposure:tcp:9000", "--days", "7", now=NOW + 1)
+
+        self.machine.routes["ss -H"] = (1, "", "")
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertIn("exposure:tcp:9000", self.stored())
+
+    def test_a_snooze_kept_through_a_failed_check_still_ends_on_time(self):
+        self.machine.routes["arch-audit --json"] = (0, OPENSSL_UNFIXED, "")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", "pkg:openssl", "--days", "7", now=NOW + 1)
+
+        self.machine.routes["arch-audit --json"] = MISSING
+        self.machine.invoke("scan", now=NOW + 8 * 86400)
+        self.assertNotIn("pkg:openssl", self.stored())
+
+    def test_a_finding_resolved_by_a_check_that_ran_drops_its_snooze(self):
+        self.machine.routes["arch-audit --json"] = (0, OPENSSL_UNFIXED, "")
+        self.machine.routes["docker ps"] = MISSING
+        self.machine.routes["ss -H"] = (0, "tcp LISTEN 0 128 0.0.0.0:9000 0.0.0.0:*\n", "")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", "pkg:openssl", "--days", "30", now=NOW + 1)
+        self.machine.invoke("snooze", "exposure:tcp:9000", "--days", "30", now=NOW + 1)
+
+        self.machine.routes["arch-audit --json"] = (0, "[]", "")
+        self.machine.routes["ss -H"] = (0, "", "")
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertEqual(self.stored(), set())
+
+
 class ConfigSwitchTests(CliTestCase):
     def test_switching_exposure_off_removes_those_findings_from_the_next_scan(self):
         self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)

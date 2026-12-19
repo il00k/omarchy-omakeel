@@ -300,6 +300,29 @@ def build_findings(facts):
     return found
 
 
+def settled(facts):
+    """The finding-id prefixes whose absence this scan proves.
+
+    A switched-off check, or a source that failed, proves nothing, so the
+    snoozes under it are kept.
+    """
+    config = {**DEFAULT_CONFIG, **facts["config"]}
+    out = []
+    if config["host_cves"]:
+        out += ["tool:arch-audit", "tool:kev"]
+        if facts["arch_audit"]["state"] == "ok":
+            out.append("pkg:")
+    if config["kernel"] and facts["kernel"] is not None:
+        out.append("kernel:")
+    if config["exposure"]:
+        out += ["tool:ufw", "tool:ss"]
+        if facts["firewall"]["state"] != "unknown":
+            out.append("firewall:")
+        if facts["listeners"] is not None and facts["docker"] is not None:
+            out.append("exposure:")
+    return tuple(out)
+
+
 def mark_drift(findings, previous_ids, previous_at):
     """Flag findings new since the last scan and list what resolved.
 
@@ -394,13 +417,13 @@ def evaluate(facts, previous, snoozes, now):
     findings = build_findings(facts)
     findings, drift = mark_drift(findings, previous_ids, previous_at)
     findings = score(findings)
-    findings, kept, woke = snooze.apply(findings, snoozes, now)
+    findings, kept, woke = snooze.apply(findings, snoozes, now, settled(facts))
     return _document(facts, findings, drift, woke, now), kept
 
 
 def refresh(document, snoozes, now):
     """Re-apply snoozes to a stored document without rescanning. Returns (document, kept)."""
     findings = [{k: v for k, v in f.items() if k not in ("snoozed", "snoozeUntil")} for f in document["findings"]]
-    findings, kept, woke = snooze.apply(findings, snoozes, now)
+    findings, kept, woke = snooze.apply(findings, snoozes, now, settled=())
     refreshed = dict(document, findings=findings, summary=summarize(findings, document["drift"], woke))
     return refreshed, kept

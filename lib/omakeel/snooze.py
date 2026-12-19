@@ -66,12 +66,14 @@ def wake_reason(record, finding):
     return "changed"
 
 
-def apply(findings, records, now):
+def apply(findings, records, now, settled):
     """Mark findings snoozed or not. Returns (findings, kept_records, woke).
 
-    woke lists the snoozes that ended early, with a reason. A snooze whose
-    finding has disappeared is dropped without a note, since there is nothing
-    left to hide.
+    woke lists the snoozes that ended early, with a reason. settled holds the
+    finding-id prefixes this scan checked in full. A snooze whose finding is
+    gone under one of them is dropped without a note, since there is nothing
+    left to hide. Under any other prefix the check did not run, so the snooze
+    stays until it ends.
     """
     by_id = {f["id"]: f for f in findings}
     kept = {}
@@ -80,6 +82,8 @@ def apply(findings, records, now):
         record = records[finding_id]
         finding = by_id.get(finding_id)
         if finding is None:
+            if not finding_id.startswith(settled) and record["until"] > now:
+                kept[finding_id] = record
             continue
         if record["until"] <= now:
             woke.append({"id": finding_id, "reason": "expired"})

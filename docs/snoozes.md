@@ -46,6 +46,12 @@ The panel shows a line such as "exposure:tcp:9000 woke early: its severity chang
 
 Drift (new or resolved since the last scan) does not count as a change, and neither does a package that a running program has started or stopped using. A listening port is different: the processes and containers behind it are part of the finding, so a new process on a snoozed port does wake the snooze.
 
+## When a finding goes away
+
+A snooze is removed once a scan proves its finding is gone, for example after the package is updated or the port closes.
+
+A scan only proves that when the check behind the finding ran and succeeded. If arch-audit fails, `ss` cannot list ports, the Docker daemon cannot be reached, the ufw state cannot be read, or you switch the category off, the snoozes under that check are kept as they are. They come back into effect on the next scan where the check runs, and they still end on their date.
+
 ## Clear every snooze
 
 ```bash

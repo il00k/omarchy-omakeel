@@ -11,6 +11,7 @@ from support import advisory, facts, find, fixture
 
 DAY = snooze.DAY
 NOW = 1_800_000_000
+CHECKED = ("pkg:",)
 
 
 def scanned(installed_fixed="3.4.1-1", severity="High", now=NOW, **overrides):
@@ -28,11 +29,11 @@ class SnoozeTests(unittest.TestCase):
     def test_a_seven_day_snooze_hides_the_finding_until_it_expires(self):
         doc = scanned(installed_fixed=None)
         records = {"pkg:openssl": snooze.make(find(doc, "pkg:openssl"), 7, NOW)}
-        before, kept, woke = snooze.apply(doc["findings"], records, NOW + 6 * DAY)
+        before, kept, woke = snooze.apply(doc["findings"], records, NOW + 6 * DAY, CHECKED)
         self.assertTrue(find(before, "pkg:openssl")["snoozed"])
         self.assertEqual(woke, [])
 
-        after, kept, woke = snooze.apply(doc["findings"], records, NOW + 7 * DAY)
+        after, kept, woke = snooze.apply(doc["findings"], records, NOW + 7 * DAY, CHECKED)
         self.assertFalse(find(after, "pkg:openssl")["snoozed"])
         self.assertEqual(woke, [{"id": "pkg:openssl", "reason": "expired"}])
         self.assertEqual(kept, {})
@@ -40,7 +41,7 @@ class SnoozeTests(unittest.TestCase):
     def test_a_thirty_day_snooze_survives_a_rescan_that_changes_nothing(self):
         first = scanned(installed_fixed=None)
         records = {"pkg:openssl": snooze.make(find(first, "pkg:openssl"), 30, NOW)}
-        again, kept, woke = snooze.apply(scanned(installed_fixed=None, now=NOW + DAY)["findings"], records, NOW + DAY)
+        again, kept, woke = snooze.apply(scanned(installed_fixed=None, now=NOW + DAY)["findings"], records, NOW + DAY, CHECKED)
         self.assertTrue(find(again, "pkg:openssl")["snoozed"])
         self.assertEqual(woke, [])
 
@@ -48,7 +49,7 @@ class SnoozeTests(unittest.TestCase):
         unpatched = scanned(installed_fixed=None)
         records = {"pkg:openssl": snooze.make(find(unpatched, "pkg:openssl"), 30, NOW)}
         patched = scanned(installed_fixed="3.4.1-1", now=NOW + DAY)
-        result, kept, woke = snooze.apply(patched["findings"], records, NOW + DAY)
+        result, kept, woke = snooze.apply(patched["findings"], records, NOW + DAY, CHECKED)
         self.assertFalse(find(result, "pkg:openssl")["snoozed"])
         self.assertEqual(woke, [{"id": "pkg:openssl", "reason": "fix-available"}])
 
@@ -56,13 +57,13 @@ class SnoozeTests(unittest.TestCase):
         high = scanned(installed_fixed=None, severity="High")
         records = {"pkg:openssl": snooze.make(find(high, "pkg:openssl"), 30, NOW)}
         critical = scanned(installed_fixed=None, severity="Critical", now=NOW + DAY)
-        _, _, woke = snooze.apply(critical["findings"], records, NOW + DAY)
+        _, _, woke = snooze.apply(critical["findings"], records, NOW + DAY, CHECKED)
         self.assertEqual(woke, [{"id": "pkg:openssl", "reason": "severity-changed"}])
 
     def test_a_finding_that_disappears_takes_its_snooze_with_it_without_a_wake_note(self):
         doc = scanned(installed_fixed=None)
         records = {"pkg:openssl": snooze.make(find(doc, "pkg:openssl"), 30, NOW)}
-        result, kept, woke = snooze.apply([], records, NOW + 1)
+        result, kept, woke = snooze.apply([], records, NOW + 1, CHECKED)
         self.assertEqual((result, kept, woke), ([], {}, []))
 
     def test_only_seven_or_thirty_days_are_offered(self):
