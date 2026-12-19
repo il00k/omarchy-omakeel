@@ -13,11 +13,22 @@ var BOARD_FILTERS = ["all", "urgent", "warning", "quiet", "snoozed"]
 var CVE_ID = /^CVE-\d{4}-\d{4,}$/
 var ARCH_CVE = "https://security.archlinux.org/"
 var NVD_CVE = "https://nvd.nist.gov/vuln/detail/"
+// AI agent audit kinds (category ai-agents). Their text comes from agent.<short>.*
+// keys, where <short> is the kind without its "agent-" prefix.
+var AGENT_KINDS = [
+  "agent-credential-perms", "agent-plaintext-secret", "agent-risky-flag", "agent-base-url",
+  "agent-hidden-unicode", "agent-injection", "agent-symlink-escape", "agent-mcp-drift", "agent-skill-drift"
+]
+// Opt-in intel kinds. Their text comes from intel.<kind>.* keys.
+var INTEL_KINDS = [
+  "osv-malicious", "osv-advisory", "firmware-update", "stale-app", "tool-osv-unavailable",
+  "tool-circl-unavailable", "tool-notify-missing", "tool-fwupd-missing", "tool-fwupd-failed"
+]
 var KINDS = [
   "cve-package", "kernel-reboot", "firewall-off", "exposure-docker",
   "exposure-listener", "tool-arch-audit-missing", "tool-arch-audit-failed",
   "tool-kev-unavailable", "tool-kev-stale", "tool-firewall-unknown", "tool-ss-unavailable"
-]
+].concat(AGENT_KINDS, INTEL_KINDS)
 var WAKE_REASONS = ["fix-available", "severity-changed", "changed", "expired"]
 
 // The latest.json document, or null when the text is missing, too large, or
@@ -113,7 +124,84 @@ function describe(f, t) {
       out.why = t("tool.ss.unavailable.why")
       break
   }
+  if (keyBase(f) !== "") {
+    // Scanner-written kinds: the catalog owns the words. A missing key falls
+    // back to the kind name and a generic note, never to a crash.
+    var titleText = kindText(f, "title", t)
+    var whyText = kindText(f, osvWhySuffix(f), t)
+    out.title = titleText !== "" ? fill(titleText, i18nArgs(f)) : String(f.kind)
+    out.why = whyText !== "" ? fill(whyText, i18nArgs(f)) : t("board.why.fallback")
+  }
   return out
+}
+
+// The i18n prefix for a scanner-written kind: agent.<short> or intel.<kind>.
+// "" for every other kind.
+function kindKeyBase(kind) {
+  if (typeof kind !== "string") return ""
+  if (kind.indexOf("agent-") === 0 && AGENT_KINDS.indexOf(kind) >= 0) return "agent." + kind.slice("agent-".length)
+  if (INTEL_KINDS.indexOf(kind) >= 0) return "intel." + kind
+  return ""
+}
+
+// An OSV advisory's why depends on its fix status: "" means OSV lists no fix,
+// null means the detail could not be read this scan.
+function osvWhySuffix(f) {
+  if (!f || f.kind !== "osv-advisory") return "why"
+  if (f.fixed === "") return "unfixed.why"
+  if (!isText(f.fixed)) return "unknown.why"
+  return "why"
+}
+
+// The translated text under one kind key, or "" when the catalog lacks it.
+// The catalog prefix for a finding. Intel tool notices live under intel.tool.*,
+// and an AppImage stale-app entry has its own keys.
+function keyBase(f) {
+  var kind = f && typeof f.kind === "string" ? f.kind : ""
+  if (kind.indexOf("tool-") === 0 && INTEL_KINDS.indexOf(kind) >= 0) return "intel.tool." + kind.slice("tool-".length)
+  if (kind === "stale-app" && f.params && f.params.kind === "appimage") return "intel.stale-appimage"
+  return kindKeyBase(kind)
+}
+
+// The values for a catalog's %1, %2 and %3, taken from the finding. Each
+// kind lists them in the order its catalog entry uses them.
+function i18nArgs(f) {
+  var p = f.params || {}
+  var name = pathBase(typeof p.path === "string" ? p.path : "")
+  var kind = f.kind || ""
+  if (kind === "agent-mcp-drift") return [p.server || name]
+  if (kind === "agent-base-url") return [p.host || name]
+  if (kind.indexOf("agent-") === 0) return [name]
+  if (kind === "osv-malicious" || kind === "osv-advisory") return [p.package || "", p.version || "", f.fixed || ""]
+  if (kind === "firmware-update") return [p.device || "", f.installed || "", p.release || f.fixed || ""]
+  if (kind === "stale-app") return [p.name || "", p.program || p.age_days || ""]
+  if (kind === "tool-fwupd-failed") return [p.error || ""]
+  return []
+}
+
+// The last segment of a path, for a title. Never empty when the path is not.
+function pathBase(path) {
+  var parts = String(path || "").split("/")
+  return parts[parts.length - 1] || String(path || "")
+}
+
+function kindText(f, suffix, t) {
+  var tr = typeof t === "function" ? t : identity
+  var base = keyBase(f)
+  if (base === "") return ""
+  var key = base + "." + suffix
+  var text = tr(key)
+  return typeof text === "string" && text !== key ? text : ""
+}
+
+// Control characters out, length capped: text from the scanner is untrusted.
+function clip(value, max) {
+  return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, max)
+}
+
+function baseName(path) {
+  var text = typeof path === "string" ? path : ""
+  return text.slice(text.lastIndexOf("/") + 1)
 }
 
 function reachText(f, t) {
@@ -196,10 +284,27 @@ function isCveId(value) {
 // Allowlisted tracker URLs only. The CVE id is the whole path, so a crafted
 // id cannot leave the two hosts the board is allowed to open.
 function safeUrl(url) {
-  if (typeof url !== "string" || url.length === 0 || url.length > 80) return ""
+  if (typeof url !== "string" || url.length === 0 || url.length > DOC_MAX) return ""
+  if (isDocUrl(url)) return url
+  if (url.length > 80) return ""
   if (url.indexOf(ARCH_CVE) === 0) return isCveId(url.slice(ARCH_CVE.length)) ? url : ""
   if (url.indexOf(NVD_CVE) === 0) return isCveId(url.slice(NVD_CVE.length)) ? url : ""
   return ""
+}
+
+// Reference pages for OWASP tags and MCP. Exact hosts only, a plain path with
+// no query, fragment, escapes or dot segments. Anything else gives false.
+var DOC_PREFIXES = ["https://owasp.org/", "https://genai.owasp.org/", "https://modelcontextprotocol.io/"]
+var DOC_PATH = /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9._~\/-]*$/
+var DOC_MAX = 200
+
+function isDocUrl(url) {
+  if (typeof url !== "string" || url.length > DOC_MAX) return false
+  if (url.indexOf("..") >= 0 || !DOC_PATH.test(url)) return false
+  for (var i = 0; i < DOC_PREFIXES.length; i++) {
+    if (url.indexOf(DOC_PREFIXES[i]) === 0) return true
+  }
+  return false
 }
 
 // Clickable CVE rows from the full finding.cves list. params.cves is capped
@@ -230,6 +335,7 @@ function cveLinks(finding, t) {
     if (arch === "" || nvd === "") continue
     seen[id] = true
     var detail = byId[id] || {}
+    var circl = detail.circl && typeof detail.circl === "object" ? detail.circl : {}
     out.push({
       id: id,
       arch: arch,
@@ -239,7 +345,11 @@ function cveLinks(finding, t) {
       advisory: typeof detail.advisory === "string" ? detail.advisory : "",
       fixed: typeof detail.fixed === "string" && detail.fixed !== "" ? detail.fixed : null,
       status: typeof detail.status === "string" ? detail.status : "",
-      description: typeText(detail.type, tr)
+      description: typeText(detail.type, tr),
+      cvss: typeof circl.cvss === "number" && isFinite(circl.cvss) && circl.cvss >= 0 && circl.cvss <= 10
+        ? Math.round(circl.cvss * 10) / 10 : null,
+      circlSummary: typeof circl.summary === "string" ? clip(circl.summary, 240) : "",
+      published: typeof circl.published === "string" ? clip(circl.published, 32) : ""
     })
   }
   return out
@@ -256,7 +366,8 @@ function haystack(finding) {
   var p = finding && finding.params ? finding.params : {}
   var parts = [
     finding && finding.id, p.package, p.proto, p.port, p.last,
-    finding && finding.installed, finding && finding.fixed, finding && finding.severity
+    finding && finding.installed, finding && finding.fixed, finding && finding.severity,
+    p.agent, p.rule, p.name, p.device
   ]
   var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves]
   var text = []
@@ -365,6 +476,7 @@ function reachDetail(finding, t) {
   if (p.firewall) lines.push(fill(t("detail.firewall"), [p.firewall]))
   if (finding && finding.kind === "exposure-listener") {
     lines.push(t(finding.blocked ? "detail.blocked" : "detail.unblocked"))
+    if (p.mcp === true) lines.push(t("board.detail.mcp"))
   }
   return lines
 }
@@ -576,6 +688,7 @@ function fixPlan(f, t) {
       if (!f.fixCheck) guidance = tr("fix.cve.unchecked")
       else if (check.state === "available") guidance = fill(tr("fix.cve.available"), [mirror, pkg])
       else if (check.state === "partial") guidance = fill(tr("fix.cve.partial"), [mirror, pkg])
+      else if (check.state === "partial-pending" && check.reason === "unreleased-rest") guidance = fill(tr("fix.cve.partial-pending.unreleased"), [mirror, needed, pkg])
       else if (check.state === "partial-pending") guidance = fill(tr("fix.cve.partial-pending"), [mirror, needed, pkg])
       else if (check.state === "pending" && mirror !== "") guidance = fill(tr("fix.cve.pending.behind"), [needed, mirror])
       else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [needed])
@@ -614,6 +727,16 @@ function fixPlan(f, t) {
     default:
       guidance = tr("fix.none")
   }
+  if (keyBase(f) !== "") {
+    // Agent findings are fixed by hand: the scanner's instruction, then the
+    // standing note. Intel findings carry their own fix text from the catalog.
+    if (keyBase(f).indexOf("agent.") === 0) {
+      var by = typeof f.fixText === "string" ? f.fixText.slice(0, 400) : ""
+      guidance = by === "" ? tr("board.fix.agent") : by + " " + tr("board.fix.agent")
+    } else {
+      guidance = kindText(f, "fix", tr) || tr("fix.none")
+    }
+  }
   return { command: copyable(f), guidance: guidance }
 }
 
@@ -635,13 +758,31 @@ function rowContext(f, t) {
     case "exposure-listener":
       var where = String(p.proto || "").toUpperCase() + " " + (Array.isArray(p.addresses) && p.addresses[0] ? p.addresses[0] : "*")
       var processes = Array.isArray(p.processes) && p.processes.length > 0 ? p.processes.join(", ") : t("row.noprocess")
-      return fill(t("row.listener"), [where, processes])
+      var listener = fill(t("row.listener"), [where, processes])
+      return p.mcp === true ? listener + " · " + t("board.row.mcp") : listener
     case "exposure-docker":
       return fill(t("row.docker"), [Array.isArray(p.containers) && p.containers.length > 0 ? p.containers.join(", ") : t("row.docker.noname")])
     default:
-      return ""
+      return keyBase(f) !== "" ? scannedRowContext(f) : ""
   }
 }
+
+// Agent findings name the agent and the file (with its line). Intel findings
+// name the package or device and its version. Both are scanner data, not prose.
+function scannedRowContext(f) {
+  var p = f.params || {}
+  if (f.kind.indexOf("agent-") === 0) {
+    var where = baseName(p.path)
+    if (where !== "" && isLine(p.line)) where += ":" + p.line
+    return [p.agent, where].filter(isText).join(" · ")
+  }
+  return [p.package, p.version || p.device || p.name].filter(isText).join(" ")
+}
+
+function isText(value) { return typeof value === "string" && value !== "" }
+
+// A line number from the scanner: a whole number from 1 up.
+function isLine(value) { return typeof value === "number" && value >= 1 && Math.floor(value) === value }
 
 // The subtitle under a board row: its context line, after "Snoozed" when the
 // finding is snoozed. The separator appears only between two parts.
@@ -668,4 +809,243 @@ function mirrorLine(f, t) {
   var check = f && f.fixCheck ? f.fixCheck : null
   if (!check || typeof check.mirrorVersion !== "string" || check.mirrorVersion === "") return ""
   return fill(t("detail.mirror"), [check.mirrorVersion])
+}
+
+// ---- OWASP tags and reference links
+
+var OWASP_TAG = /^[A-Z]{2,5}[0-9]{2}$/
+var OWASP_MAX = 12
+var DOC_MAX_LINKS = 6
+// A tag family maps to the reference page that names it. Without a match the
+// tag links to the finding's first reference page.
+var TAG_DOC_HINTS = { MCP: "mcp", AST: "agentic" }
+
+// Tags the scanner wrote, valid shape only, de-duplicated, capped.
+function owaspTags(f) {
+  var out = []
+  var sources = [f && f.owasp, f && f.params ? f.params.owasp : null]
+  for (var s = 0; s < sources.length; s++) {
+    var list = Array.isArray(sources[s]) ? sources[s] : []
+    for (var i = 0; i < list.length && out.length < OWASP_MAX; i++) {
+      var tag = list[i]
+      if (typeof tag === "string" && OWASP_TAG.test(tag) && out.indexOf(tag) < 0) out.push(tag)
+    }
+  }
+  return out
+}
+
+// Reference pages the finding lists, each through safeUrl. Unsafe ones drop out.
+function docLinks(f) {
+  var out = []
+  var sources = [f && f.docs, f && f.params ? f.params.docs : null]
+  for (var s = 0; s < sources.length; s++) {
+    var list = Array.isArray(sources[s]) ? sources[s] : []
+    for (var i = 0; i < list.length && out.length < DOC_MAX_LINKS; i++) {
+      var safe = safeUrl(list[i])
+      if (safe !== "" && out.indexOf(safe) < 0) out.push(safe)
+    }
+  }
+  return out
+}
+
+// Each tag with the reference page it links to ("" when there is none).
+function owaspChips(f) {
+  var docs = docLinks(f)
+  return owaspTags(f).map(function (tag) {
+    var hint = (TAG_DOC_HINTS[tag.replace(/[0-9]+$/, "")] || "").toLowerCase()
+    var url = docs.length > 0 ? docs[0] : ""
+    for (var i = 0; i < docs.length && hint !== ""; i++) {
+      if (docs[i].toLowerCase().indexOf(hint) >= 0) { url = docs[i]; break }
+    }
+    return { tag: tag, url: url }
+  })
+}
+
+// ---- Copy fix prompt and Send to agent
+
+var PROMPT_MAX = 4000
+var TARGETS = [
+  { id: "t3", label: "T3 Code" },
+  { id: "claude", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "gemini", label: "Gemini" },
+  { id: "grok", label: "Grok" }
+]
+
+function targetLabel(id) {
+  for (var i = 0; i < TARGETS.length; i++) {
+    if (TARGETS[i].id === id) return TARGETS[i].label
+  }
+  return TARGETS[0].label
+}
+
+// Block text with control characters removed. Newlines and tabs stay.
+function blockText(value) {
+  return String(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
+}
+
+// A fenced block whose fence is longer than any backtick run inside it.
+function fence(text) {
+  var longest = 0
+  var runs = String(text).match(/`+/g) || []
+  for (var i = 0; i < runs.length; i++) longest = Math.max(longest, runs[i].length)
+  var mark = new Array(Math.max(3, longest + 1) + 1).join("`")
+  return mark + "\n" + text + "\n" + mark
+}
+
+// The Markdown prompt for one finding. It reads only the fields the board
+// shows in the open card: the title, the local paths, the line, the reason,
+// the OWASP tags, and the fix. The proof is never included, so no snippet of
+// evidence can leave through the clipboard.
+function fixPrompt(f, harness, t) {
+  var tr = typeof t === "function" ? t : identity
+  var p = f && f.params ? f.params : {}
+  var described = describe(f, tr)
+  var fix = fixPlan(f, tr)
+  var paths = evidencePaths(f ? f.evidence : null)
+  var tags = owaspTags(f)
+  var lines = [
+    "# " + fill(tr("prompt.heading"), [clip(described.title, 200)]),
+    "",
+    fill(tr("prompt.harness"), [clip(harness, 40)]),
+    "",
+    "- " + (paths.length > 0 ? fill(tr("prompt.file"), [paths.join(", ")]) : tr("prompt.file.none"))
+  ]
+  if (isLine(p.line)) lines.push("- " + fill(tr("prompt.line"), [p.line]))
+  if (tags.length > 0) lines.push("- " + fill(tr("prompt.owasp"), [tags.join(", ")]))
+  lines.push("", "## " + tr("prompt.why"), clip(described.why, 600), "", "## " + tr("prompt.fix"))
+  if (fix.command !== "") lines.push(tr("prompt.fix.command"), fence(blockText(fix.command)))
+  lines.push(clip(fix.guidance, 600))
+  var text = lines.join("\n")
+  return text.length > PROMPT_MAX ? text.slice(0, PROMPT_MAX) : text
+}
+
+// The command each known agent id runs with the prompt. Each is the harness
+// command omarchy-agent itself ends with, without its unattended flags, so the
+// agent asks before it changes a file or runs a command. local goes through
+// omarchy-agent, which pins the local model.
+var AGENT_LAUNCH = {
+  claude: function (prompt) { return ["omarchy-launch-tui", "claude", "--", prompt] },
+  codex: function (prompt) { return ["omarchy-launch-tui", "codex", "--", prompt] },
+  grok: function (prompt) { return ["omarchy-launch-tui", "grok", "--", prompt] },
+  opencode: function (prompt) { return ["omarchy-launch-tui", "opencode", "--prompt", prompt] },
+  agy: function (prompt) { return ["omarchy-launch-tui", "agy", "--prompt-interactive", prompt] },
+  pi: function (prompt) { return ["omarchy-launch-tui", "pi", prompt] },
+  omp: function (prompt) { return ["omarchy-launch-tui", "omp", "--", prompt] },
+  local: function (prompt) { return ["omarchy-agent", "--prompt", prompt] }
+}
+var AGENT_LABELS = {
+  claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode", agy: "Antigravity",
+  pi: "Pi", omp: "Oh My Pi", local: "Local model"
+}
+var AGENT_ID = /^[a-z][a-z0-9-]{0,31}$/
+
+// What Send to agent does with omarchy-default-agent's output. The output is
+// the id alone, or "" when no default is chosen. Nothing launches unless
+// state is "ok", and the argv is an array, never a shell string.
+function sendPlan(output, f, t) {
+  var tr = typeof t === "function" ? t : identity
+  var id = typeof output === "string" ? output.trim() : ""
+  if (id === "") return { state: "none" }
+  if (!AGENT_ID.test(id) || !Object.prototype.hasOwnProperty.call(AGENT_LAUNCH, id)) {
+    return { state: "unsupported", agent: AGENT_ID.test(id) ? id : "" }
+  }
+  var label = AGENT_LABELS[id]
+  var prompt = tr("send.ask") + "\n\n" + fixPrompt(f, label, tr)
+  return { state: "ok", agent: id, label: label, argv: AGENT_LAUNCH[id](prompt) }
+}
+
+// ---- MCP posture and prerequisites
+
+var MCP_MAX = 60
+
+// The shared MCP servers for the MCP view, read-only. Commands and arguments
+// are never read here. null when the document has no servers, so the view
+// stays hidden.
+function mcpView(doc) {
+  var mcp = doc && doc.mcp && typeof doc.mcp === "object" ? doc.mcp : null
+  var list = mcp && Array.isArray(mcp.servers) ? mcp.servers : []
+  var servers = []
+  for (var i = 0; i < list.length && servers.length < MCP_MAX; i++) {
+    var s = list[i]
+    if (!s || typeof s.name !== "string" || s.name === "") continue
+    var agents = Array.isArray(s.agents) ? s.agents.filter(isText).slice(0, 8).map(function (a) { return clip(a, 40) }) : []
+    var linked = Array.isArray(s.findings) ? s.findings.filter(isText).length : 0
+    servers.push({ name: clip(s.name, 80), agents: agents, shared: s.shared === true, drift: s.drift === true, findings: linked })
+  }
+  if (servers.length === 0) return null
+  return {
+    servers: servers,
+    shared: servers.filter(function (s) { return s.shared }).length,
+    drift: servers.filter(function (s) { return s.drift }).length
+  }
+}
+
+// The config switches the Checks list shows, with the labels and hints the
+// board draws. The first four are on by default; the rest are off.
+var DEFAULT_ON = ["host_cves", "kernel", "exposure", "agents"]
+var SWITCHES = [
+  { key: "host_cves", label: "check.host-cves", hint: "check.host-cves.hint" },
+  { key: "kernel", label: "check.kernel", hint: "check.kernel.hint" },
+  { key: "exposure", label: "check.exposure", hint: "check.exposure.hint" },
+  { key: "agents", label: "board.check.agents", hint: "board.check.agents.hint" },
+  { key: "osv", label: "board.check.osv", hint: "board.check.osv.hint" },
+  { key: "circl", label: "board.check.circl", hint: "board.check.circl.hint" },
+  { key: "kev_notify", label: "board.check.kev-notify", hint: "board.check.kev-notify.hint" },
+  { key: "firmware", label: "board.check.firmware", hint: "board.check.firmware.hint" },
+  { key: "stale_apps", label: "board.check.stale-apps", hint: "board.check.stale-apps.hint" }
+]
+
+function switchSpec(key) {
+  for (var i = 0; i < SWITCHES.length; i++) {
+    if (SWITCHES[i].key === key) return SWITCHES[i]
+  }
+  return null
+}
+
+// A switch's state from the document config: a JSON boolean, the string
+// "on" or "off", or the default when the scanner did not write it.
+function switchOn(config, key) {
+  var value = config && typeof config === "object" ? config[key] : undefined
+  if (value === true || value === false) return value
+  if (value === "on" || value === "off") return value === "on"
+  return DEFAULT_ON.indexOf(key) >= 0
+}
+
+function switchRows(config, t) {
+  var tr = typeof t === "function" ? t : identity
+  return SWITCHES.map(function (s) {
+    return {
+      key: s.key,
+      label: tr(s.label),
+      hint: tr(s.hint),
+      on: switchOn(config, s.key),
+      defaultOn: DEFAULT_ON.indexOf(s.key) >= 0
+    }
+  })
+}
+
+// Missing tools for checks that are switched on. Each row shows the command
+// to copy; the board never runs it.
+function prereqRows(doc, t) {
+  var tr = typeof t === "function" ? t : identity
+  var list = doc && Array.isArray(doc.prereqs) ? doc.prereqs : []
+  var config = doc ? doc.config : null
+  var out = []
+  for (var i = 0; i < list.length && out.length < 20; i++) {
+    var item = list[i]
+    if (!item || !isText(item.tool) || item.present !== false) continue
+    var spec = switchSpec(item.feature)
+    if (!spec || !switchOn(config, spec.key)) continue
+    var command = isText(item.command) && item.command.length <= 300 && !/[\u0000-\u001f\u007f]/.test(item.command)
+      ? item.command : ""
+    out.push({
+      tool: clip(item.tool, 40),
+      package: isText(item.package) ? clip(item.package, 80) : "",
+      feature: spec.key,
+      featureLabel: tr(spec.label),
+      command: command
+    })
+  }
+  return out
 }

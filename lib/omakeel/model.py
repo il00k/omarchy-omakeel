@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import snooze
+from . import agents, intel, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -30,7 +30,13 @@ SEVERITY_RANK = {"Unknown": 0, "Low": 1, "Medium": 2, "High": 3, "Critical": 4}
 BLOCKING_POLICIES = ("DROP", "REJECT")
 DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
-DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True}
+# The category switches are on by default. The agent audit is on too. The opt-in
+# intelligence checks (docs/intel.md) are off until the user turns them on; each
+# one sends nothing and runs nothing while off.
+DEFAULT_CONFIG = {
+    "host_cves": True, "kernel": True, "exposure": True, "agents": True,
+    "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
+}
 SCHEMA = 1
 
 # The one command OmaKeel suggests for a package fix: a full system upgrade,
@@ -52,7 +58,7 @@ CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
 def normalize_config(raw):
-    """The three category switches. Anything but a real boolean falls back to on."""
+    """The switches in DEFAULT_CONFIG. Anything but a real boolean keeps that switch's default."""
     config = dict(DEFAULT_CONFIG)
     if isinstance(raw, dict):
         for key in DEFAULT_CONFIG:
@@ -213,7 +219,9 @@ def fix_check(fixes, mirror, foreign, package):
       available        the mirror has an update at or past every advisory's fix
       partial          the mirror's update fixes some advisories; the rest have no released fix
       partial-pending  the mirror's update fixes some advisories; Arch has a newer fix
-                       for the rest that your mirror does not have yet
+                       for the rest that your mirror does not have yet. reason is
+                       "unreleased-rest" when some of the rest have no released fix
+                       at all, so the text never says Arch fixed them
       pending          Arch lists a fix, but your mirror does not have it yet
       unverified       the mirror could not be checked (offline, or no checkupdates)
       no-arch-fix      no advisory has a fix outside Testing, and the mirror has none
@@ -235,10 +243,13 @@ def fix_check(fixes, mirror, foreign, package):
         return _check("unverified", None, newest(stable), "missing" if mirror["state"] == "missing" else "failed")
     covered = [fixed for fixed in known if update is not None and vercmp(update, fixed) >= 0]
     behind = [fixed for fixed in stable if update is None or vercmp(update, fixed) < 0]
-    if covered and len(covered) == len(fixes):
+    if len(covered) == len(fixes):
         return _check("available", update, newest(covered))
     if covered and behind:
-        return _check("partial-pending", update, newest(behind))
+        # Counted per advisory: an advisory is either covered, behind a released
+        # fix, or has no released fix at all. Only the last kind makes it "unreleased-rest".
+        unreleased = len(fixes) - len(covered) - len(behind)
+        return _check("partial-pending", update, newest(behind), "unreleased-rest" if unreleased else None)
     if covered:
         return _check("partial", update, newest(covered))
     if stable:
@@ -268,6 +279,8 @@ def _check_line(package, check, mirror):
     if state == "partial":
         return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest have no released fix"
     if state == "partial-pending":
+        if check["reason"] == "unreleased-rest":
+            return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, others need {needed} or have no released fix"
         return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest need {needed}"
     if version is not None:
         return f"checkupdates: {package} -> {version} on your mirror, fix needs {needed}"
@@ -330,7 +343,9 @@ def _fingerprint(finding):
         "kind": finding["kind"],
         "severity": finding["severity"],
         "installed": finding["installed"],
-        "fixed": finding["fixed"],
+        # "" (OSV lists no fix) and None (the detail was not read) are the same
+        # state for a snooze: neither is a fix, so neither wakes it.
+        "fixed": finding["fixed"] or None,
         "cves": finding["cves"],
         "kev": finding["kev"],
         "blocked": finding["blocked"],
@@ -579,6 +594,8 @@ def _exposure_findings(facts):
             continue
         params["blocked"] = blocked
         params["firewall"] = firewall["state"]
+        if agents.is_mcp_listener(group["processes"], group["exes"]):
+            params["mcp"] = True
         if blocked:
             fix = None
         elif firewall["state"] in ("inactive", "missing"):
@@ -599,6 +616,16 @@ def _mapping_text(entry):
     return f"{entry['address']}:{span}"
 
 
+def _intel_findings(facts):
+    """Findings from the opt-in checks (intel.py). Each spec becomes a finding with the same shape as the rest."""
+    return [
+        _finding(spec["id"], spec["category"], spec["kind"], reach=spec["reach"], params=spec["params"],
+                 fix=spec["fix"], installed=spec["installed"], fixed=spec["fixed"],
+                 evidence=_evidence(facts, spec["candidates"], spec["proof"]))
+        for spec in intel.findings(facts)
+    ]
+
+
 def build_findings(facts):
     """Every finding the enabled checks produce, before drift and levels."""
     config = {**DEFAULT_CONFIG, **facts["config"]}
@@ -609,7 +636,10 @@ def build_findings(facts):
         found += _kernel_findings(facts)
     if config["exposure"]:
         found += _exposure_findings(facts)
-    return found
+    if config["agents"] and facts.get("agents"):
+        found += agents.findings(facts, _finding, _evidence)
+    found += _intel_findings(facts)
+    return intel.enrich_cve_details(found, facts)
 
 
 def settled(facts):
@@ -632,6 +662,9 @@ def settled(facts):
             out.append("firewall:")
         if facts["listeners"] is not None and facts["docker"] is not None:
             out.append("exposure:")
+    if config["agents"] and facts.get("agents") and facts["agents"]["complete"]:
+        out.append("agent:")
+    out += intel.settled_prefixes(facts)
     return tuple(out)
 
 
@@ -671,6 +704,21 @@ def level_of(finding):
             return URGENT
         return WARNING if finding["new"] else QUIET
     if kind == "firewall-off":
+        return WARNING
+    if kind in ("agent-credential-perms", "agent-plaintext-secret"):
+        return URGENT if finding["params"].get("world_readable") and finding["params"].get("live") else WARNING
+    if kind == "agent-base-url":
+        return URGENT
+    if kind in ("agent-risky-flag", "agent-hidden-unicode", "agent-injection"):
+        return WARNING
+    if kind in ("agent-mcp-drift", "agent-skill-drift"):
+        return WARNING if finding["new"] else QUIET
+    if kind == "osv-malicious":
+        return URGENT
+    if kind == "osv-advisory":
+        # "" means OSV lists no fix for this package, so there is nothing to install yet.
+        return QUIET if finding["fixed"] == "" else WARNING
+    if kind == "firmware-update":
         return WARNING
     return QUIET
 
@@ -715,14 +763,17 @@ def posture(facts):
 
 def _document(facts, findings, drift, woke, now):
     kev = facts["kev"]
+    config = {**DEFAULT_CONFIG, **facts["config"]}
     return {
         "schema": SCHEMA,
         "scannedAt": now,
-        "config": {**DEFAULT_CONFIG, **facts["config"]},
+        "config": config,
         "kev": {"status": kev["status"], "count": len(kev["cves"]), "fetchedAt": kev["fetchedAt"]},
         "drift": drift,
         "summary": summarize(findings, drift, woke),
         "posture": posture(facts),
+        "mcp": agents.mcp_view(facts, findings),
+        "prereqs": intel.prereqs(facts, config),
         "findings": findings,
     }
 

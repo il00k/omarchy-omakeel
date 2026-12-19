@@ -233,11 +233,23 @@ BarWidget {
         text: root.doc ? strings.t("scanned").arg(root.scannedText(root.doc.scannedAt)) : ""
       }
 
-      Caption {
+      // Urgent red as text fails 4.5:1 on light themes; the tint carries the red.
+      Rectangle {
         width: parent.width
         visible: root.scanFailed
-        color: Commons.Color.urgent
-        text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+        height: scanFailedText.implicitHeight + Style.space(12)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, Model.BADGE_TINT)
+        border.color: Commons.Color.urgent
+        border.width: Math.max(1, Style.space(1))
+
+        Label {
+          id: scanFailedText
+          x: Style.space(8)
+          y: Style.space(6)
+          width: parent.width - Style.space(16)
+          text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+        }
       }
 
       Caption {

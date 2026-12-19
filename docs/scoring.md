@@ -34,7 +34,7 @@ Each package is checked against your configured mirror with stock `checkupdates`
 | --- | --- | --- |
 | `available` | Your mirror has an update at or past every advisory's fixed version | The fix is available now. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy). The command is copied, never run. |
 | `partial` | Your mirror's update fixes some of the package's advisories, and the rest have no released fix | The update fixes some of these CVEs now, and Arch has no released fix for the rest. Run `omarchy update` (or `sudo pacman -Syu`). |
-| `partial-pending` | Your mirror's update fixes some advisories, and Arch has a newer fix for the rest that your mirror does not have yet | The update fixes some of these CVEs now. Run it, then run it again once your mirror has the newer fix. |
+| `partial-pending` | Your mirror's update fixes some advisories, and Arch has a newer fix for the rest that your mirror does not have yet | The update fixes some of these CVEs now. Run it, then run it again once your mirror has the newer fix. If some of the rest have no released fix at all, the guidance says so instead of claiming Arch fixed them. |
 | `pending` | Arch lists a fix for at least one advisory, but your mirror has no update yet, or only an older one | Fixed upstream, not on your mirror yet. Update later, or pick a faster mirror. |
 | `unverified` | `checkupdates` failed (for example offline) or is not installed | OmaKeel could not verify your mirror. Run the update once you are online, or install `pacman-contrib`. |
 | `not-in-repos` | No configured repository provides the package (`pacman -Qm`, for example an AUR or local build) | A system upgrade cannot fix it. Update the package from its source. |
@@ -97,6 +97,14 @@ A new listener that is blocked is a **Warning**, not Urgent. A new listener that
 Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never turns the bar red or amber. The other checks still run.
 
 Three of them mean a whole check is missing: arch-audit missing, arch-audit failed, and KEV not available. When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy still covers its check, so it does not show the **?**.
+
+## AI agent and MCP findings (`agent-*`)
+
+These come from the static audit of your agent and MCP setup. The rules, the OWASP mapping, the levels, and the redaction promise are in [agent-audit.md](agent-audit.md). In short, a plaintext key or a credential file readable by others is **Warning** (**Urgent** when the file is world-readable and the key looks live), a base URL that sends requests to an unknown host is **Urgent**, bypass flags and hidden or injected text are **Warning**, and a symlink that leaves your home folder is **Quiet**. A changed MCP server or skill is **Warning** when it is new, and **Quiet** after it has been seen.
+
+## Opt-in intelligence (`osv-*`, `firmware-update`, `stale-app`)
+
+A known malicious package from OSV is **Urgent**. An OSV advisory is **Warning** when a fixed version exists, and **Quiet** otherwise. A firmware update is **Warning**. A stale launcher or AppImage is **Quiet**. These checks are off by default; see [intel.md](intel.md).
 
 ## Recommended fixes for other findings
 

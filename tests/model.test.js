@@ -713,8 +713,21 @@ test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not
   assert.match(missing.guidance, /pacman-contrib/)
 })
 
+test("fixPlan says Arch fixed the rest only when every remaining advisory has a released fix", () => {
+  const unreleased = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.3-1", fix: "omarchy update",
+    fixCheck: { state: "partial-pending", mirrorVersion: "3.4.1-1", fixedVersion: "3.4.3-1", reason: "unreleased-rest" },
+  }), t)
+  assert.equal(unreleased.command, "omarchy update")
+  assert.match(unreleased.guidance, /Your mirror has 3\.4\.1-1/)
+  assert.match(unreleased.guidance, /The rest have no released fix/)
+  assert.match(unreleased.guidance, /does not have it yet/)
+  assert.doesNotMatch(unreleased.guidance, /Arch fixed/)
+  assert.match(en["fix.cve.partial-pending"], /Arch fixed the rest/)
+})
+
 test("every upgrade guidance names omarchy update with the sudo pacman -Syu fallback, never a partial upgrade", () => {
-  for (const key of ["fix.cve.available", "fix.cve.partial", "fix.cve.partial-pending", "fix.cve.pending", "fix.cve.pending.behind", "fix.cve.unverified", "fix.cve.unverified.missing"]) {
+  for (const key of ["fix.cve.available", "fix.cve.partial", "fix.cve.partial-pending", "fix.cve.partial-pending.unreleased", "fix.cve.pending", "fix.cve.pending.behind", "fix.cve.unverified", "fix.cve.unverified.missing"]) {
     assert.match(en[key], /omarchy update/, key)
     assert.match(en[key], /sudo pacman -Syu/, key)
     assert.doesNotMatch(en[key], /pacman -S |pacman -Sy\b/, key)

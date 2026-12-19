@@ -32,6 +32,12 @@ class Paths:
         self.state_dir = os.path.join(_xdg(env, "XDG_STATE_HOME", ".local/state"), APP)
         self.config_dir = os.path.join(_xdg(env, "XDG_CONFIG_HOME", ".config"), APP)
         self.cache_dir = os.path.join(_xdg(env, "XDG_CACHE_HOME", ".cache"), APP)
+        home = env.get("HOME", "")
+        self.home = home if home and os.path.isabs(home) else os.path.expanduser("~")
+
+    @property
+    def agents_baseline(self):
+        return os.path.join(self.state_dir, "agents-baseline.json")
 
     @property
     def latest(self):

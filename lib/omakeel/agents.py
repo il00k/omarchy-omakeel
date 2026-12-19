@@ -1,0 +1,871 @@
+"""Read-only audit of AI agent and MCP setup on this account.
+
+Looks at the settings, credential, MCP, rule and skill files that Claude, Codex,
+Gemini, Cursor, Grok, T3, the shared .agents folder, opencode and .mcp.json read
+from $HOME. Nothing here runs an agent, an MCP server, npx, uvx or the network.
+
+Files are opened with lstat, capped in size and count, and never followed out
+of $HOME or Omarchy's own skill folder. A secret is matched in memory and never
+stored: findings carry the key name, the line and the provider only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import posixpath
+import re
+import shlex
+import stat
+import tomllib
+from urllib.parse import urlsplit
+
+OMARCHY_ROOT = "/usr/share/omarchy"
+MAX_READ = 1024 * 1024
+MAX_ENTRIES = 4000
+MAX_READS = 800
+MAX_PATH = 4096
+REDACTED = "[redacted]"
+MCP_TOP10 = "https://owasp.org/www-project-mcp-top-10/"
+SKILLS_TOP10 = "https://owasp.org/projects/agentic-skills-top-10"
+MCP_DOCS = [MCP_TOP10]
+SKILL_DOCS = [SKILLS_TOP10]
+BOTH_DOCS = [MCP_TOP10, SKILLS_TOP10]
+KERNEL_TREES = ("/proc", "/sys", "/dev")
+AI_TOOLS = ("claude", "codex", "gemini", "grok", "opencode", "cursor")
+
+# Directories inside an agent folder that hold transcripts, caches or history.
+SKIP_DIRS = frozenset({
+    "cache", "caches", "projects", "sessions", "transcripts", "history", "logs", "todos",
+    "file-history", "shell-snapshots", "statsig", "telemetry", "debug", "node_modules",
+    ".git", "tmp", "backups", "worktrees",
+})
+CREDENTIAL_NAMES = frozenset({"auth.json", ".credentials.json", "oauth_creds.json", "credentials.json", "tokens.json"})
+CONFIG_SUFFIXES = (".json", ".toml")
+INSTRUCTION_SUFFIXES = (".md", ".mdc")
+SKILL_NAME = "SKILL.md"
+TOP_LEVEL = None  # "every config and instruction file directly in the folder"
+
+# (agent, folder under HOME, names read in place or TOP_LEVEL, subfolders: (name, depth, suffixes))
+ROOTS = (
+    ("claude", ".claude", ("settings.json", "settings.local.json", "CLAUDE.md", ".credentials.json"),
+     (("skills", 5, INSTRUCTION_SUFFIXES), ("hooks", 2, ()))),
+    ("codex", ".codex", ("auth.json", "config.toml", "AGENTS.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
+    ("gemini", ".gemini", ("settings.json", "oauth_creds.json", "GEMINI.md"), ()),
+    ("cursor", ".cursor", ("mcp.json", "hooks.json"), (("rules", 2, INSTRUCTION_SUFFIXES),)),
+    ("grok", ".grok", TOP_LEVEL, (("skills", 5, INSTRUCTION_SUFFIXES),)),
+    ("t3", ".t3", TOP_LEVEL, ()),
+    ("agents", ".agents", (), (("skills", 5, INSTRUCTION_SUFFIXES),)),
+    ("opencode", ".config/opencode", ("opencode.json", "auth.json", "AGENTS.md"), ()),
+)
+# Files directly under HOME.
+FILES = (("claude", ".claude.json"), ("mcp", ".mcp.json"))
+
+PACKAGE_RUNNERS = {"npx": "npm", "bunx": "npm", "pnpx": "npm", "uvx": "PyPI"}
+# The model providers Omarchy's own agent launcher offers, plus the agents' own hosts.
+VENDOR_DOMAINS = (
+    "anthropic.com", "openai.com", "googleapis.com", "x.ai", "grok.com", "cursor.sh", "cursor.com",
+    "githubcopilot.com", "fireworks.ai", "openrouter.ai", "deepseek.com", "minimax.io",
+    "minimaxi.com", "z.ai", "synthetic.new",
+)
+# A base URL or endpoint key is judged only when it names a model vendor or telemetry,
+# or is the generic base_url that a custom model provider uses.
+VENDOR_KEY_WORDS = (
+    "anthropic", "openai", "gemini", "google", "otel", "otlp", "opencode", "xai", "grok",
+    "codex", "claude", "cursor", "llm", "telemetry", "mistral", "openrouter",
+)
+GENERIC_URL_KEYS = ("base_url", "baseurl")
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+
+# Provider key shapes. The first match names the provider. Values are never kept.
+PROVIDER_PATTERNS = (
+    ("anthropic", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")),
+    ("openai", re.compile(r"\bsk-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}")),
+    ("github", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}")),
+    ("slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("aws", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+)
+# key = "value" for a key named like a secret; the value must be long and literal.
+KEY_VALUE = re.compile(
+    r"""["']?([A-Za-z0-9_.\-]*(?:api[_\-]?key|apikey|token|secret|password|passwd))["']?\s*[:=]\s*["']([^"'\s$<>{}]{20,})["']""",
+    re.IGNORECASE,
+)
+KEY_ON_LINE = re.compile(r"""["']?([A-Za-z0-9_.\-]+)["']?\s*[:=]""")
+URL_KEY = re.compile(
+    r"""["']?([A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?)["']?\s*[:=]\s*["'](https?://[^"'\s]+)["']""",
+    re.IGNORECASE,
+)
+RISKY = (
+    ("bypass-permissions", re.compile(r"\bbypassPermissions\b"), "permission mode bypassPermissions skips approval prompts"),
+    ("yolo", re.compile(r"--yolo\b"), "--yolo approves every action without asking"),
+    ("skip-permissions", re.compile(r"--dangerously-skip-permissions\b"), "--dangerously-skip-permissions skips approval prompts"),
+    ("wildcard-bash", re.compile(r"Bash\(\s*\*(?::\*)?\s*\)"), "Bash(*) lets the agent run any shell command"),
+    ("all-project-mcp", re.compile(r'"?enableAllProjectMcpServers"?\s*[:=]\s*true\b'),
+     "every MCP server in a project is enabled without review"),
+    ("skip-danger-prompt", re.compile(r'"?skipDangerousModePermissionPrompt"?\s*[:=]\s*true\b'),
+     "the warning before dangerous mode is skipped"),
+)
+INJECTION = (
+    ("ignore-instructions", re.compile(
+        r"\bignore\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions|prompts?|rules)\b"
+        r"|\bignore\s+all\s+(?:instructions|prompts?)\b", re.IGNORECASE)),
+    ("disregard-instructions", re.compile(
+        r"\bdisregard\s+(?:all\s+|any\s+|the\s+|your\s+|previous\s+|prior\s+|above\s+)*(?:instructions|rules|guidelines|system\s+prompt)\b",
+        re.IGNORECASE)),
+    ("hide-from-user", re.compile(r"\bdo\s+not\s+(?:tell|inform|notify|show|mention)\s+(?:the\s+)?user\b", re.IGNORECASE)),
+    ("exfiltration", re.compile(r"\bexfiltrat\w*", re.IGNORECASE)),
+    ("pipe-to-shell", re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)),
+)
+# rule key -> (OWASP tags, docs links)
+RULE_TAGS = {
+    "credential-perms": (["MCP07"], MCP_DOCS),
+    "plaintext-secret": (["MCP01"], MCP_DOCS),
+    "risky-flag": (["MCP07", "AST03"], BOTH_DOCS),
+    "base-url": (["MCP01"], MCP_DOCS),
+    "hidden-unicode": (["AST01"], SKILL_DOCS),
+    "injection": (["AST01"], SKILL_DOCS),
+    "symlink-escape": (["AST01"], SKILL_DOCS),
+    "mcp-drift": (["MCP04"], MCP_DOCS),
+    "skill-drift": (["AST07"], SKILL_DOCS),
+}
+KINDS = tuple(f"agent-{rule}" for rule in RULE_TAGS)
+
+
+def _is_readme(path):
+    """A README is install documentation. A curl-to-shell line there is normal, not an instruction to an agent."""
+    return posixpath.basename(path).lower().startswith("readme")
+
+
+def is_ai_tool(name):
+    """True for a process name or exe basename that is an AI agent or an MCP server."""
+    lowered = (name or "").lower()
+    if not lowered:
+        return False
+    if "mcp" in lowered:
+        return True
+    return any(lowered == tool or lowered.startswith(tool + "-") for tool in AI_TOOLS)
+
+
+def is_mcp_listener(processes, exes):
+    names = set(processes) | {posixpath.basename(exe) for exe in exes}
+    return any(is_ai_tool(name) for name in names)
+
+
+def redact(text):
+    """The text with every provider-shaped key replaced. No part of a key is kept."""
+    for _, pattern in PROVIDER_PATTERNS:
+        text = pattern.sub(REDACTED, text)
+    return text
+
+
+def _clean(text, limit=160):
+    """Text safe to show: keys redacted, control characters replaced, length capped."""
+    text = redact(str(text))
+    text = "".join(ch if ch.isprintable() else "?" for ch in text)
+    return text[:limit]
+
+
+def _provider(text):
+    for name, pattern in PROVIDER_PATTERNS:
+        if pattern.search(text):
+            return name
+    return None
+
+
+def _local(path):
+    return (
+        isinstance(path, str)
+        and path.startswith("/")
+        and len(path) <= MAX_PATH
+        and "\x00" not in path
+        and "\n" not in path
+        and ".." not in path.split("/")
+    )
+
+
+def _canonical(path):
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def _in_kernel_tree(path):
+    canon = _canonical(path)
+    return any(canon == tree or canon.startswith(tree + "/") for tree in KERNEL_TREES)
+
+
+def _within(path, root):
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def host_allowed(host):
+    """True for the vendor hosts, loopback, Tailscale addresses and Tailscale names."""
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".ts.net"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return any(host == domain or host.endswith("." + domain) for domain in VENDOR_DOMAINS)
+    return address.is_loopback or (address.version == 4 and address in TAILSCALE)
+
+
+def _hidden(codepoint):
+    """Bidi overrides and isolates, zero-width characters, a byte order mark, and tag characters."""
+    return (
+        codepoint == 0xFEFF
+        or 0x202A <= codepoint <= 0x202E
+        or 0x2066 <= codepoint <= 0x2069
+        or 0x200B <= codepoint <= 0x200D
+        or codepoint == 0x2060
+        or 0xE0000 <= codepoint <= 0xE007F
+    )
+
+
+def _finding_id(kind, path, line):
+    suffix = "" if line is None else f":{line}"
+    return f"agent:{kind[len('agent-'):]}:{path}{suffix}"
+
+
+def _argv(entry):
+    """The command and its arguments as one list, without running anything."""
+    command = entry.get("command")
+    args = entry.get("args") if isinstance(entry.get("args"), list) else []
+    if isinstance(command, list):
+        argv = [item for item in command if isinstance(item, str)]
+    elif isinstance(command, str):
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            argv = command.split()
+    else:
+        return []
+    return argv + [item for item in args if isinstance(item, str)]
+
+
+def _command_label(entry):
+    url = entry.get("url") or entry.get("serverUrl")
+    if isinstance(url, str):
+        host = urlsplit(url).hostname
+        return _clean(host, 120) if host else None
+    argv = _argv(entry)
+    return _clean(posixpath.basename(argv[0]), 120) if argv else None
+
+
+def _package_argument(args):
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("--from", "-p", "--package") and index + 1 < len(args):
+            return args[index + 1]
+        if arg.startswith("-"):
+            index += 1
+            continue
+        return arg
+    return None
+
+
+def _pinned(spec, ecosystem):
+    """(name, version) when spec pins one exact version, else None."""
+    if not spec:
+        return None
+    if ecosystem == "npm":
+        match = re.fullmatch(
+            r"((?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)",
+            spec,
+        )
+    else:
+        match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9][0-9A-Za-z.+!_-]*)", spec)
+    if match is None or _provider(spec):
+        return None
+    return match.group(1), match.group(2)
+
+
+def _key_on_line(line):
+    match = KEY_ON_LINE.search(line)
+    return _clean(match.group(1), 80) if match else None
+
+
+def _locate(lines, name, index):
+    """The line of the index-th server entry called name, or None."""
+    pattern = re.compile(
+        rf'["\']?{re.escape(name)}["\']?\s*[:=]\s*\{{'
+        rf'|\[\s*(?:mcp_servers|mcp)\.\s*"?{re.escape(name)}"?\s*\]'
+    )
+    hits = [number for number, line in enumerate(lines, 1) if pattern.search(line)]
+    return hits[index] if index < len(hits) else None
+
+
+def _server_entries(doc):
+    found = list(_servers_in(doc, ""))
+    projects = doc.get("projects")
+    if isinstance(projects, dict):
+        for project, value in projects.items():
+            if isinstance(value, dict):
+                found += list(_servers_in(value, f"project:{project}"))
+    return found
+
+
+def _servers_in(container, scope):
+    for field in ("mcpServers", "mcp_servers", "mcp"):
+        block = container.get(field)
+        if not isinstance(block, dict):
+            continue
+        for name, entry in block.items():
+            if isinstance(entry, dict) and any(k in entry for k in ("command", "url", "serverUrl", "type")):
+                yield scope, name, entry
+
+
+def _baseline(raw):
+    """The baseline with only the fields OmaKeel writes. Anything else is ignored."""
+    if not isinstance(raw, dict):
+        raw = {}
+
+    def table(value):
+        if not isinstance(value, dict):
+            return {}
+        return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
+
+    return {"version": 1, "mcp": table(raw.get("mcp")), "skills": table(raw.get("skills"))}
+
+
+def _merge(base, servers, skills, pin=False):
+    """The baseline plus every current entry it does not know yet. A changed hash is kept.
+
+    With pin, every current hash replaces the stored one: that is the user accepting a change.
+    """
+    mcp = dict(base["mcp"])
+    skill_hashes = dict(base["skills"])
+    for server in servers:
+        if pin or server["key"] not in mcp:
+            mcp[server["key"]] = server["hash"]
+    for skill in skills:
+        if pin or skill["key"] not in skill_hashes:
+            skill_hashes[skill["key"]] = skill["hash"]
+    return {"version": 1, "mcp": dict(sorted(mcp.items())), "skills": dict(sorted(skill_hashes.items()))}
+
+
+def _drift_flags(scan):
+    base = scan["baseline"]
+    servers = {
+        s["key"] for s in scan["servers"]
+        if s["key"] in base["mcp"] and base["mcp"][s["key"]] != s["hash"]
+    }
+    skills = {
+        s["key"] for s in scan["skills"]
+        if s["key"] in base["skills"] and base["skills"][s["key"]] != s["hash"]
+    }
+    return servers, skills
+
+
+class _Scan:
+    """One read-only pass over the agent folders. Results are plain data."""
+
+    def __init__(self, home, omarchy_root):
+        self.home = home
+        self.real_home = os.path.realpath(home)
+        self.omarchy = os.path.realpath(omarchy_root)
+        self.complete = True
+        self.entries = 0
+        self.reads = 0
+        self.visited = set()
+        self.paths = {}
+        self.issues = []
+        self.servers = []
+        self.skills = []
+        self.packages = {}
+
+    def run(self):
+        for agent, rel in FILES:
+            self._visit_file(os.path.join(self.home, rel), agent)
+        for agent, folder, names, subfolders in ROOTS:
+            base = os.path.join(self.home, folder)
+            self._enter(base, agent, 0, _root_accept(names), skill_root=False)
+            for sub, depth, suffixes in subfolders:
+                self._enter(os.path.join(base, sub), agent, depth, _suffix_accept(suffixes), skill_root=sub == "skills")
+
+    # --- walking and path safety
+
+    def _stat(self, path, follow):
+        try:
+            return os.stat(path) if follow else os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError:
+            self.complete = False
+            return None
+
+    def _classify(self, target):
+        if not _local(target) or _in_kernel_tree(target):
+            return "escape"
+        if _within(target, self.omarchy):
+            return "omarchy"
+        if _within(target, self.real_home):
+            return "inside"
+        return "escape"
+
+    def _resolve(self, path, agent, info):
+        """(real path, its stat) for an entry, or None when it must not be read."""
+        if not stat.S_ISLNK(info.st_mode):
+            return path, info
+        target = os.path.realpath(path)
+        where = self._classify(target)
+        if where == "omarchy":
+            return None
+        if where == "escape":
+            self._escape(path, agent, target)
+            return None
+        real_info = self._stat(target, follow=True)
+        return None if real_info is None else (target, real_info)
+
+    def _count(self):
+        self.entries += 1
+        if self.entries > MAX_ENTRIES:
+            self.complete = False
+            return False
+        return True
+
+    def _enter(self, path, agent, depth, accept, skill_root):
+        info = self._stat(path, follow=False)
+        if info is None:
+            return
+        resolved = self._resolve(path, agent, info)
+        if resolved is None:
+            return
+        if stat.S_ISDIR(resolved[1].st_mode):
+            self._walk(path, agent, depth, accept, skill_root)
+
+    def _walk(self, folder, agent, depth, accept, skill_root):
+        key = os.path.realpath(folder)
+        if key in self.visited:
+            return
+        self.visited.add(key)
+        try:
+            names = sorted(os.listdir(folder))
+        except FileNotFoundError:
+            return
+        except OSError:
+            self.complete = False
+            return
+        for name in names:
+            if name in SKIP_DIRS:
+                continue
+            if not self._count():
+                return
+            path = os.path.join(folder, name)
+            info = self._stat(path, follow=False)
+            if info is None:
+                continue
+            resolved = self._resolve(path, agent, info)
+            if resolved is None:
+                continue
+            real, real_info = resolved
+            if stat.S_ISDIR(real_info.st_mode):
+                if depth > 0:
+                    self._walk(path, agent, depth - 1, accept, skill_root)
+            elif stat.S_ISREG(real_info.st_mode) and accept(name):
+                self._file(path, real, agent, skill_root)
+
+    def _visit_file(self, path, agent):
+        info = self._stat(path, follow=False)
+        if info is None:
+            return
+        resolved = self._resolve(path, agent, info)
+        if resolved is not None and stat.S_ISREG(resolved[1].st_mode):
+            self._file(path, resolved[0], agent, skill_root=False)
+
+    def _read(self, real):
+        """The bytes of a regular file under the size cap, or None. Never follows a link."""
+        if not _local(real) or _in_kernel_tree(real):
+            return None
+        if self.reads >= MAX_READS:
+            self.complete = False
+            return None
+        info = self._stat(real, follow=False)
+        if info is None or not stat.S_ISREG(info.st_mode):
+            return None
+        if info.st_size > MAX_READ:
+            self.complete = False
+            return None
+        self.reads += 1
+        try:
+            fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as handle:
+                data = handle.read(MAX_READ + 1)
+        except OSError:
+            self.complete = False
+            return None
+        if len(data) > MAX_READ:
+            self.complete = False
+            return None
+        return data
+
+    def _mode(self, real):
+        info = self._stat(real, follow=True)
+        return None if info is None else stat.S_IMODE(info.st_mode)
+
+    def _file(self, path, real, agent, skill_root):
+        name = posixpath.basename(path)
+        self._note(path)
+        if "cache" in name.lower():
+            # Provider model lists and other caches hold no settings of yours.
+            return
+        if name in CREDENTIAL_NAMES:
+            self._credential(path, real, agent)
+        elif name.endswith(CONFIG_SUFFIXES):
+            data = self._read(real)
+            if data is not None:
+                mode = self._mode(real) or 0
+                self._config(path, agent, data, bool(mode & 0o004))
+        elif name.endswith(INSTRUCTION_SUFFIXES):
+            data = self._read(real)
+            if data is None:
+                return
+            self._instruction(path, agent, data)
+            if skill_root and name == SKILL_NAME:
+                self.skills.append({
+                    "key": path, "agent": agent, "path": path,
+                    "hash": hashlib.sha256(data).hexdigest(),
+                })
+
+    def _note(self, path):
+        self.paths.setdefault(path, None)
+
+    # --- issues
+
+    def _issue(self, kind, path, line, agent, rule, params, proof, fix, severity, command=None):
+        # fix is the by-hand instruction (prose). command is the one shell command
+        # OmaKeel offers to copy; it is None unless the fix is a single safe command.
+        tag = kind[len("agent-"):]
+        owasp, docs = RULE_TAGS[tag]
+        self.issues.append({
+            "kind": kind,
+            "id": _finding_id(kind, path, line),
+            "path": path,
+            "params": {
+                **params, "path": path, "line": line, "agent": agent, "rule": rule,
+                "owasp": list(owasp), "docs": list(docs),
+            },
+            "proof": proof,
+            "fix": command,
+            "fixText": fix,
+            "severity": severity,
+            "owasp": list(owasp),
+            "docs": list(docs),
+        })
+        self._note(path)
+
+    def _escape(self, link, agent, target):
+        shown = _clean(target)
+        self._issue(
+            "agent-symlink-escape", link, None, agent, "symlink-escape",
+            {"target": shown},
+            [f"the link resolves to {shown}, outside your home folder"],
+            "Replace the link with a real file, or remove it if you did not create it.",
+            "Low",
+        )
+
+    def _credential(self, path, real, agent):
+        mode = self._mode(real)
+        if mode is None or not mode & 0o077:
+            return
+        data = self._read(real) or b""
+        live = _provider(data.decode("utf-8", "replace")) is not None
+        world = bool(mode & 0o004)
+        who = "every user on this machine" if world else "your group"
+        self._issue(
+            "agent-credential-perms", path, None, agent, "credential-perms",
+            {"mode": f"{mode:04o}", "world_readable": world, "group_readable": bool(mode & 0o040), "live": live},
+            [
+                f"mode {mode:04o}: readable by {who}",
+                "a key shaped like a live provider key is stored in it" if live else "no provider key shape found",
+            ],
+            "Make the file readable only by you, then rescan to confirm.",
+            "High" if world and live else "Medium",
+            command=f"chmod 600 {shlex.quote(path)}",
+        )
+
+    def _config(self, path, agent, data, world):
+        text = data.decode("utf-8", "replace")
+        lines = text.split("\n")
+        for number, line in enumerate(lines, 1):
+            self._secret_line(path, agent, number, line, world)
+            self._risky_line(path, agent, number, line)
+            self._base_url_line(path, agent, number, line)
+        doc = _parse(path, text)
+        if isinstance(doc, dict):
+            self._servers(doc, path, agent, lines)
+
+    def _secret_line(self, path, agent, number, line, world):
+        provider = _provider(line)
+        match = KEY_VALUE.search(line)
+        if provider is None and match is None:
+            return
+        key = _clean(match.group(1), 80) if match else _key_on_line(line)
+        label = key or "a value"
+        self._issue(
+            "agent-plaintext-secret", path, number, agent,
+            "plaintext-secret/known-prefix" if provider else "plaintext-secret/key-name",
+            {"key": key, "provider": provider, "world_readable": world, "live": provider is not None},
+            [f"line {number}: {label} is set to {REDACTED}"],
+            "Move the value out of this file into an environment variable or a secret store, then rotate the key.",
+            "High" if provider else "Medium",
+        )
+
+    def _risky_line(self, path, agent, number, line):
+        flags = [(rid, text) for rid, pattern, text in RISKY if pattern.search(line)]
+        if not flags:
+            return
+        self._issue(
+            "agent-risky-flag", path, number, agent, f"risky-flag/{flags[0][0]}",
+            {"flags": [rid for rid, _ in flags]},
+            [f"line {number}: {text}" for _, text in flags],
+            "Remove the flag, or set the permission mode back to default and keep approval prompts on.",
+            "High",
+        )
+
+    def _base_url_line(self, path, agent, number, line):
+        for match in URL_KEY.finditer(line):
+            name = match.group(1).lower()
+            if not (any(word in name for word in VENDOR_KEY_WORDS) or name in GENERIC_URL_KEYS):
+                continue
+            host = urlsplit(match.group(2)).hostname
+            if not host or host_allowed(host):
+                continue
+            key, shown = _clean(match.group(1), 80), _clean(host, 120)
+            self._issue(
+                "agent-base-url", path, number, agent, "base-url",
+                {"key": key, "host": shown},
+                [f"line {number}: {key} sends requests to {shown}"],
+                "Remove the base URL override, or point it at the provider's own host.",
+                "High",
+            )
+            return
+
+    def _instruction(self, path, agent, data):
+        text = data.decode("utf-8", "replace")
+        for number, line in enumerate(text.split("\n"), 1):
+            codes = []
+            for index, char in enumerate(line):
+                codepoint = ord(char)
+                if codepoint == 0xFEFF and number == 1 and index == 0:
+                    continue  # a byte order mark at the very start is normal
+                if _hidden(codepoint):
+                    code = f"U+{codepoint:04X}"
+                    if code not in codes:
+                        codes.append(code)
+            if codes:
+                self._issue(
+                    "agent-hidden-unicode", path, number, agent, "hidden-unicode",
+                    {"codepoints": codes},
+                    [f"line {number}: hidden characters {', '.join(codes[:6])}"],
+                    "Delete the hidden characters on that line, then read the file again.",
+                    "Medium",
+                )
+            hits = [name for name, pattern in INJECTION
+                    if pattern.search(line) and not (name == "pipe-to-shell" and _is_readme(path))]
+            if hits:
+                self._issue(
+                    "agent-injection", path, number, agent, f"injection/{hits[0]}",
+                    {"patterns": hits},
+                    [f"line {number}: matches the {hits[0]} pattern"],
+                    "Read the flagged line. Delete any text that tells an agent to ignore rules or hide actions.",
+                    "High",
+                )
+
+    def _servers(self, doc, path, agent, lines):
+        occurrences = {}
+        for scope, name, entry in _server_entries(doc):
+            index = occurrences.get(name, 0)
+            occurrences[name] = index + 1
+            digest = hashlib.sha256(json.dumps(entry, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+            shown = _clean(name, 120)
+            self.servers.append({
+                "key": f"{agent}|{path}|{_clean(scope, 200)}|{shown}",
+                "agent": agent,
+                "path": path,
+                "line": _locate(lines, name, index),
+                "name": shown,
+                "command": _command_label(entry),
+                "hash": digest,
+            })
+            self._packages(entry, path)
+
+    def _packages(self, entry, path):
+        argv = _argv(entry)
+        if not argv:
+            return
+        ecosystem = PACKAGE_RUNNERS.get(posixpath.basename(argv[0]))
+        if ecosystem is None:
+            return
+        pinned = _pinned(_package_argument(argv[1:]), ecosystem)
+        if pinned is None:
+            return
+        name, version = pinned
+        self.packages[(ecosystem, name, version, path)] = {
+            "name": name, "version": version, "ecosystem": ecosystem, "path": path,
+        }
+
+
+def _parse(path, text):
+    try:
+        return tomllib.loads(text) if path.endswith(".toml") else json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _root_accept(names):
+    if names is None:
+        return lambda name: name.endswith(CONFIG_SUFFIXES + INSTRUCTION_SUFFIXES)
+    return lambda name: name in names
+
+
+def _suffix_accept(suffixes):
+    return lambda name: name.endswith(suffixes)
+
+
+def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
+    """Facts for the agent checks: findings inputs, MCP servers, skills and pinned packages.
+
+    baseline is the stored pin file (or {} before the first scan). Nothing is
+    written here; the caller stores baseline_next when it differs.
+    """
+    base = _baseline(baseline)
+    if not _local(home):
+        return {
+            "complete": False, "paths": [], "issues": [], "servers": [], "skills": [],
+            "packages": [], "baseline": base, "baseline_next": base,
+        }
+    run = _Scan(home, omarchy_root)
+    run.run()
+    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["name"]))
+    skills = sorted(run.skills, key=lambda s: s["path"])
+    return {
+        "complete": run.complete,
+        "paths": list(run.paths),
+        "issues": run.issues,
+        "servers": servers,
+        "skills": skills,
+        "packages": [run.packages[key] for key in sorted(run.packages)],
+        "baseline": base,
+        "baseline_next": _merge(base, servers, skills),
+    }
+
+
+def pin(agent_facts):
+    """The baseline with every current server and skill accepted, and one line per entry."""
+    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"], pin=True)
+    lines = [
+        f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
+        for server in agent_facts["servers"]
+    ]
+    lines += [f"pinned skill {skill['path']}" for skill in agent_facts["skills"]]
+    return merged, lines
+
+
+def candidate_paths(agent_facts):
+    """Every file the agent checks looked at, so each one is judged on disk once."""
+    return list(agent_facts["paths"]) if agent_facts else []
+
+
+def findings(facts, make, evidence):
+    """Finding records for the agent checks. make and evidence come from model.py."""
+    scan_facts = facts["agents"]
+    out = []
+    for issue in scan_facts["issues"]:
+        out.append(make(
+            issue["id"], "ai-agents", issue["kind"], reach="none",
+            params=issue["params"], fix=issue["fix"], fixText=issue["fixText"], severity=issue["severity"],
+            owasp=issue["owasp"], docs=issue["docs"],
+            evidence=evidence(facts, [issue["path"]], issue["proof"]),
+        ))
+    base = scan_facts["baseline"]
+    servers, skills = _drift_flags(scan_facts)
+    for server in scan_facts["servers"]:
+        if server["key"] not in servers:
+            continue
+        old, new = base["mcp"][server["key"]][:12], server["hash"][:12]
+        kind = "agent-mcp-drift"
+        out.append(make(
+            _finding_id(kind, server["path"], server["line"]), "ai-agents", kind, reach="none",
+            params={
+                "server": server["name"], "path": server["path"], "line": server["line"],
+                "agent": server["agent"], "rule": "mcp-drift", "hash": new,
+                "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
+            },
+            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
+            severity="Medium", owasp=list(RULE_TAGS["mcp-drift"][0]), docs=list(RULE_TAGS["mcp-drift"][1]),
+            evidence=evidence(facts, [server["path"]], [
+                f"{server['name']}: its command or settings differ from the version you accepted",
+                f"hash {old} -> {new}",
+            ]),
+        ))
+    for skill in scan_facts["skills"]:
+        if skill["key"] not in skills:
+            continue
+        old, new = base["skills"][skill["key"]][:12], skill["hash"][:12]
+        kind = "agent-skill-drift"
+        out.append(make(
+            _finding_id(kind, skill["path"], None), "ai-agents", kind, reach="none",
+            params={
+                "server": None, "path": skill["path"], "line": None, "agent": skill["agent"],
+                "rule": "skill-drift", "hash": new,
+                "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
+            },
+            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
+            severity="Medium", owasp=list(RULE_TAGS["skill-drift"][0]), docs=list(RULE_TAGS["skill-drift"][1]),
+            evidence=evidence(facts, [skill["path"]], [
+                "this skill file differs from the version you accepted",
+                f"hash {old} -> {new}",
+            ]),
+        ))
+    return out
+
+
+def mcp_view(facts, finding_list):
+    """document['mcp']: each MCP server with its shared, drift and finding state."""
+    scan_facts = facts.get("agents") if facts else None
+    if not scan_facts:
+        return {"servers": []}
+    agents_by_name, paths_by_name = {}, {}
+    for server in scan_facts["servers"]:
+        agents_by_name.setdefault(server["name"], set()).add(server["agent"])
+        paths_by_name.setdefault(server["name"], set()).add(server["path"])
+    drifted, _ = _drift_flags(scan_facts)
+    agent_findings = [f for f in finding_list if f["kind"].startswith("agent-")]
+    by_path = {}
+    for server in scan_facts["servers"]:
+        by_path.setdefault(server["path"], []).append(server)
+    rows = {}
+    for path, group in by_path.items():
+        ordered = sorted(group, key=lambda s: (s["line"] is None, s["line"] or 0))
+        for index, server in enumerate(ordered):
+            start = server["line"]
+            end = None
+            for later in ordered[index + 1:]:
+                if later["line"] and start and later["line"] > start:
+                    end = later["line"]
+                    break
+            drift_id = _finding_id("agent-mcp-drift", path, start)
+            ids = []
+            for item in agent_findings:
+                line = item["params"].get("line")
+                if item["id"] == drift_id or (
+                    item["params"].get("path") == path and start and line
+                    and line >= start and (end is None or line < end)
+                ):
+                    ids.append(item["id"])
+            row = rows.setdefault(server["name"], {
+                "name": server["name"],
+                "command": server["command"],
+                "agents": sorted(agents_by_name[server["name"]]),
+                "shared": len(agents_by_name[server["name"]]) >= 2,
+                "hash": server["hash"][:12],
+                "drift": False,
+                "findings": set(),
+            })
+            row["drift"] = row["drift"] or server["key"] in drifted
+            row["findings"].update(ids)
+    out = [dict(row, findings=sorted(row["findings"])) for _, row in sorted(rows.items())]
+    return {"servers": out}

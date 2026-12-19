@@ -1,0 +1,59 @@
+# The board
+
+The board is the OmaKeel card you open from the bar. It lists every finding, shows the one you pick in detail, and offers the fix in the ways below. It only reads `latest.json`; it runs nothing on its own.
+
+## Findings and kinds
+
+AI agent findings (`agent-*`, from the AI agents check) and opt-in intel findings (`osv-*`, `firmware-update`, `stale-app`, `tool-*`) appear in the same list as the host findings. Each row shows a kind-specific context line:
+
+- Agent: the agent and the file with its line, for example `claude · settings.json:12`.
+- Intel: the package and its version or device.
+
+A kind the board does not know is dropped by the parser. A scanner kind the catalog has no text for shows its kind name and a generic note, never a crash.
+
+Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys. Placeholders such as `%1` are filled from the finding, and a key that is missing falls back to the kind name and a generic note.
+
+OWASP tags (for example `MCP01`) are chips in the detail pane. Each chip links to a reference page only when the scanner wrote one and the host is on the allowlist (`owasp.org`, `genai.owasp.org`, `modelcontextprotocol.io`). Anything else is not a link.
+
+## Send to agent
+
+`Send to agent` opens your default agent with the finding. It is ask-first by design:
+
+- The prompt starts with an instruction to explain the risk and propose the fix, and to ask before changing any file or running any command.
+- The board reads the id from `omarchy-default-agent`. An empty answer, an unknown id, or an id with no launch entry sends nothing and says so.
+- The command is an argument array, never a shell string. The prompt is one argument.
+- Claude Code, Codex, Grok, OpenCode, Antigravity, and Pi launch through `omarchy-launch-tui`. Oh My Pi does too. Local model goes through `omarchy-agent --prompt`, which pins the local model.
+
+The board does not add auto-approve or unattended flags, so each agent keeps its own default approval mode. The board also does not set the `omarchy-agent` account-home environment for the bare agent commands. Only the local model goes through `omarchy-agent`. This is a known limitation.
+
+Flag check: `omarchy-default-agent` has no suggest-only flag (`--help` prints usage only). The ask-first wording in the prompt is the only guard. A future Omarchy flag for suggest-only would be worth adding here.
+
+After sending, the board says "Verify by rescanning". Sending a prompt does not mark the finding fixed. Only a rescan clears it.
+
+## Copy fix prompt
+
+`Copy fix prompt` puts a Markdown prompt on the clipboard for T3 Code, Claude Code, Codex, Gemini, or Grok. The prompt contains only the fields the open card shows: the title, the local paths, the line, the reason, the OWASP tags, and the fix. The proof snippet is never copied, so no evidence leaves through the clipboard.
+
+Control characters are removed, and the fix command is fenced with a fence longer than any backtick run in it.
+
+## MCP servers view
+
+The `MCP servers` tab lists the shared MCP servers the scanner found, read-only. Each row shows the server name, the agents that use it, whether it is shared, whether its config drifted, and how many findings link to it. The board never shows a server's command or arguments, and nothing on this view runs or edits anything. The view stays hidden when the document has no servers.
+
+## Checks
+
+The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. Checks that contact an outside service (OSV, CIRCL, fwupd) are off by default.
+
+When a missing tool stops a switched-on check, the board shows a prerequisite card with the install command. The command is for copying only. The board never runs it, and the card says so.
+
+## Theme contrast
+
+The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the tests cover (two dark, two light). `tests/theme-contrast.test.js` checks every primary and secondary text pair the board draws: the card, tiles, badges, buttons, chips, and snippets. It uses palette fixtures copied from the stock `colors.toml` files. When `/usr/share/omarchy/themes` is installed, the test also checks that the fixtures still match it. Secondary text uses foreground at 0.9 alpha. The muted token is not used for readable text.
+
+## Preview
+
+`tools/render-preview.py` renders `preview.png` (1600x900) from `tools/fixtures/preview-document.json`. It runs the real `Model.js` through Node, then lays the result out as SVG and rasterizes it with `rsvg-convert` (ImageMagick is the fallback). The fixture is example data only. The script uses the standard library; PIL is not needed.
+
+```
+python3 tools/render-preview.py
+```
