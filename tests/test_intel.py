@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import cli, collect, kev, model, osv, parse
+from omakeel import circl, cli, collect, kev, model, osv, parse, web
 from support import FakeRun
 
 NOW = 1_800_000_000
@@ -415,6 +415,116 @@ class OsvLookupTests(HarnessCase):
         self.machine.invoke("scan", now=NOW + 3 * DAY + 20)
         self.assertIn(finding_id, self.stored_snoozes())
         self.assertEqual(self.finding("tool:osv")["kind"], "tool-osv-unavailable")
+
+
+CIRCL_RECORD = json.dumps({
+    "cveMetadata": {"cveId": "CVE-2026-0001", "datePublished": "2026-01-02T03:04:05Z"},
+    "containers": {"cna": {
+        "descriptions": [
+            {"lang": "fr", "value": "Texte francais"},
+            {"lang": "en", "value": "<p>Heap   overflow</p> in\nparser. " + "x" * 400},
+        ],
+        "metrics": [{"cvssV3_1": {"baseScore": 8.8, "baseSeverity": "HIGH"}}],
+    }},
+})
+
+
+def arch_advisory(cves, package="openssl", fixed="3.4.1-1"):
+    """An arch-audit advisory with the given CVE ids, as the scanner reads it."""
+    return json.dumps([{
+        "name": "ASA-TEST", "packages": [package], "status": "Vulnerable", "type": "x",
+        "severity": "High", "fixed": fixed, "issues": list(cves),
+    }])
+
+
+class CirclParseTests(unittest.TestCase):
+    def test_only_exact_cve_ids_are_candidates_and_kev_listed_ones_come_first(self):
+        advisories = [{"issues": ["CVE-2026-0009", "CVE-2026-0001", "CVE-2026-1/../x", "cve-2026-0002",
+                                  "CVE-2026-0003\n", "CVE-2026-٠٠٠٠", "ASA-TEST"]}]
+        self.assertEqual(circl.candidates(advisories, ["CVE-2026-0009"]), ["CVE-2026-0009", "CVE-2026-0001"])
+
+    def test_at_most_ten_cves_are_asked_for_per_scan(self):
+        advisories = [{"issues": [f"CVE-2026-{n:04d}" for n in range(1, 15)]}]
+        self.assertEqual(len(circl.candidates(advisories, [])), circl.MAX_CVES)
+
+    def test_a_record_gives_cvss_a_plain_english_summary_and_the_date(self):
+        record = circl.parse_cve(CIRCL_RECORD)
+        self.assertEqual(record["cvss"], 8.8)
+        self.assertEqual(record["published"], "2026-01-02T03:04:05Z")
+        self.assertTrue(record["summary"].startswith("Heap overflow in parser. xxx"))
+        self.assertEqual(len(record["summary"]), circl.SUMMARY_CHARS)
+        self.assertNotIn("<", record["summary"])
+
+    def test_a_record_without_scores_keeps_null_and_an_out_of_range_score_is_refused(self):
+        self.assertIsNone(circl.parse_cve('{"containers": {"cna": {"metrics": [{"cvssV3_1": {"baseScore": 11}}]}}}')["cvss"])
+        legacy = '{"impact": {"baseMetricV2": {"cvssV2": {"baseScore": 5.0}}}}'
+        self.assertEqual(circl.parse_cve(legacy)["cvss"], 5.0)
+        self.assertIsNone(circl.parse_cve('{"containers": {}}')["published"])
+
+    def test_a_non_object_or_oversized_record_is_refused(self):
+        with self.assertRaises(parse.ParseError):
+            circl.parse_cve("[]")
+        with self.assertRaises(parse.ParseError):
+            circl.parse_cve("x" * (circl.MAX_RESPONSE + 1))
+
+
+class CirclLookupTests(HarnessCase):
+    def scan_with(self, cves, now=NOW):
+        self.machine.routes["arch-audit --json"] = (0, arch_advisory(cves), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\n", "")
+        self.machine.invoke("scan", now=now)
+
+    def circl_requests(self):
+        return [url for url, _ in self.machine.requests if url.startswith(circl.URL)]
+
+    def test_switched_off_circl_makes_no_request(self):
+        self.scan_with(["CVE-2026-0001"])
+        self.assertEqual(self.circl_requests(), [])
+
+    def test_a_cve_finding_is_enriched_and_no_other_field_changes(self):
+        self.scan_with(["CVE-2026-0001"])
+        before = self.finding("pkg:openssl")
+        self.machine.http[circl.URL + "CVE-2026-0001"] = CIRCL_RECORD
+        self.set_switches("circl")
+        self.scan_with(["CVE-2026-0001"], now=NOW + 1)
+        after = self.finding("pkg:openssl")
+        self.assertEqual(after["cveDetails"][0]["circl"]["cvss"], 8.8)
+        stripped = [{k: v for k, v in d.items() if k != "circl"} for d in after["cveDetails"]]
+        self.assertEqual(stripped, before["cveDetails"])
+        for key in ("fingerprint", "level", "fix", "fixed", "installed", "fixCheck", "evidence", "params"):
+            self.assertEqual(after[key], before[key], key)
+
+    def test_a_bad_cve_id_is_never_requested(self):
+        self.set_switches("circl")
+        self.scan_with(["CVE-2026-1/../secret", "cve-2026-0001", "CVE-2026-0002"])
+        self.assertEqual(self.circl_requests(), [circl.URL + "CVE-2026-0002"])
+
+    def test_a_missing_record_is_not_an_error_and_a_failure_is_one_quiet_notice(self):
+        self.set_switches("circl")
+        self.machine.http[circl.URL + "CVE-2026-0001"] = web.NotFound("missing")
+        self.machine.http[circl.URL + "CVE-2026-0002"] = OSError("offline")
+        self.scan_with(["CVE-2026-0001", "CVE-2026-0002"])
+        self.assertEqual(self.finding("tool:circl")["kind"], "tool-circl-unavailable")
+        self.assertEqual(self.finding("tool:circl")["level"], "quiet")
+        self.assertEqual(len(self.circl_requests()), 2)
+
+    def test_answers_are_cached_for_a_day(self):
+        self.set_switches("circl")
+        self.machine.http[circl.URL + "CVE-2026-0001"] = CIRCL_RECORD
+        self.scan_with(["CVE-2026-0001"], now=NOW)
+        self.scan_with(["CVE-2026-0001"], now=NOW + DAY // 2)
+        self.assertEqual(len(self.circl_requests()), 1)
+        self.scan_with(["CVE-2026-0001"], now=NOW + DAY + 1)
+        self.assertEqual(len(self.circl_requests()), 2)
+
+    def test_no_more_than_ten_requests_go_out_in_one_scan(self):
+        self.set_switches("circl")
+        cves = [f"CVE-2026-{n:04d}" for n in range(1, 15)]
+        for cve in cves:
+            self.machine.http[circl.URL + cve] = CIRCL_RECORD
+        self.scan_with(cves)
+        self.assertEqual(len(self.circl_requests()), circl.MAX_CVES)
 
 
 if __name__ == "__main__":

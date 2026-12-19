@@ -633,7 +633,7 @@ def build_findings(facts):
     if config["exposure"]:
         found += _exposure_findings(facts)
     found += _intel_findings(facts)
-    return found
+    return intel.enrich_cve_details(found, facts)
 
 
 def settled(facts):

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-from . import osv, prereq
+from . import circl, osv, prereq
 
 OFF = "off"
 OSV_ID = "intel:osv:"
@@ -38,6 +38,9 @@ def gather(config, paths, now, deps, facts):
         data["osv"] = osv.gather(facts.get("agents"), deps.which,
                                  os.path.join(paths.cache_dir, osv.CACHE_FILE), now, deps.request)
         data["paths"] += data["osv"].get("paths", [])
+    if config.get("circl"):
+        cves = circl.candidates(facts["arch_audit"]["advisories"], facts["kev"]["cves"])
+        data["circl"] = circl.gather(cves, os.path.join(paths.cache_dir, circl.CACHE_FILE), now, deps.request)
     return data
 
 
@@ -91,9 +94,27 @@ def _osv_findings(osv_fact):
     return out
 
 
+def enrich_cve_details(findings_list, facts):
+    """Add a `circl` object to each cveDetails entry CIRCL answered for. Every other field stays as it was."""
+    answers = ((facts.get("intel") or {}).get("circl") or {}).get("data") or {}
+    if not any(answers.values()):
+        return findings_list
+    out = []
+    for finding in findings_list:
+        details = finding.get("cveDetails") or []
+        if not any(answers.get(d.get("id")) for d in details):
+            out.append(finding)
+            continue
+        enriched = [dict(d, circl=dict(answers[d["id"]])) if answers.get(d.get("id")) else d for d in details]
+        out.append(dict(finding, cveDetails=enriched))
+    return out
+
+
 def findings(facts):
     """Every intelligence finding spec for this scan. Empty when the facts are missing (tests, old documents)."""
     data = facts.get("intel") or {}
     out = []
     out += _osv_findings(data.get("osv") or {})
+    if (data.get("circl") or {}).get("state") == "failed":
+        out.append(_spec("tool:circl", "host-cves", "tool-circl-unavailable"))
     return out
