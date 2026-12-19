@@ -8,8 +8,8 @@ import "Model.js" as Model
 
 // OmaKeel bar widget: stays out of the bar while the last scan found nothing
 // urgent and no warnings, unless "Always show icon in bar" is on. A click
-// opens a compact peek: counts, last scan, a few urgent or warning titles,
-// Rescan, and Open board. The full review lives in Panel.qml.
+// opens a compact peek: count tiles, last scan, a few urgent or warning
+// titles, Rescan, and Open board. The full review lives in Panel.qml.
 //
 // Once the manifest declares the panel kind, omarchy-shell summon/hide/toggle
 // for this id routes to Panel.qml. This widget therefore keeps no ShellIpc
@@ -28,6 +28,11 @@ BarWidget {
   readonly property string shieldIcon: "\u{F0ECC}"
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
+
+  // Text on the card: the popup's own text color at SECONDARY_ALPHA. The theme's
+  // muted token is too faint on dark palettes, so it is never used for text.
+  readonly property color secondaryText: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g,
+    Commons.Color.popups.text.b, Model.SECONDARY_ALPHA)
 
   property var doc: null
   property var queue: []
@@ -121,15 +126,6 @@ BarWidget {
     return stamp > 0 ? new Date(stamp * 1000).toLocaleString(root.formatLocale, Locale.ShortFormat) : ""
   }
 
-  function countText(summary) {
-    if (!summary) return ""
-    return strings.t("summary.full")
-      .arg(Commons.I18n.formatNumber(summary.urgent))
-      .arg(Commons.I18n.formatNumber(summary.warning))
-      .arg(Commons.I18n.formatNumber(summary.quiet))
-      .arg(Commons.I18n.formatNumber(summary.snoozed))
-  }
-
   onPopupOpenChanged: if (popupOpen) latestFile.reload()
 
   // ---- Bar
@@ -154,9 +150,10 @@ BarWidget {
     wrapMode: Text.Wrap
   }
 
+  // Secondary text: readable at 11px and at SECONDARY_ALPHA contrast.
   component Caption: Label {
-    color: Commons.Color.muted
-    font.pixelSize: Style.font.caption
+    color: root.secondaryText
+    font.pixelSize: Style.font.bodySmall
   }
 
   component Divider: Rectangle {
@@ -165,26 +162,68 @@ BarWidget {
     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
   }
 
-  component PreviewRow: Row {
+  // A severity-tinted count: a bold number over its label, on a faint tinted surface.
+  component CountTile: BorderSurface {
+    id: tile
+    property string label: ""
+    property int tally: 0
+    property color tint: Commons.Color.muted
+
+    color: Qt.rgba(tile.tint.r, tile.tint.g, tile.tint.b, 0.12)
+    borderSpec: Border.flat(Qt.rgba(tile.tint.r, tile.tint.g, tile.tint.b, 0.45), Math.max(1, Style.space(1)))
+    radius: Style.cornerRadius
+    padding: Style.space(8)
+    height: tileColumn.implicitHeight + tile.contentTopInset + tile.contentBottomInset
+
+    Column {
+      id: tileColumn
+      x: tile.contentLeftInset
+      y: tile.contentTopInset
+      width: tile.width - tile.contentLeftInset - tile.contentRightInset
+      spacing: Style.space(2)
+
+      Label {
+        width: parent.width
+        text: Commons.I18n.formatNumber(tile.tally)
+        font.pixelSize: Style.font.heading
+        font.bold: true
+      }
+      Caption {
+        width: parent.width
+        text: tile.label
+        elide: Text.ElideRight
+      }
+    }
+  }
+
+  component PreviewRow: Item {
     id: row
     required property var finding
     readonly property var described: Model.describe(row.finding, strings.t)
     width: parent ? parent.width : 0
-    spacing: Style.space(8)
+    implicitHeight: title.implicitHeight
 
     Rectangle {
+      id: dot
       width: Style.space(8)
       height: Style.space(8)
       radius: width / 2
-      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: parent.left
+      anchors.top: parent.top
+      anchors.topMargin: Style.space(5)
       color: root.levelColor(row.finding.level)
     }
 
     Label {
-      width: parent.width - Style.space(16)
+      id: title
+      anchors.left: dot.right
+      anchors.leftMargin: Style.space(8)
+      anchors.right: parent.right
+      anchors.top: parent.top
       text: row.described.title
+      // Titles wrap to two lines, then end in an ellipsis, never mid-word.
+      maximumLineCount: 2
       elide: Text.ElideRight
-      wrapMode: Text.NoWrap
     }
   }
 
@@ -194,7 +233,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(340))
+    contentWidth: popup.fittedContentWidth(Style.space(400))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
@@ -209,10 +248,30 @@ BarWidget {
         font.bold: true
       }
 
-      Label {
+      Row {
+        id: tileRow
         width: parent.width
+        spacing: Style.space(6)
         visible: root.summary !== null
-        text: root.countText(root.summary)
+
+        CountTile {
+          width: (tileRow.width - tileRow.spacing * 2) / 3
+          label: strings.t("section.urgent")
+          tally: root.summary ? root.summary.urgent : 0
+          tint: Commons.Color.urgent
+        }
+        CountTile {
+          width: (tileRow.width - tileRow.spacing * 2) / 3
+          label: strings.t("section.warning")
+          tally: root.summary ? root.summary.warning : 0
+          tint: Commons.Color.warning
+        }
+        CountTile {
+          width: (tileRow.width - tileRow.spacing * 2) / 3
+          label: strings.t("section.quiet")
+          tally: root.summary ? root.summary.quiet : 0
+          tint: Commons.Color.muted
+        }
       }
 
       Caption {
