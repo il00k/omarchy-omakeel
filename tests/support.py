@@ -21,7 +21,8 @@ class FakeRun:
     """Stands in for run_command. Routes each argv to a canned (code, stdout, stderr).
 
     A value that is an exception class or instance is raised instead, which
-    lets a test model a missing binary or a timeout.
+    lets a test model a missing binary or a timeout. A plain function is
+    called with argv, for a fake that answers from its arguments.
     """
 
     def __init__(self, routes):
@@ -38,6 +39,8 @@ class FakeRun:
             raise outcome
         if isinstance(outcome, type) and issubclass(outcome, BaseException):
             raise outcome(argv[0])
+        if callable(outcome):
+            return outcome(argv)
         return outcome
 
 

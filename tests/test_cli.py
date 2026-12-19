@@ -168,6 +168,28 @@ class ScanTests(CliTestCase):
         self.assertEqual(code, 0)
 
 
+def docker_ps_verbatim(rows):
+    """A docker ps that copies its --format template as is, escapes and all."""
+    def run(argv):
+        template = argv[argv.index("--format") + 1]
+        lines = [template.replace("{{.Names}}", name).replace("{{.Ports}}", ports) for name, ports in rows]
+        return 0, "".join(line + "\n" for line in lines), ""
+    return run
+
+
+class DockerScanTests(CliTestCase):
+    def test_a_published_container_port_is_found_from_docker_ps_alone(self):
+        self.machine.routes["docker ps"] = docker_ps_verbatim([
+            ("web", "0.0.0.0:8080->80/tcp, [::]:8080->80/tcp"),
+            ("db", "5432/tcp"),
+        ])
+        self.machine.invoke("scan")
+        web = self.finding("exposure:tcp:8080")
+        self.assertEqual((web["kind"], web["level"]), ("exposure-docker", "urgent"))
+        self.assertEqual(web["params"]["containers"], ["web"])
+        self.assertNotIn("exposure:tcp:5432", self.finding_ids())
+
+
 class SnoozeCommandTests(CliTestCase):
     def setUp(self):
         super().setUp()

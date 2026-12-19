@@ -88,7 +88,7 @@ def parse_ss(text):
 
 
 def parse_docker_ps(text):
-    """Published ports from `docker ps --format '{{.Names}}\\t{{.Ports}}'`.
+    """Published ports from `docker ps --format`, as name, a tab, then ports.
 
     Only mappings with a host side count ('0.0.0.0:8080->80/tcp'). Unpublished
     ports ('5432/tcp') are skipped. Returns dicts: container, proto, address, port.

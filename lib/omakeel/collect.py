@@ -156,7 +156,8 @@ def listeners(run):
 def docker_published(run):
     """Published container ports, or None if Docker is missing or not reachable."""
     try:
-        code, out, _ = run(["docker", "ps", "--format", "{{.Names}}\\t{{.Ports}}"], DOCKER_TIMEOUT)
+        # A real tab, so the output does not depend on docker expanding a typed \t.
+        code, out, _ = run(["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}"], DOCKER_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if code != 0:
