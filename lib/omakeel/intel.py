@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-from . import circl, osv, prereq
+from . import circl, notify, osv, prereq
 
 OFF = "off"
 OSV_ID = "intel:osv:"
@@ -41,6 +41,8 @@ def gather(config, paths, now, deps, facts):
     if config.get("circl"):
         cves = circl.candidates(facts["arch_audit"]["advisories"], facts["kev"]["cves"])
         data["circl"] = circl.gather(cves, os.path.join(paths.cache_dir, circl.CACHE_FILE), now, deps.request)
+    if config.get("kev_notify"):
+        data["notify"] = {"enabled": True, "tool": notify.pick_tool(deps.which)}
     return data
 
 
@@ -117,4 +119,8 @@ def findings(facts):
     out += _osv_findings(data.get("osv") or {})
     if (data.get("circl") or {}).get("state") == "failed":
         out.append(_spec("tool:circl", "host-cves", "tool-circl-unavailable"))
+    notify_fact = data.get("notify") or {}
+    if notify_fact.get("enabled") and notify_fact.get("tool") is None:
+        out.append(_spec("tool:notify", "host-cves", "tool-notify-missing",
+                         fix="sudo pacman -Syu --needed libnotify"))
     return out

@@ -527,5 +527,93 @@ class CirclLookupTests(HarnessCase):
         self.assertEqual(len(self.circl_requests()), circl.MAX_CVES)
 
 
+class KevNotifyTests(HarnessCase):
+    def setUp(self):
+        super().setUp()
+        self.machine.routes["arch-audit --json"] = (0, arch_advisory(["CVE-2026-0001", "CVE-2026-0002"]), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.tools = {"notify-send": "/usr/bin/notify-send"}
+        self.set_kev(["CVE-2026-0001"])
+        self.set_switches("kev_notify")
+
+    def set_kev(self, cves, fetched=NOW):
+        self.machine.write(os.path.join(self.machine.env["XDG_CACHE_HOME"], "omakeel", "kev.json"),
+                           json.dumps({"fetched_at": fetched, "cves": sorted(cves)}))
+
+    def sent(self):
+        return [argv for argv in self.machine.runs.calls if argv[0] in ("notify-send", "omarchy-notification-send")]
+
+    def notified(self):
+        with open(self.machine.path("notified.json"), encoding="utf-8") as handle:
+            return json.load(handle)["notified"]
+
+    def test_the_first_scan_notifies_once_and_the_second_does_not(self):
+        self.machine.invoke("scan", now=NOW)
+        self.assertEqual(len(self.sent()), 1)
+        body = self.sent()[0][-1]
+        self.assertIn("openssl", body)
+        self.assertIn("CVE-2026-0001", body)
+        self.assertEqual(self.notified(), {"CVE-2026-0001": NOW})
+        self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.sent(), [])
+
+    def test_a_new_cve_on_the_exploited_list_notifies_once_more_and_only_for_itself(self):
+        self.machine.invoke("scan", now=NOW)
+        self.set_kev(["CVE-2026-0001", "CVE-2026-0002"], fetched=NOW + 120)
+        self.machine.invoke("scan", now=NOW + 120)
+        self.assertEqual(len(self.sent()), 1)
+        body = self.sent()[0][-1]
+        self.assertIn("CVE-2026-0002", body)
+        self.assertNotIn("CVE-2026-0001", body)
+        self.assertEqual(set(self.notified()), {"CVE-2026-0001", "CVE-2026-0002"})
+
+    def test_the_notification_is_argv_only_and_carries_no_local_path(self):
+        self.machine.invoke("scan", now=NOW)
+        argv = self.sent()[0]
+        self.assertIsInstance(argv, list)
+        self.assertEqual(argv[0], "notify-send")
+        self.assertNotIn(self.machine.home, " ".join(argv))
+        self.assertNotIn(argv[0], ("sh", "bash", "/bin/sh"))
+
+    def test_the_omarchy_sender_is_preferred_when_it_is_installed(self):
+        self.machine.tools["omarchy-notification-send"] = "/usr/share/omarchy/bin/omarchy-notification-send"
+        self.machine.invoke("scan", now=NOW)
+        self.assertEqual(self.sent()[0][0], "omarchy-notification-send")
+
+    def test_with_no_notification_tool_there_is_a_quiet_notice_and_nothing_is_marked(self):
+        self.machine.tools = {}
+        self.machine.invoke("scan", now=NOW)
+        notice = self.finding("tool:notify")
+        self.assertEqual((notice["kind"], notice["level"]), ("tool-notify-missing", "quiet"))
+        self.assertEqual(self.sent(), [])
+        self.assertFalse(os.path.exists(self.machine.path("notified.json")))
+        self.machine.tools = {"notify-send": "/usr/bin/notify-send"}
+        self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_failed_send_is_not_marked_so_the_next_scan_retries(self):
+        self.machine.routes["notify-send"] = (1, "", "no bus")
+        self.machine.invoke("scan", now=NOW)
+        self.assertFalse(os.path.exists(self.machine.path("notified.json")))
+        del self.machine.routes["notify-send"]
+        self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_snoozed_package_is_not_notified(self):
+        self.machine.invoke("config", "--set", "kev_notify=off")
+        self.machine.invoke("scan", now=NOW)
+        self.machine.invoke("snooze", "pkg:openssl", "--days", "30", now=NOW + 1)
+        self.set_switches("kev_notify")
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertTrue(self.finding("pkg:openssl")["snoozed"])
+        self.assertEqual(self.sent(), [])
+
+    def test_with_the_switch_off_nothing_is_sent(self):
+        self.machine.invoke("config", "--set", "kev_notify=off")
+        self.machine.invoke("scan", now=NOW)
+        self.assertEqual(self.sent(), [])
+        self.assertFalse(os.path.exists(self.machine.path("notified.json")))
+
+
 if __name__ == "__main__":
     unittest.main()

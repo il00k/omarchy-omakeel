@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
-from . import collect, model, snooze, state
+from . import collect, model, notify, snooze, state
 
 EXIT_OK = 0
 EXIT_UNKNOWN_FINDING = 2
@@ -65,6 +66,7 @@ def _scan(paths, now, deps):
         if kept != records:
             state.write_json(paths.snoozes, snooze.dump_store(kept))
         state.write_json(paths.latest, document)
+        notify.kev_alerts(document, os.path.join(paths.state_dir, notify.STATE_FILE), now, config, deps.which, deps.run)
     return document
 
 
