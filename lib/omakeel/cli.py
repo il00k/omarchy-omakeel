@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 
-from . import agents, collect, model, snooze, state
+from . import agents, collect, model, notify, snooze, state
 
 EXIT_OK = 0
 EXIT_UNKNOWN_FINDING = 2
@@ -68,6 +69,7 @@ def _scan(paths, now, deps):
         if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
             state.write_json(paths.agents_baseline, agent_facts["baseline_next"])
         state.write_json(paths.latest, document)
+        notify.kev_alerts(document, os.path.join(paths.state_dir, notify.STATE_FILE), now, config, deps.which, deps.run)
     return document
 
 
@@ -142,7 +144,7 @@ def build_parser():
 
     config_cmd = commands.add_parser("config", help="show or change the category switches")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
-                            help="host_cves, kernel, exposure or agents")
+                            help="switches: " + ", ".join(sorted(model.DEFAULT_CONFIG)))
 
     commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
 

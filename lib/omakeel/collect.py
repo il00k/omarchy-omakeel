@@ -8,12 +8,13 @@ commands become facts that say so, so the rest of the scan still runs.
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import urllib.request
 from dataclasses import dataclass, field
 
-from . import agents, kev, model, parse, state
+from . import agents, intel, kev, model, parse, state, web
 
 ARCH_AUDIT_TIMEOUT = 120
 SS_TIMEOUT = 10
@@ -42,6 +43,11 @@ class Sources:
     proc_dir: str = "/proc"
     docker_daemon: str = "/etc/docker/daemon.json"
     omarchy_root: str = "/usr/share/omarchy"
+    # User launchers and AppImages, read only by the stale_apps switch.
+    user_apps: str = field(default_factory=lambda: os.path.expanduser("~/.local/share/applications"))
+    appimage_dirs: tuple = field(default_factory=lambda: (
+        os.path.expanduser("~/Applications"), os.path.expanduser("~/.local/bin"),
+    ))
 
 
 def run_command(argv, timeout):
@@ -72,6 +78,9 @@ class Deps:
     fetch: object = fetch_kev
     sources: Sources = field(default_factory=Sources)
     running: str | None = None
+    # Opt-in checks only: PATH lookup, and the one HTTP path (web.request_text).
+    which: object = shutil.which
+    request: object = web.request_text
 
 
 def _failed(message):
@@ -422,6 +431,7 @@ def collect_facts(config, now, paths, deps):
     else:
         facts["agents"] = None
 
+    facts["intel"] = intel.gather(config, paths, now, deps, facts)
     facts["fs"], facts["real"] = kinds(_candidate_paths(facts))
     return facts
 
@@ -446,4 +456,5 @@ def _candidate_paths(facts):
     for listener in facts.get("listeners") or []:
         found.append(listener.get("exe"))
     found += agents.candidate_paths(facts.get("agents"))
+    found += (facts.get("intel") or {}).get("paths") or []
     return [path for path in found if path]

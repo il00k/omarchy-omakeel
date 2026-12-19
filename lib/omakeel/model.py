@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import agents, snooze
+from . import agents, intel, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -30,7 +30,13 @@ SEVERITY_RANK = {"Unknown": 0, "Low": 1, "Medium": 2, "High": 3, "Critical": 4}
 BLOCKING_POLICIES = ("DROP", "REJECT")
 DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
-DEFAULT_CONFIG = {"host_cves": True, "kernel": True, "exposure": True, "agents": True}
+# The category switches are on by default. The agent audit is on too. The opt-in
+# intelligence checks (docs/intel.md) are off until the user turns them on; each
+# one sends nothing and runs nothing while off.
+DEFAULT_CONFIG = {
+    "host_cves": True, "kernel": True, "exposure": True, "agents": True,
+    "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
+}
 SCHEMA = 1
 
 # The one command OmaKeel suggests for a package fix: a full system upgrade,
@@ -52,7 +58,7 @@ CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
 def normalize_config(raw):
-    """The three category switches. Anything but a real boolean falls back to on."""
+    """The switches in DEFAULT_CONFIG. Anything but a real boolean keeps that switch's default."""
     config = dict(DEFAULT_CONFIG)
     if isinstance(raw, dict):
         for key in DEFAULT_CONFIG:
@@ -608,6 +614,16 @@ def _mapping_text(entry):
     return f"{entry['address']}:{span}"
 
 
+def _intel_findings(facts):
+    """Findings from the opt-in checks (intel.py). Each spec becomes a finding with the same shape as the rest."""
+    return [
+        _finding(spec["id"], spec["category"], spec["kind"], reach=spec["reach"], params=spec["params"],
+                 fix=spec["fix"], installed=spec["installed"], fixed=spec["fixed"],
+                 evidence=_evidence(facts, spec["candidates"], spec["proof"]))
+        for spec in intel.findings(facts)
+    ]
+
+
 def build_findings(facts):
     """Every finding the enabled checks produce, before drift and levels."""
     config = {**DEFAULT_CONFIG, **facts["config"]}
@@ -620,7 +636,8 @@ def build_findings(facts):
         found += _exposure_findings(facts)
     if config["agents"] and facts.get("agents"):
         found += agents.findings(facts, _finding, _evidence)
-    return found
+    found += _intel_findings(facts)
+    return intel.enrich_cve_details(found, facts)
 
 
 def settled(facts):
@@ -645,6 +662,7 @@ def settled(facts):
             out.append("exposure:")
     if config["agents"] and facts.get("agents") and facts["agents"]["complete"]:
         out.append("agent:")
+    out += intel.settled_prefixes(facts)
     return tuple(out)
 
 
@@ -693,6 +711,12 @@ def level_of(finding):
         return WARNING
     if kind in ("agent-mcp-drift", "agent-skill-drift"):
         return WARNING if finding["new"] else QUIET
+    if kind == "osv-malicious":
+        return URGENT
+    if kind == "osv-advisory":
+        return WARNING if finding["fixed"] else QUIET
+    if kind == "firmware-update":
+        return WARNING
     return QUIET
 
 
@@ -736,15 +760,17 @@ def posture(facts):
 
 def _document(facts, findings, drift, woke, now):
     kev = facts["kev"]
+    config = {**DEFAULT_CONFIG, **facts["config"]}
     return {
         "schema": SCHEMA,
         "scannedAt": now,
-        "config": {**DEFAULT_CONFIG, **facts["config"]},
+        "config": config,
         "kev": {"status": kev["status"], "count": len(kev["cves"]), "fetchedAt": kev["fetchedAt"]},
         "drift": drift,
         "summary": summarize(findings, drift, woke),
         "posture": posture(facts),
         "mcp": agents.mcp_view(facts, findings),
+        "prereqs": intel.prereqs(facts, config),
         "findings": findings,
     }
 
