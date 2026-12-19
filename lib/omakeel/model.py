@@ -152,12 +152,16 @@ def empty_evidence():
     return {"paths": [], "openPath": None, "openKind": None, "proof": ""}
 
 
-def _proof(lines):
-    kept = [line[:MAX_PROOF_LINE_CHARS] for line in lines if line][:MAX_PROOF_LINES]
+def _proof(lines, verdict=None):
+    """The proof snippet, capped at MAX_PROOF_LINES. verdict always survives the cap, last."""
+    room = MAX_PROOF_LINES - (1 if verdict else 0)
+    kept = [line[:MAX_PROOF_LINE_CHARS] for line in lines if line][:room]
+    if verdict:
+        kept.append(verdict[:MAX_PROOF_LINE_CHARS])
     return "\n".join(kept)
 
 
-def _evidence(facts, candidates, proof_lines):
+def _evidence(facts, candidates, proof_lines, verdict=None):
     """The paths OmaKeel saw on disk, and the one best path to open.
 
     candidates come in preference order. A candidate counts only when the
@@ -191,7 +195,7 @@ def _evidence(facts, candidates, proof_lines):
         "paths": seen[:MAX_EVIDENCE_PATHS],
         "openPath": open_path,
         "openKind": open_kind,
-        "proof": _proof(proof_lines),
+        "proof": _proof(proof_lines, verdict),
     }
 
 
@@ -281,8 +285,8 @@ def _cve_evidence(facts, package, installed, advisories, loaded_paths, check):
             proof.append(f"mapped: none of your processes load this package; {hidden} processes are not visible without root")
         else:
             proof.append("mapped: no running program loads this package")
-    proof.append(_check_line(package, check, facts.get("mirror") or {}))
-    return _evidence(facts, list(loaded_paths) + list(files), proof)
+    verdict = _check_line(package, check, facts.get("mirror") or {})
+    return _evidence(facts, list(loaded_paths) + list(files), proof, verdict)
 
 
 def _kernel_evidence(facts, status):

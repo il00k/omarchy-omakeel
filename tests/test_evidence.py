@@ -158,6 +158,16 @@ class FixCheckTests(unittest.TestCase):
         self.assertEqual(partial["level"], pending["level"])
         self.assertEqual(partial["fingerprint"], pending["fingerprint"])
 
+    def test_the_mirror_result_survives_the_proof_cap_with_many_advisories_and_mapped_paths(self):
+        advisories = [advisory("openssl", "High", [f"CVE-2026-000{i}"], fixed="3.4.1-1", name=f"ASA-{i}") for i in range(1, 5)]
+        mapped = ["/usr/lib/libssl.so.3", "/usr/lib/libcrypto.so.3", "/usr/lib/libssl.so.3.1"]
+        finding = openssl(arch_audit={"state": "ok", "advisories": advisories, "error": ""}, mirror={"openssl": "3.4.2-1"},
+                          loaded=["openssl"], loaded_paths={"openssl": mapped}, fs=ON_DISK)
+        lines = finding["evidence"]["proof"].split("\n")
+        self.assertEqual(len(lines), model.MAX_PROOF_LINES)
+        self.assertEqual(lines[-1], "checkupdates: openssl -> 3.4.2-1 on your mirror")
+        self.assertEqual(lines[0], "pacman -Q: openssl 3.4.0-1")
+
     def test_the_mirror_version_is_shown_without_moving_the_fingerprint(self):
         old = openssl(mirror={"openssl": "3.4.2-1"})
         newer = openssl(mirror={"openssl": "3.4.10-1"})
