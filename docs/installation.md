@@ -37,7 +37,7 @@ omarchy plugin validate .
 
 ## First scan
 
-On first run there is no scan yet, so the widget starts one automatically. The bar icon stays hidden until a scan finds something urgent or a warning.
+On first run there is no scan yet, so the widget starts one automatically. The bar icon stays hidden until a scan finds something urgent or a warning, unless you turn on [Always show icon in bar](../README.md#settings).
 
 To scan on demand:
 

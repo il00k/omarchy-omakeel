@@ -55,6 +55,7 @@ node --test tests/
 
 - `BarWidget.qml` owns the bar button, the PopupCard, the scanner queue, and the file watch. It uses Omarchy's `Commons.Color`, `Style`, `Button`, `Toggle`, and `WidgetButton`.
 - `Model.js` is pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size), groups findings, and writes the plain-English text. A large scan always loads. The panel draws every urgent and warning finding, and at most 50 quiet and 50 snoozed rows, with a line counting the rest. The counts in the summary always cover every finding. It has its own tests under `tests/model.test.js`.
+- The icon's visibility is `Model.barShown(hasAlert, popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
 - `i18n/en.json` holds every string the widget and model show.
 
 Scanner runs go through one queue. Rapid clicks apply in order, and the panel's Rescan button is disabled while a run is in progress.
