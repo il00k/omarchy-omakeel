@@ -576,6 +576,7 @@ function fixPlan(f, t) {
       if (!f.fixCheck) guidance = tr("fix.cve.unchecked")
       else if (check.state === "available") guidance = fill(tr("fix.cve.available"), [mirror, pkg])
       else if (check.state === "partial") guidance = fill(tr("fix.cve.partial"), [mirror, pkg])
+      else if (check.state === "partial-pending") guidance = fill(tr("fix.cve.partial-pending"), [mirror, needed, pkg])
       else if (check.state === "pending" && mirror !== "") guidance = fill(tr("fix.cve.pending.behind"), [needed, mirror])
       else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [needed])
       else if (check.state === "not-in-repos") guidance = fill(tr("fix.cve.not-in-repos"), [pkg])

@@ -714,7 +714,7 @@ test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not
 })
 
 test("every upgrade guidance names omarchy update with the sudo pacman -Syu fallback, never a partial upgrade", () => {
-  for (const key of ["fix.cve.available", "fix.cve.partial", "fix.cve.pending", "fix.cve.pending.behind", "fix.cve.unverified", "fix.cve.unverified.missing"]) {
+  for (const key of ["fix.cve.available", "fix.cve.partial", "fix.cve.partial-pending", "fix.cve.pending", "fix.cve.pending.behind", "fix.cve.unverified", "fix.cve.unverified.missing"]) {
     assert.match(en[key], /omarchy update/, key)
     assert.match(en[key], /sudo pacman -Syu/, key)
     assert.doesNotMatch(en[key], /pacman -S |pacman -Sy\b/, key)
@@ -730,6 +730,18 @@ test("fixPlan says a finding from an older scan is not checked yet, not that the
   }
 })
 
+test("fixPlan never says Arch has no fix for the rest when a newer fix is only missing from the mirror", () => {
+  const behind = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.3-1", fix: "omarchy update",
+    fixCheck: { state: "partial-pending", mirrorVersion: "3.4.1-1", fixedVersion: "3.4.3-1", reason: null },
+  }), t)
+  assert.equal(behind.command, "omarchy update")
+  assert.match(behind.guidance, /Your mirror has 3\.4\.1-1/)
+  assert.match(behind.guidance, /Arch fixed the rest in 3\.4\.3-1/)
+  assert.match(behind.guidance, /not on your mirror yet/)
+  assert.doesNotMatch(behind.guidance, /no (released )?fix/)
+})
+
 test("fixPlan keeps the upgrade when one advisory has a fix and another does not", () => {
   const partial = M.fixPlan(finding({
     kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",
@@ -740,6 +752,7 @@ test("fixPlan keeps the upgrade when one advisory has a fix and another does not
   assert.match(partial.guidance, /some of these CVEs/)
   assert.match(partial.guidance, /sudo pacman -Syu/)
   assert.doesNotMatch(partial.guidance, /no fixed version of/)
+  assert.match(partial.guidance, /no released fix yet for the rest/)
   const pending = M.fixPlan(finding({
     kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",
     fixCheck: { state: "pending", mirrorVersion: null, fixedVersion: "3.4.1-1", reason: null },

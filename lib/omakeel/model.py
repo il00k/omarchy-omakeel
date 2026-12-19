@@ -210,14 +210,16 @@ def fix_check(fixes, mirror, foreign, package):
     package. mirror is what stock `checkupdates` reported (see
     collect.mirror_updates), foreign the packages no repository provides. The
     state says what the board can tell the user:
-      available      the mirror has an update at or past every advisory's fix
-      partial        the mirror's update fixes some advisories; the rest have no fix yet
-      pending        Arch lists a fix, but your mirror does not have it yet
-      unverified     the mirror could not be checked (offline, or no checkupdates)
-      no-arch-fix    no advisory has a fix outside Testing, and the mirror has none
-      not-in-repos   no repository provides the package (AUR, local build)
-    fixedVersion is the fix the state is about: the newest fix the mirror has,
-    or the newest fix Arch lists for pending and unverified.
+      available        the mirror has an update at or past every advisory's fix
+      partial          the mirror's update fixes some advisories; the rest have no released fix
+      partial-pending  the mirror's update fixes some advisories; Arch has a newer fix
+                       for the rest that your mirror does not have yet
+      pending          Arch lists a fix, but your mirror does not have it yet
+      unverified       the mirror could not be checked (offline, or no checkupdates)
+      no-arch-fix      no advisory has a fix outside Testing, and the mirror has none
+      not-in-repos     no repository provides the package (AUR, local build)
+    fixedVersion is the fix the state is about: the newest fix the mirror has
+    for available and partial, else the newest released fix Arch lists.
     """
     update = mirror["updates"].get(package)
     known = [fixed for fixed, _ in fixes if fixed]
@@ -232,8 +234,13 @@ def fix_check(fixes, mirror, foreign, package):
             return _check("no-arch-fix", update)
         return _check("unverified", None, newest(stable), "missing" if mirror["state"] == "missing" else "failed")
     covered = [fixed for fixed in known if update is not None and vercmp(update, fixed) >= 0]
+    behind = [fixed for fixed in stable if update is None or vercmp(update, fixed) < 0]
+    if covered and len(covered) == len(fixes):
+        return _check("available", update, newest(covered))
+    if covered and behind:
+        return _check("partial-pending", update, newest(behind))
     if covered:
-        return _check("available" if len(covered) == len(fixes) else "partial", update, newest(covered))
+        return _check("partial", update, newest(covered))
     if stable:
         return _check("pending", update, newest(stable))
     return _check("no-arch-fix", update)
@@ -241,7 +248,7 @@ def fix_check(fixes, mirror, foreign, package):
 
 def cve_fix(check):
     """The command for a package fix, or None when an upgrade cannot install one."""
-    return UPDATE_COMMAND if check["state"] in ("available", "partial", "pending", "unverified") else None
+    return UPDATE_COMMAND if check["state"] in ("available", "partial", "partial-pending", "pending", "unverified") else None
 
 
 def _check_line(package, check, mirror):
@@ -259,7 +266,9 @@ def _check_line(package, check, mirror):
     if state == "available":
         return f"checkupdates: {package} -> {version} on your mirror"
     if state == "partial":
-        return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest have no fix yet"
+        return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest have no released fix"
+    if state == "partial-pending":
+        return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest need {needed}"
     if version is not None:
         return f"checkupdates: {package} -> {version} on your mirror, fix needs {needed}"
     return f"checkupdates: no update for {package} on your mirror yet, fix needs {needed}"
