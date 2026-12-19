@@ -2,15 +2,17 @@
   "schemaVersion": 1,
   "id": "io.github.il00k.omakeel",
   "name": "OmaKeel",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "il00k",
   "license": "MIT",
   "description": "Stays hidden while this machine has nothing urgent, and explains in plain words what needs attention: known exploited or loaded vulnerable packages, a kernel waiting for reboot, and services exposed past the firewall",
   "kinds": [
-    "bar-widget"
+    "bar-widget",
+    "panel"
   ],
   "entryPoints": {
-    "barWidget": "BarWidget.qml"
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml"
   },
   "barWidget": {
     "displayName": "OmaKeel",

@@ -10,18 +10,21 @@ OmaKeel ranks findings by their real blast radius on this machine: whether an ex
 | --- | --- | --- |
 | **Urgent** (red) | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block |
 | **Warning** (amber) | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks |
-| **Quiet** | panel only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed |
+| **Quiet** | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed |
 
 The full rules, with the reasons for each decision, are in [docs/scoring.md](docs/scoring.md).
 
 ## Features
 
 - **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
+- **Compact bar peek.** A click opens a short card: counts, last scan, drift, and a few urgent or warning titles. Quiet findings stay off this card.
+- **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with filters, search, full finding details, snoozes, and clickable CVE links.
 - **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from.
+- **CVE trackers.** Valid CVE ids open the [Arch Security Tracker](https://security.archlinux.org/) and [NVD](https://nvd.nist.gov/). Ids on CISA's exploited list are marked **CISA KEV**.
 - **One copyable fix.** Click a fix to copy it with `wl-copy`. OmaKeel never runs it.
-- **Snoozes.** Acknowledge a finding for 7 or 30 days. Snoozes end early if the finding changes, for example when a fix appears.
+- **Snoozes.** Acknowledge a finding for 7 or 30 days from the board. Snoozes end early if the finding changes, for example when a fix appears.
 - **Drift.** Each scan shows how many findings are new and how many resolved since the last one.
-- **Zero polling.** The widget reads one file and watches it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
+- **Zero polling.** The widget and the board read one file and watch it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
 - **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
 - **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
 
@@ -46,6 +49,18 @@ Keep `--json`, so the value is saved as a boolean. The change applies to the run
 
 If the bar does not update after an edit, run `omarchy-shell shell reloadPlugins`.
 
+## Open the board
+
+From the bar card, press **Open board**. From a terminal or a keybinding:
+
+```bash
+omarchy-shell shell summon io.github.il00k.omakeel '{}'
+omarchy-shell shell toggle io.github.il00k.omakeel '{}'
+omarchy-shell shell hide io.github.il00k.omakeel
+```
+
+Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the board, `j`/`k` and the arrow keys move through findings, Escape or a click on the dimmed backdrop closes it.
+
 ## Install
 
 ```bash
@@ -59,8 +74,8 @@ For the optional package checker and the scheduled scan, see [docs/installation.
 - [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
 - [Scoring rules](docs/scoring.md): what each level means and why
 - [Snoozes](docs/snoozes.md): acknowledging, un-snoozing, and when a snooze wakes early
-- [Architecture](docs/architecture.md): scanner layers, widget, data files, and design choices
-- [Troubleshooting](docs/troubleshooting.md): what the panel messages mean and how to fix them
+- [Architecture](docs/architecture.md): scanner layers, bar widget, review board, data files, and design choices
+- [Troubleshooting](docs/troubleshooting.md): what the card and board messages mean and how to fix them
 
 ## Command line
 
@@ -80,7 +95,8 @@ Switches: `host_cves`, `kernel`, `exposure`.
 
 ```bash
 python3 -m unittest discover -s tests -t tests   # scanner
-node --test tests/                               # widget logic
+node --test tests/*.test.js                      # widget and board logic (CI)
+node --test tests/                               # same suite, directory form
 omarchy plugin validate .                        # manifest and entry points
 ```
 

@@ -41,7 +41,7 @@ On first run there is no scan yet, so the widget starts one automatically. The b
 
 To scan on demand:
 
-- Open the OmaKeel panel and press **Rescan**, or
+- Open the OmaKeel bar card or the review board and press **Rescan**, or
 - From a terminal:
 
 ```bash

@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -255,7 +255,7 @@ test("copyable returns the fix command only when it is a sensible length", () =>
 // ---- summary text
 
 test("tooltip, summaryLine and driftLine use the counts", () => {
-  assert.equal(M.tooltip({ urgent: 1, warning: 2 }, t), "1 urgent, 2 warning. Click for details.")
+  assert.equal(M.tooltip({ urgent: 1, warning: 2 }, t), "1 urgent, 2 warning. Click for a quick look.")
   assert.equal(M.summaryLine({ urgent: 0, warning: 1, quiet: 4 }, t), "0 urgent, 1 warning, 4 quiet")
   assert.equal(M.driftLine({ newCount: 2, resolvedCount: 1 }, t), "Since the last scan: 2 new, 1 resolved.")
   assert.equal(M.driftLine(null, t), "")
@@ -286,4 +286,153 @@ test("the bar icon still shows on an alert or while its card is open", () => {
 test("alwaysShow keeps the bar icon visible while clean, from a JSON true or the string true", () => {
   assert.equal(M.barShown(false, false, true), true)
   assert.equal(M.barShown(false, false, "true"), true)
+})
+
+// ---- CVE ids and allowlisted tracker URLs
+
+test("isCveId accepts CVE-YYYY-N with at least four digits and rejects everything else", () => {
+  assert.equal(M.isCveId("CVE-2026-1234"), true)
+  assert.equal(M.isCveId("CVE-1999-0001"), true)
+  assert.equal(M.isCveId("CVE-2026-12345"), true)
+  assert.equal(M.isCveId("CVE-2026-123"), false)
+  assert.equal(M.isCveId("cve-2026-1234"), false)
+  assert.equal(M.isCveId("CVE-2026-1234/../x"), false)
+  assert.equal(M.isCveId("https://security.archlinux.org/CVE-2026-1234"), false)
+  assert.equal(M.isCveId(""), false)
+  assert.equal(M.isCveId(null), false)
+})
+
+test("safeUrl keeps only the two allowlisted tracker URLs with a valid CVE id", () => {
+  assert.equal(M.safeUrl("https://security.archlinux.org/CVE-2026-1234"), "https://security.archlinux.org/CVE-2026-1234")
+  assert.equal(M.safeUrl("https://nvd.nist.gov/vuln/detail/CVE-2026-1234"), "https://nvd.nist.gov/vuln/detail/CVE-2026-1234")
+  assert.equal(M.safeUrl("https://security.archlinux.org/CVE-2026-123"), "")
+  assert.equal(M.safeUrl("https://evil.example/CVE-2026-1234"), "")
+  assert.equal(M.safeUrl("http://security.archlinux.org/CVE-2026-1234"), "")
+  assert.equal(M.safeUrl("https://nvd.nist.gov/vuln/detail/CVE-2026-1234?x=1"), "")
+  assert.equal(M.safeUrl("javascript:alert(1)"), "")
+  assert.equal(M.safeUrl(""), "")
+})
+
+test("cveLinks reads the full finding.cves list, not the capped params.cves", () => {
+  const full = []
+  for (let i = 1; i <= 25; i++) full.push("CVE-2026-" + String(1000 + i))
+  const links = M.cveLinks(finding({
+    cves: full.concat(["not-a-cve", "CVE-2026-1"]),
+    kev: ["CVE-2026-1001"],
+    params: { package: "openssl", cves: full.slice(0, 20) },
+  }))
+  assert.equal(links.length, 25)
+  assert.equal(links[0].id, "CVE-2026-1001")
+  assert.equal(links[0].arch, "https://security.archlinux.org/CVE-2026-1001")
+  assert.equal(links[0].nvd, "https://nvd.nist.gov/vuln/detail/CVE-2026-1001")
+  assert.equal(links[0].kev, true)
+  assert.equal(links[1].kev, false)
+  assert.equal(links[24].id, "CVE-2026-1025")
+})
+
+test("cveLinks drops duplicate and invalid ids and never builds a URL from them", () => {
+  const links = M.cveLinks(finding({
+    cves: ["CVE-2026-1234", "CVE-2026-1234", "AVG-1", "../CVE-2026-1234"],
+    kev: ["CVE-2026-1234"],
+  }))
+  assert.deepEqual(links.map((row) => row.id), ["CVE-2026-1234"])
+  assert.equal(M.cveLinks(null).length, 0)
+  assert.equal(M.cveLinks(finding({ cves: null })).length, 0)
+})
+
+// ---- bar preview and board filters
+
+test("barPreview keeps only urgent and warning titles and caps the list", () => {
+  const findings = [
+    finding({ id: "u1", level: "urgent" }),
+    finding({ id: "w1", level: "warning" }),
+    finding({ id: "q1", level: "quiet" }),
+    finding({ id: "s1", level: "urgent", snoozed: true }),
+    finding({ id: "u2", level: "urgent" }),
+    finding({ id: "u3", level: "urgent" }),
+    finding({ id: "w2", level: "warning" }),
+  ]
+  const preview = M.barPreview(findings)
+  assert.equal(preview.quietOnly, false)
+  assert.equal(preview.total, 5)
+  assert.equal(preview.highlights.length, M.BAR_PREVIEW)
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "u2", "u3", "w1"])
+  assert.equal(preview.extra, 1)
+})
+
+test("barPreview shows urgent titles before earlier warnings in scan order", () => {
+  const preview = M.barPreview([
+    finding({ id: "w1", level: "warning" }),
+    finding({ id: "w2", level: "warning" }),
+    finding({ id: "w3", level: "warning" }),
+    finding({ id: "w4", level: "warning" }),
+    finding({ id: "u1", level: "urgent" }),
+  ])
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "w2", "w3"])
+  assert.equal(preview.extra, 1)
+})
+
+test("indexOfFinding finds a board row by id and returns -1 when it is gone", () => {
+  const rows = [finding({ id: "a" }), finding({ id: "b" })]
+  assert.equal(M.indexOfFinding(rows, "b"), 1)
+  assert.equal(M.indexOfFinding(rows, "missing"), -1)
+  assert.equal(M.indexOfFinding(rows, ""), -1)
+})
+
+test("barPreview reports quietOnly when nothing is urgent or a warning", () => {
+  const preview = M.barPreview([
+    finding({ id: "q1", level: "quiet" }),
+    finding({ id: "s1", level: "warning", snoozed: true }),
+  ])
+  assert.equal(preview.quietOnly, true)
+  assert.equal(preview.highlights.length, 0)
+  assert.equal(preview.extra, 0)
+})
+
+test("boardFindings lists every matching row, including quiet ones the bar hides", () => {
+  const findings = [
+    finding({ id: "pkg:openssl", level: "urgent", cves: ["CVE-2026-1234"], params: { package: "openssl" } }),
+    finding({ id: "pkg:zlib", level: "quiet", cves: ["CVE-2026-9999"], params: { package: "zlib" } }),
+    finding({ id: "exposure:tcp:22", kind: "exposure-listener", level: "warning", params: { proto: "tcp", port: 22, processes: ["sshd"] } }),
+    finding({ id: "pkg:curl", level: "urgent", snoozed: true, params: { package: "curl" } }),
+  ]
+  assert.deepEqual(M.boardFindings(findings, "all", "").map((f) => f.id), ["pkg:openssl", "pkg:zlib", "exposure:tcp:22", "pkg:curl"])
+  assert.deepEqual(M.boardFindings(findings, "quiet", "").map((f) => f.id), ["pkg:zlib"])
+  assert.deepEqual(M.boardFindings(findings, "snoozed", "").map((f) => f.id), ["pkg:curl"])
+  assert.deepEqual(M.boardFindings(findings, "all", "openssl").map((f) => f.id), ["pkg:openssl"])
+  assert.deepEqual(M.boardFindings(findings, "all", "CVE-2026-9999").map((f) => f.id), ["pkg:zlib"])
+  assert.deepEqual(M.boardFindings(findings, "all", "sshd").map((f) => f.id), ["exposure:tcp:22"])
+  assert.deepEqual(M.boardFindings(findings, "all", "22").map((f) => f.id), ["exposure:tcp:22"])
+  assert.equal(M.boardFindings(findings, "urgent", "zlib").length, 0)
+})
+
+test("summaryLineFull and quietSummary name every count the bar card shows", () => {
+  assert.equal(M.summaryLineFull({ urgent: 1, warning: 2, quiet: 3, snoozed: 4 }, t), "1 urgent, 2 warning, 3 quiet, 4 snoozed")
+  assert.equal(M.quietSummary({ quiet: 0, snoozed: 0 }, t), "All clear. Nothing on this machine needs attention.")
+  assert.equal(M.quietSummary({ quiet: 5, snoozed: 0 }, t), "All clear. 5 quiet items on the board.")
+  assert.equal(M.quietSummary({ quiet: 0, snoozed: 2 }, t), "All clear. 2 snoozed items on the board.")
+  assert.equal(M.quietSummary({ quiet: 5, snoozed: 2 }, t), "All clear. 5 quiet and 2 snoozed items on the board.")
+})
+
+test("reachDetail names loaded versus installed, and listener addresses and processes", () => {
+  const loaded = M.reachDetail(finding({ kind: "cve-package", reach: "loaded", loaded: true }), t)
+  assert.ok(loaded.includes("Used by a running program"))
+  assert.ok(loaded.includes("A running program loads this package."))
+  const listener = M.reachDetail(finding({
+    kind: "exposure-listener", reach: "listening", blocked: false,
+    params: { addresses: ["0.0.0.0"], processes: ["nginx"], firewall: "inactive" },
+  }), t)
+  assert.ok(listener.some((line) => line.includes("0.0.0.0")))
+  assert.ok(listener.some((line) => line.includes("nginx")))
+  assert.ok(listener.some((line) => /does not block/.test(line)))
+})
+
+test("parseDocument keeps the full finding.cves list the board links from", () => {
+  const cves = []
+  for (let i = 0; i < 24; i++) cves.push("CVE-2026-" + String(2000 + i))
+  const doc = M.parseDocument(JSON.stringify(document([
+    finding({ id: "pkg:big", cves, params: { package: "big", cves: cves.slice(0, 20) } }),
+  ])))
+  assert.equal(doc.findings[0].cves.length, 24)
+  assert.equal(M.cveLinks(doc.findings[0]).length, 24)
 })

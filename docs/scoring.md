@@ -1,6 +1,6 @@
 # Scoring rules
 
-OmaKeel gives every finding one of three levels. Only **Urgent** and **Warning** light the bar. **Quiet** appears in the panel only.
+OmaKeel gives every finding one of three levels. Only **Urgent** and **Warning** light the bar. **Quiet** appears on the review board only.
 
 The rules live in `lib/omakeel/model.py` (`level_of`). The bar icon follows the highest level present.
 
@@ -8,7 +8,7 @@ The rules live in `lib/omakeel/model.py` (`level_of`). The bar icon follows the 
 | --- | --- | --- | --- |
 | Urgent | red | shown | Act now. Something is exploitable or reachable from your network. |
 | Warning | amber | shown | Act soon. A fix is ready, or a protection is off. |
-| Quiet | none | panel only | Recorded for your awareness. |
+| Quiet | none | board only | Recorded for your awareness. |
 
 ## Vulnerable packages (`cve-package`)
 
@@ -66,7 +66,7 @@ Each scan is compared with the previous one, by finding id.
 
 - `+N new` counts findings that were not in the previous scan.
 - `-N resolved` counts findings that disappeared.
-- Drift is unknown on the first scan. The panel shows no drift line then.
+- Drift is unknown on the first scan. The card and the board show no drift line then.
 
 A new listener that is blocked is a **Warning**, not Urgent. A new listener that is open is **Urgent**.
 

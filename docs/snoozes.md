@@ -1,10 +1,10 @@
 # Snoozes
 
-A snooze hides one finding for a fixed time, so a known and accepted risk stops lighting the bar. Snoozed findings move to the **Snoozed** section of the panel, and they never count toward the bar.
+A snooze hides one finding for a fixed time, so a known and accepted risk stops lighting the bar. Snoozed findings move to the **Snoozed** tab of the review board, and they never count toward the bar.
 
 ## Acknowledge a finding
 
-In the panel, under the finding:
+On the review board, with the finding selected:
 
 - **Acknowledge 7d** hides it for 7 days.
 - **Acknowledge 30d** hides it for 30 days.
@@ -21,7 +21,7 @@ Use the finding id shown in `omakeel-scan status`. The command exits with code 2
 
 ## Un-snooze
 
-Press **Un-snooze** under a snoozed finding, or run:
+Press **Un-snooze** on a snoozed finding, or run:
 
 ```bash
 omakeel-scan unsnooze exposure:tcp:9000
@@ -42,7 +42,7 @@ A snooze holds only while the finding is the same. It ends early, and the findin
 | `changed` | it changed | Any other part of the finding changed (for example, ports or processes) |
 | `expired` | the snooze ended | The 7 or 30 days ran out |
 
-The panel shows a line such as "exposure:tcp:9000 woke early: its severity changed." for each one, once, on the next scan.
+The board shows a line such as "exposure:tcp:9000 woke early: its severity changed." for each one, once, on the next scan.
 
 Drift (new or resolved since the last scan) does not count as a change, and neither does a package that a running program has started or stopped using. A listening port is different: the processes and containers behind it are part of the finding, so a new process on a snoozed port does wake the snooze.
 
