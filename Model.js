@@ -363,10 +363,12 @@ function reachDetail(finding, t) {
 
 // ---- Counts, posture, and the summary strip
 
-// Text drawn over the card background. Foreground at this alpha keeps 4.5:1
-// contrast on the dark and light Omarchy themes (see tests/model.test.js);
-// the theme's muted token does not, so readable text never uses it.
-var SECONDARY_ALPHA = 0.8
+// Text drawn over the card and its tinted tiles. Foreground at this alpha
+// keeps 4.5:1 contrast on every stock Omarchy theme, light ones such as
+// rose-pine and catppuccin-latte included (0.85 fails on their tiles; see
+// tests/model.test.js). The theme's muted token does not, so readable text
+// never uses it.
+var SECONDARY_ALPHA = 0.9
 
 // Live counts for every board tab. All includes snoozed findings; each status
 // tab counts the same rows boardFindings() lists for it.

@@ -459,14 +459,22 @@ function over(fg, bg, alpha) {
   return "#" + out.join("")
 }
 
-test("secondary text clears WCAG 4.5:1 on dark and light Omarchy palettes, unlike the muted token", () => {
-  const tokyoNight = { fg: "#a9b1d6", bg: "#1a1b26", muted: "#414868" }
-  const flexokiLight = { fg: "#100f0f", bg: "#fffcf0" }
-  for (const palette of [tokyoNight, flexokiLight]) {
-    const text = over(palette.fg, palette.bg, M.SECONDARY_ALPHA)
-    assert.ok(contrast(text, palette.bg) >= 4.5, `secondary text on ${palette.bg} is ${contrast(text, palette.bg).toFixed(2)}`)
+test("secondary text clears WCAG 4.5:1 on every surface of dark and light Omarchy palettes, unlike the muted token", () => {
+  const palettes = {
+    "tokyo-night": { fg: "#a9b1d6", bg: "#1a1b26", red: "#f7768e", yellow: "#e0af68", muted: "#414868" },
+    "flexoki-light": { fg: "#100f0f", bg: "#fffcf0", red: "#d14d41", yellow: "#d0a215", muted: "#b7b5ac" },
+    "rose-pine": { fg: "#575279", bg: "#faf4ed", red: "#b4637a", yellow: "#ea9d34", muted: "#cecacd" },
+    "catppuccin-latte": { fg: "#4c4f69", bg: "#eff1f5", red: "#d20f39", yellow: "#df8e1d", muted: "#acb0be" }
   }
-  assert.ok(contrast(tokyoNight.muted, tokyoNight.bg) < 4.5, "the muted token is the unreadable one this change removes")
+  for (const [name, p] of Object.entries(palettes)) {
+    // The card itself, a selected row, and the tinted count tiles.
+    const surfaces = [p.bg, over(p.fg, p.bg, 0.12), over(p.red, p.bg, 0.12), over(p.yellow, p.bg, 0.12), over(p.muted, p.bg, 0.12)]
+    for (const surface of surfaces) {
+      const ratio = contrast(over(p.fg, surface, M.SECONDARY_ALPHA), surface)
+      assert.ok(ratio >= 4.5, `${name}: secondary text on ${surface} is ${ratio.toFixed(2)}`)
+    }
+  }
+  assert.ok(contrast(palettes["tokyo-night"].muted, palettes["tokyo-night"].bg) < 4.5, "the muted token is the unreadable one this change removes")
 })
 
 test("filterCounts gives a live count for every board tab, and All includes snoozed rows", () => {
