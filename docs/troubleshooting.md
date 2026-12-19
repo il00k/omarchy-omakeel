@@ -13,14 +13,14 @@ python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan statu
 
 The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 
-- A scan has run. The panel says "No scan yet" otherwise. Press **Rescan**.
-- `status` shows `urgent 0 warning 0`. Quiet findings alone never show the icon. Open the panel to see them.
+- A scan has run. The card says "No scan yet" otherwise. Press **Rescan**.
+- `status` shows `urgent 0 warning 0`. Quiet findings alone never show the icon. Open the board to see them.
 - **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
-- The finding is not snoozed. Snoozed findings never count. The **Snoozed** section lists them.
+- The finding is not snoozed. Snoozed findings never count. The **Snoozed** tab on the board lists them.
 
-## "The scan failed" in the panel
+## "The scan failed" in the card or board
 
-The panel shows the first line of the scanner's error output. Run the scan in a terminal to see the full message:
+The card and the board show the first line of the scanner's error output. Run the scan in a terminal to see the full message:
 
 ```bash
 python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan
@@ -43,7 +43,7 @@ Then press **Rescan**.
 
 ## "arch-audit could not check packages"
 
-The panel shows the error arch-audit reported, such as a timeout or a network failure. It can take up to two minutes on a slow connection. Rescan later to retry. If it keeps failing, run it by hand:
+The board shows the error arch-audit reported, such as a timeout or a network failure. It can take up to two minutes on a slow connection. Rescan later to retry. If it keeps failing, run it by hand:
 
 ```bash
 arch-audit --json | head
@@ -57,7 +57,7 @@ OmaKeel could not fetch the KEV feed and has no saved copy. Package findings sti
 
 ## Listening ports are missing
 
-The port check needs `ss` (`iproute2`). If it is missing or fails, the panel shows "Listening ports could not be listed".
+The port check needs `ss` (`iproute2`). If it is missing or fails, the board shows "Listening ports could not be listed".
 
 The check also sees only what your user can read. Processes owned by root may show a port without a process name, but the port itself is still listed.
 
@@ -71,7 +71,7 @@ The Docker check runs `docker ps`. It needs your user to reach the Docker daemon
 
 ## A snooze did not hold
 
-A snooze ends early when the finding changes. The panel says why under **Snoozed** or on the scan where it woke. See [snoozes](snoozes.md#when-a-snooze-ends-early).
+A snooze ends early when the finding changes. The board says why on the snoozed finding or on the scan where it woke. See [snoozes](snoozes.md#when-a-snooze-ends-early).
 
 ## The kernel reboot finding stays after I rebooted
 
@@ -84,9 +84,23 @@ ls /usr/lib/modules
 
 If the newest kernel in `/usr/lib/modules` is newer than `uname -r`, you have not rebooted yet. After rebooting, press **Rescan**.
 
-## The panel is stale
+## The card or board is stale
 
-The widget reloads when `latest.json` changes and each time you open the panel. If it still looks wrong, press **Rescan**. A timer-driven scan may still be running; the lock makes Rescan wait for it.
+The widget and the board reload when `latest.json` changes and each time you open them. If they still look wrong, press **Rescan**. A timer-driven scan may still be running; the lock makes Rescan wait for it.
+
+## The board does not open
+
+`omarchy-shell shell summon io.github.il00k.omakeel '{}'` opens `Panel.qml`. If nothing appears:
+
+- Confirm the plugin is enabled and on the bar: `omarchy plugin list`.
+- Reload plugins: `omarchy-shell shell reloadPlugins`.
+- From the bar card, press **Open board**. That path uses `bar.shell.summon`, then the same shell command as a fallback.
+
+A click on the bar icon still opens the compact peek. The shell summon command opens the board because the plugin declares the `panel` kind.
+
+## A CVE link does not open
+
+The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). The primary link is the Arch Security Tracker; the secondary link is NVD. Ids that fail that check are left off the list.
 
 ## Reset everything
 
@@ -98,4 +112,4 @@ The next scan starts fresh, with no snoozes and no drift baseline.
 
 ## Report a problem
 
-Open an issue at [il00k/omarchy-omakeel](https://github.com/il00k/omarchy-omakeel/issues). Include the output of `omakeel-scan status --json` with anything sensitive removed, your Omarchy version, and the exact panel text.
+Open an issue at [il00k/omarchy-omakeel](https://github.com/il00k/omarchy-omakeel/issues). Include the output of `omakeel-scan status --json` with anything sensitive removed, your Omarchy version, and the exact card or board text.
