@@ -32,11 +32,11 @@ Layered so that the logic is testable without touching the real system.
 
 | Module | Role | Side effects |
 | --- | --- | --- |
-| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON, `pacman -Q`/`-Ql`, `/proc` maps, ufw config, version compare, KEV JSON | None |
+| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Si`, `/proc` maps, ufw config, version compare, KEV JSON | None |
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
 | `snooze.py` | Snooze records, expiry, and auto-wake rules | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
-| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman`, reads `/proc`, `/usr/lib/modules`, ufw files, and fetches KEV | Reads the system (read-only) |
+| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, and `-Si` against the local sync database), reads `/proc`, `/usr/lib/modules`, ufw files, checks which evidence paths exist, and fetches KEV | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
 | `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `config`. Wires everything together | Writes state |
 
@@ -51,6 +51,13 @@ A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, t
 
 The scanner and finding fingerprints are unchanged by the review board. CVE links are built in `Model.js` from the full top-level `finding.cves` list. `params.cves` stays capped at 20 for the scanner's own use.
 
+### Evidence and fix checks
+
+- **Evidence.** Every finding carries a top-level `evidence` object with `paths` (up to five local paths), `openPath` with `openKind` (`folder` or `file`), and `proof` (a few short lines from `ss`, `docker ps`, the firewall config, or the kernel directory). The scanner records a path only after it has checked that the path exists on disk. Evidence is read-only and never runs anything.
+- **Fix checks.** For each package finding, the scanner runs `pacman -Si` for the package names. This reads the local sync database only and never refreshes it. The result is stored as top-level `fixCheck` with a `state` (`available`, `pending`, `not-in-repos`, `no-arch-fix`, or `unverified`) and the `repoVersion` the database lists.
+- **CVE details.** `cveDetails` holds one entry per CVE id with the advisory's `type`, `advisory` name, `fixed` version, and `status`. A type that arch-audit did not report is stored as `unknown`.
+- **Fingerprints.** `evidence`, `fixCheck`, and `cveDetails` sit outside `params`, and the fingerprint signature leaves them out. A repository update or a new path therefore never changes a finding's identity, and snoozes survive.
+
 ### Scanner tests
 
 Tests run through the public `main()` entry point and pure functions, with fake commands and temporary XDG directories. No test needs root, a real firewall, or network access.
@@ -63,7 +70,7 @@ node --test tests/*.test.js
 ## Bar widget (`BarWidget.qml`)
 
 - Owns the bar button, the compact `PopupCard`, the scanner queue, and the file watch.
-- The peek shows counts (urgent, warning, quiet, snoozed), last scan, drift, and at most four urgent or warning titles, urgent first. Quiet findings never appear as a long list on this card. When nothing is urgent or a warning, the card says all clear and how many quiet or snoozed items sit on the board.
+- The peek shows count tiles (urgent, warning, quiet, snoozed), last scan, drift, and at most four urgent or warning titles, urgent first. Titles wrap to two lines before they end in an ellipsis. The card is 400px wide, and its secondary text uses the popup foreground at `Model.SECONDARY_ALPHA` (0.8), not the theme's muted token, which is too faint on some themes. Quiet findings never appear as a long list on this card. When nothing is urgent or a warning, the card says all clear and how many quiet or snoozed items sit on the board.
 - **Open board** closes the peek and calls `bar.shell.summon(manifest.id, "{}")`, with `omarchy-shell shell summon` as the fallback.
 - Uses Omarchy's `Commons.Color`, `Style`, `Button`, and `WidgetButton`.
 - The icon's visibility is `Model.barShown(hasAlert, popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
@@ -72,13 +79,17 @@ node --test tests/*.test.js
 
 - Root `Item` with `opened`, `open(payloadJson)`, and `close()`. `close()` hides the overlay and asks `shell.hide(manifest.id)`.
 - `OverlayWindow` with a `Commons.Color.menu.scrim` backdrop. Click the scrim or press Escape to dismiss.
-- Two-column master-detail layout: header (title, counts, last scan, drift, Rescan, category toggles, Close), left list (All / Urgent / Warning / Quiet / Snoozed, search, keyboard `j`/`k` and arrows), right detail (reason, reach, versions, severity, CVE links, copyable fix, snooze). A reload keeps the selected finding by id, and the detail pane returns to the top when the selection changes.
+- Header: title, last scan, drift, the count tiles (Urgent, Warning, Quiet, Snoozed), Rescan, and category toggles. A **System posture** strip under it shows kernel, reboot, and firewall, even when they are healthy.
+- Two-column master-detail layout. The left list has the filter tabs (All, Urgent, Warning, Quiet, Snoozed), each with its live count from `Model.filterCounts`, search, and keyboard `j`/`k` or arrows. Each row names what the finding is about through `Model.rowContext`, such as the installed version and CVE count, the port and its process, or the running and newer kernel.
+- The right detail pane is four cards: **Overview** (reason, reach, versions, severity, and the verified repo version), **Proof & location** (local paths, a proof snippet, **Copy proof**, **Open file** or **Open folder**, and **Copy path**), **CVEs** (each id links to its tracker, with a short description of its advisory type and any CISA KEV badge), and **Recommended fix** (the command, copied on click, and the verified guidance). Snooze buttons sit below the cards.
+- The Recommended fix card is always shown, even when a finding has no command. `Model.fixPlan` gives guidance for every finding kind and never leaves the card empty. A reload keeps the selected finding by id, and the detail pane returns to the top when the selection changes.
 - CVE ids are validated against `^CVE-\d{4}-\d{4,}$`. Only `https://security.archlinux.org/<id>` and `https://nvd.nist.gov/vuln/detail/<id>` can open, through `Qt.openUrlExternally`. Ids listed in `finding.kev` show a CISA KEV badge.
+- **Open file** and **Open folder** open only the target that `Model.openTarget` accepts. That is an absolute path with no `..` or control characters, a folder, or a text file (for example a `.conf`, `.json`, or anything under `/etc/`). Programs are never opened. `fileUrl` encodes each path segment, so a `#` or `?` in a name cannot change the target. The board never runs a binary.
 - Display text uses `Text.PlainText`. Strings live in `i18n/en.json`. Numbers use `Commons.I18n.formatNumber`; dates use `Qt.locale(Commons.I18n.formatLocale)`.
 
 ## Model (`Model.js`)
 
-Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size), groups findings, writes the plain-English text, builds the bar preview, filters the board, and allowlists CVE URLs. A large scan always loads. The board lists every finding that matches the current filter and search. It has its own tests under `tests/model.test.js`.
+Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size), groups findings, writes the plain-English text, builds the bar preview, filters the board, allowlists CVE URLs, and provides the board helpers: `filterCounts`, `postureRows`, `typeText`, `openTarget`, `evidencePaths`, `proofLines`, `copyablePath`, `fixPlan`, `rowContext`, `versionLine`, and `repoLine`. A large scan always loads. The board lists every finding that matches the current filter and search. It has its own tests under `tests/model.test.js`.
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
@@ -98,7 +109,7 @@ Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 
 ## Document format
 
-`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, and `snoozed`.
+`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them.
 
 ## Why it is built this way
 

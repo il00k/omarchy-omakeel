@@ -100,7 +100,38 @@ A click on the bar icon still opens the compact peek. The shell summon command o
 
 ## A CVE link does not open
 
-The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). The primary link is the Arch Security Tracker; the secondary link is NVD. Ids that fail that check are left off the list.
+The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** and **NVD** links beside it do the same. Ids that fail that check are left off the list.
+
+A CVE whose description says "Arch did not list a type. Open the tracker for details." means arch-audit did not report an advisory type for it. That is a gap in the advisory data, not a problem on your machine.
+
+## "Could not confirm this fix" or the sync database is unreadable
+
+The Recommended fix card says OmaKeel could not read the package database (`pacman -Si`). Check that pacman works in a terminal:
+
+```bash
+pacman -Si <package>
+```
+
+Refresh the database with `sudo pacman -Sy` when you are ready. OmaKeel never runs that command for you.
+
+## The fix says "pending" or "not in your package database"
+
+- **Pending:** Arch lists a fixed version that your sync database does not have yet. Refresh and update with `sudo pacman -Syu`, which OmaKeel copies for you. If the fix still does not appear, it is not in the repos yet.
+- **Not in your package database:** the package did not come from the official repos, for example an AUR or local build. pacman cannot install a fix, so update it from its source.
+- **No Arch fix:** arch-audit lists no fixed version yet. Nothing can be installed today, so watch for an update.
+
+## The Open file or Open folder button is missing
+
+OmaKeel opens only a folder, or a text file such as a `.conf`, `.json` or anything under `/etc/`. A program is never opened. When the finding has a location but no button, the card lists the path, and **Copy path** copies it. When nothing is recorded, the card says "No local file or folder to open."
+
+## Proof says "No local proof was recorded"
+
+Some findings, such as a tool notice, have no file or port to point at. The card still shows the Overview and the Recommended fix.
+
+## The posture strip shows "Not checked" or "ufw could not be read"
+
+- **Not checked:** that check is switched off in the board's **Checks** toggles. Switching a check on or off runs a scan straight away.
+- **Unknown firewall:** `/etc/ufw/ufw.conf` or `/etc/default/ufw` could not be read. See [The firewall shows "could not be read"](#the-firewall-shows-could-not-be-read).
 
 ## Reset everything
 

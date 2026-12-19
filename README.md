@@ -17,11 +17,14 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 ## Features
 
 - **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
-- **Compact bar peek.** A click opens a short card: counts, last scan, drift, and a few urgent or warning titles. Quiet findings stay off this card.
-- **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with filters, search, full finding details, snoozes, and clickable CVE links.
-- **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from.
-- **CVE trackers.** Valid CVE ids open the [Arch Security Tracker](https://security.archlinux.org/) and [NVD](https://nvd.nist.gov/). Ids on CISA's exploited list are marked **CISA KEV**.
-- **One copyable fix.** Click a fix to copy it with `wl-copy`. OmaKeel never runs it.
+- **Compact bar peek.** A click opens a short card with count tiles for urgent, warning, and quiet findings, the last scan, drift, and a few urgent or warning titles. Quiet findings stay off this card.
+- **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with count tiles, a **System posture** strip (kernel, reboot, firewall), live counts on every filter tab, search, snoozes, and detail cards.
+- **Detail cards.** Each finding's detail pane is split into **Overview**, **Proof & location**, **CVEs**, and **Recommended fix**.
+- **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from. List rows name what the finding is about, such as the installed version, the CVE count, or the port.
+- **Proof and location.** A finding lists the local files or folders it came from, with a short proof snippet. **Copy proof** copies the snippet. **Open file** (text files only) and **Open folder** open the location with your desktop's default app. OmaKeel never opens or runs a program.
+- **CVE trackers.** Each CVE id is a link to the [Arch Security Tracker](https://security.archlinux.org/), with a short description of its advisory type beside it. The **NVD** link is next to it. Ids on CISA's exploited list are marked **CISA KEV**.
+- **Verified fixes.** OmaKeel checks each package's fix against your local pacman sync database (`pacman -Si`, read-only, no `sudo`). It says whether the fix is available, pending, not in your repos, or not yet published, and explains when there is no fix. Kernel, reboot, firewall, and port findings each get a plain description and a labeled **Recommended fix**.
+- **One copyable fix.** Click a fix command to copy it with `wl-copy`. OmaKeel never runs it.
 - **Snoozes.** Acknowledge a finding for 7 or 30 days from the board. Snoozes end early if the finding changes, for example when a fix appears.
 - **Drift.** Each scan shows how many findings are new and how many resolved since the last one.
 - **Zero polling.** The widget and the board read one file and watch it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.

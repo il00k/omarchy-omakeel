@@ -24,6 +24,22 @@ Source: [arch-audit](https://gitlab.archlinux.org/archlinux/arch-audit) for inst
 - "Loaded" means a readable running process executes or maps a file the package owns (file list from `pacman -Ql`, process files from `/proc/<pid>/exe` and `/proc/<pid>/maps`). Processes owned by other users are not visible, so a package used only by them is not marked loaded.
 - KEV matches are exact CVE ids. The KEV feed is cached for 24 hours. If the fetch fails, OmaKeel uses the last cached copy and shows a quiet "saved copy" notice. With no cache at all, it shows a quiet "not available" notice. Either way, every other check still runs.
 
+### Verified fixes
+
+"Fix available" in the table above means arch-audit lists a fixed version. The level comes from that advisory, so the fix check never moves a finding between levels. Its job is to tell you whether pacman can actually install the fix, and it is shown on the board as the **Recommended fix** card.
+
+Each package is checked with `pacman -Si` against the local sync database. This is read-only and needs no `sudo`. OmaKeel never refreshes the database.
+
+| State | Shown when | What the board tells you |
+| --- | --- | --- |
+| `available` | The sync database has a version at or past the advisory's fixed version, newer than what is installed | Run the update. The `sudo pacman -Syu` command is copied, never run. |
+| `pending` | The database is behind the fix, or has no newer version | Arch lists the fix, but your database does not have it yet. The `sudo pacman -Syu` command is copied, which refreshes the database and updates. |
+| `not-in-repos` | The package is not in the sync database (for example an AUR or local build) | pacman cannot install a fix. Update the package from its source. |
+| `no-arch-fix` | arch-audit lists no fixed version yet | Nothing to install today. Watch for an update. |
+| `unverified` | The sync database could not be read | OmaKeel cannot confirm the fix. Run the update when you can. |
+
+The level does not depend on the fix check, so `not-in-repos` and `pending` keep the level the advisory gives. Because the level and `fixed` come from the advisory, a repository update never changes a finding's identity or a snooze.
+
 ## Kernel (`kernel-reboot`)
 
 A newer kernel from the same package base (`/usr/lib/modules/<name>/pkgbase`) is installed but the running kernel is older. Fixes in the kernel only apply after a reboot.
@@ -73,6 +89,16 @@ A new listener that is blocked is a **Warning**, not Urgent. A new listener that
 ## Tool notices (`tool-*`)
 
 Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never lights the bar. The other checks still run.
+
+## Recommended fixes for other findings
+
+Kernel, firewall, listening-port, and Docker findings each have a plain description and a labeled **Recommended fix** on the board. The fix is always shown, even when there is no command to copy.
+
+- **Kernel:** save your work and reboot, because a kernel update runs only after a reboot.
+- **Firewall off or missing:** turn ufw on, or install it first. Over SSH, allow SSH before enabling it. The commands are copied, never run.
+- **Open port:** turn ufw on with a deny-incoming policy, or bind the service to `127.0.0.1` when only this machine needs it.
+- **Blocked port:** ufw already blocks it from the network, so binding it to `127.0.0.1` is enough when nothing else needs it.
+- **Docker port:** publish it on `127.0.0.1` and recreate the container. Docker writes its own rules, so ufw cannot block it.
 
 ## Decision summary
 

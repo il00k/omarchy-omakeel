@@ -7,6 +7,7 @@ OmaKeel needs Omarchy 4.6.1 or later. Its scanner uses only the Python 3 standar
 | Needed for | Package | Required? |
 | --- | --- | --- |
 | Running the scanner | `python3`, `pacman` (in Arch) | Yes |
+| Fix checks | `pacman`'s local sync database (`pacman -Si`, read-only). OmaKeel never refreshes it. Run `sudo pacman -Sy` yourself to refresh it | Automatic. Without it, the board says the fix could not be confirmed |
 | Listening ports | `ss` (part of `iproute2`) | Recommended |
 | Package vulnerabilities | `arch-audit` | Optional. Without it, OmaKeel shows a quiet hint and still runs the other checks |
 | Firewall state | `ufw` | Optional. Without it, OmaKeel reports the firewall as not installed |
