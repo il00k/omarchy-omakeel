@@ -64,7 +64,12 @@ ROOTS = (
 FILES = (("claude", ".claude.json"), ("mcp", ".mcp.json"))
 
 PACKAGE_RUNNERS = {"npx": "npm", "bunx": "npm", "pnpx": "npm", "uvx": "PyPI"}
-VENDOR_DOMAINS = ("anthropic.com", "openai.com", "googleapis.com", "x.ai", "cursor.sh")
+# The model providers Omarchy's own agent launcher offers, plus the agents' own hosts.
+VENDOR_DOMAINS = (
+    "anthropic.com", "openai.com", "googleapis.com", "x.ai", "grok.com", "cursor.sh", "cursor.com",
+    "githubcopilot.com", "fireworks.ai", "openrouter.ai", "deepseek.com", "minimax.io",
+    "minimaxi.com", "z.ai", "synthetic.new",
+)
 # A base URL or endpoint key is judged only when it names a model vendor or telemetry,
 # or is the generic base_url that a custom model provider uses.
 VENDOR_KEY_WORDS = (
@@ -127,6 +132,11 @@ RULE_TAGS = {
     "skill-drift": (["AST07"], SKILL_DOCS),
 }
 KINDS = tuple(f"agent-{rule}" for rule in RULE_TAGS)
+
+
+def _is_readme(path):
+    """A README is install documentation. A curl-to-shell line there is normal, not an instruction to an agent."""
+    return posixpath.basename(path).lower().startswith("readme")
 
 
 def is_ai_tool(name):
@@ -498,6 +508,9 @@ class _Scan:
     def _file(self, path, real, agent, skill_root):
         name = posixpath.basename(path)
         self._note(path)
+        if "cache" in name.lower():
+            # Provider model lists and other caches hold no settings of yours.
+            return
         if name in CREDENTIAL_NAMES:
             self._credential(path, real, agent)
         elif name.endswith(CONFIG_SUFFIXES):
@@ -650,7 +663,8 @@ class _Scan:
                     "Delete the hidden characters on that line, then read the file again.",
                     "Medium",
                 )
-            hits = [name for name, pattern in INJECTION if pattern.search(line)]
+            hits = [name for name, pattern in INJECTION
+                    if pattern.search(line) and not (name == "pipe-to-shell" and _is_readme(path))]
             if hits:
                 self._issue(
                     "agent-injection", path, number, agent, f"injection/{hits[0]}",

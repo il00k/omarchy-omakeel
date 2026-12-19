@@ -45,7 +45,14 @@ it is an AI agent or MCP server (`claude`, `codex`, `gemini`, `grok`, `opencode`
 `cursor`, or any name containing `mcp`). The port's level does not change.
 
 Vendor hosts that are not flagged: `anthropic.com`, `openai.com`, `googleapis.com`,
-`x.ai` and `cursor.sh`, plus loopback, `100.64.0.0/10` (Tailscale) and `*.ts.net`.
+`x.ai`, `grok.com`, `cursor.sh`, `cursor.com`, `githubcopilot.com`, and the model
+providers Omarchy's launcher offers (`fireworks.ai`, `openrouter.ai`, `deepseek.com`,
+`minimax.io`, `minimaxi.com`, `z.ai`, `synthetic.new`), plus loopback,
+`100.64.0.0/10` (Tailscale) and `*.ts.net`. Subdomains of each count.
+
+Two exceptions keep the noise down. Cache files (any name containing `cache`, such
+as a provider's model list) are not read. A `curl | sh` line in a `README` is
+install documentation, so only the other injection patterns apply to it.
 
 ### Why these levels
 
