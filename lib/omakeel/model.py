@@ -117,15 +117,25 @@ def is_local_path(value):
     )
 
 
+def canonical(path):
+    """path with repeated slashes and '.' segments collapsed, so '//proc' is '/proc'."""
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def in_kernel_tree(path):
+    """True under /proc, /sys or /dev. Such a path is never listed, copied or opened."""
+    path = canonical(path)
+    return any(path == tree or path.startswith(tree + "/") for tree in CLOSED_TREES)
+
+
 def is_closed_path(path):
-    """True for a path the board never opens or lists, whatever the scan says.
+    """True for a path the board never opens, whatever the scan says.
 
     Kernel and device trees, desktop launchers (xdg-open runs them) and shared
-    libraries. path must already be resolved, so '//proc' arrives as '/proc'.
+    libraries. Launchers and libraries may still be listed as evidence.
     """
     name = posixpath.basename(path).lower()
-    in_tree = any(path == tree or path.startswith(tree + "/") for tree in CLOSED_TREES)
-    return in_tree or name.endswith(".desktop") or re.search(r"\.so(\.|$)", name) is not None
+    return in_kernel_tree(path) or name.endswith(".desktop") or re.search(r"\.so(\.|$)", name) is not None
 
 
 def is_text_name(path):
@@ -151,20 +161,23 @@ def _evidence(facts, candidates, proof_lines):
     """The paths OmaKeel saw on disk, and the one best path to open.
 
     candidates come in preference order. A candidate counts only when the
-    scanner confirmed it exists (facts['fs']). openPath is the first text file,
+    scanner confirmed it exists (facts['fs']) and it is outside /proc, /sys and /dev. openPath is the first text file,
     or the first folder. A program file opens its containing folder instead.
     """
     kinds = facts.get("fs") or {}
     real = facts.get("real") or {}
     seen = []
     for path in candidates:
-        if is_local_path(path) and kinds.get(path) and path not in seen:
-            seen.append(path)
+        if not is_local_path(path) or not kinds.get(path) or path in seen:
+            continue
+        if in_kernel_tree(path) or in_kernel_tree(real.get(path, path)):
+            continue
+        seen.append(path)
     open_path = None
     open_kind = None
     for path in seen:
         target = real.get(path, path)
-        if not is_local_path(target) or target.startswith(("/proc", "/sys", "/dev")):
+        if not is_local_path(target):
             continue
         if kinds[path] == "dir":
             open_path, open_kind = target, "folder"
@@ -258,7 +271,7 @@ def _kernel_evidence(facts, status):
     lines = [f"running kernel: {status['running']}"]
     if status["newest"]:
         lines.append(f"newest installed: {status['newest']}")
-    return _evidence(facts, [status.get("dir"), facts.get("proc_version")], lines)
+    return _evidence(facts, [status.get("dir")], lines)
 
 
 def _firewall_evidence(facts, firewall):

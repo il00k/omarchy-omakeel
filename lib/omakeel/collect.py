@@ -405,7 +405,6 @@ def collect_facts(config, now, paths, deps):
         facts["kernel"] = status
     else:
         facts["kernel"] = None
-    facts["proc_version"] = os.path.join(sources.proc_dir, "version")
 
     if config["exposure"]:
         facts["firewall"] = firewall(sources)
@@ -423,7 +422,7 @@ def collect_facts(config, now, paths, deps):
 
 def _candidate_paths(facts):
     """Every path a finding might cite, so each one is checked on disk once."""
-    found = [facts.get("docker_config"), facts.get("proc_version")]
+    found = [facts.get("docker_config")]
     for files in (facts.get("files") or {}).values():
         found += files
     for files in (facts.get("loaded_paths") or {}).values():

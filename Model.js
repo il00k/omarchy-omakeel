@@ -472,10 +472,15 @@ function inProgramDir(path) {
   return false
 }
 
+// Under /proc, /sys or /dev: never listed, copied or opened. path is canonical.
+function inKernelTree(path) {
+  return /^\/(proc|sys|dev)(\/|$)/.test(path)
+}
+
 // Never opened, whatever the scanner says: kernel and device trees, desktop
 // launchers (xdg-open runs them) and shared libraries. path is canonical.
 function isClosedPath(path) {
-  if (/^\/(proc|sys|dev)(\/|$)/.test(path)) return true
+  if (inKernelTree(path)) return true
   var name = path.slice(path.lastIndexOf("/") + 1).toLowerCase()
   return /\.desktop$/.test(name) || /\.so(\.|$)/.test(name)
 }
@@ -519,12 +524,14 @@ function openTarget(evidence) {
   return null
 }
 
-// The local paths the card lists: valid ones only, a few at most.
+// The local paths the card lists and Copy path may copy: valid ones only, a
+// few at most, and never a /proc, /sys or /dev path.
 function evidencePaths(evidence) {
   var list = evidence && Array.isArray(evidence.paths) ? evidence.paths : []
   var out = []
   for (var i = 0; i < list.length && out.length < 5; i++) {
-    if (isLocalPath(list[i]) && out.indexOf(list[i]) < 0) out.push(list[i])
+    var path = canonicalPath(list[i])
+    if (path !== "" && !inKernelTree(path) && out.indexOf(path) < 0) out.push(path)
   }
   return out
 }

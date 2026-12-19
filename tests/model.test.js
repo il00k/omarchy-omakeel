@@ -623,6 +623,13 @@ test("evidencePaths keeps only valid local paths, without duplicates, at most fi
   assert.deepEqual(M.evidencePaths({}), [])
 })
 
+test("evidencePaths and copyablePath never list or copy a /proc, /sys or /dev path", () => {
+  const evidence = { openPath: "/proc/version", openKind: "file", paths: ["/proc/version", "//proc/version", "/sys/kernel", "//dev/sda", "/usr/lib/libssl.so.3"] }
+  assert.deepEqual(M.evidencePaths(evidence), ["/usr/lib/libssl.so.3"])
+  assert.equal(M.copyablePath(evidence), "/usr/lib/libssl.so.3")
+  assert.equal(M.copyablePath({ openPath: null, paths: ["/proc/version"] }), "")
+})
+
 test("proofLines splits the snippet into lines and caps it", () => {
   assert.deepEqual(M.proofLines({ proof: "ENABLED=no\nDEFAULT_INPUT_POLICY=\"DROP\"" }), ["ENABLED=no", 'DEFAULT_INPUT_POLICY="DROP"'])
   assert.deepEqual(M.proofLines({ proof: "" }), [])

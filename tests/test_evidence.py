@@ -176,9 +176,13 @@ class EvidenceShapeTests(unittest.TestCase):
 
     def test_only_folders_and_text_files_open_and_never_anything_under_proc(self):
         kernel = {"running": "6.9.2-arch1-1", "newest": "6.9.3-arch1-1", "dir": None}
-        found = run(kernel=kernel, proc_version="/proc/version", fs=ON_DISK)["kernel:reboot"]
-        self.assertIn("/proc/version", found["evidence"]["paths"])
+        found = run(kernel=kernel, fs=ON_DISK)["kernel:reboot"]
+        self.assertEqual(found["evidence"]["paths"], [])
         self.assertIsNone(found["evidence"]["openPath"])
+        for path in ("/proc/version", "//proc/version", "/sys/kernel", "//dev/sda"):
+            leaked = openssl(files={"openssl": [path]}, fs={path: "file"})
+            self.assertEqual(leaked["evidence"]["paths"], [], path)
+            self.assertIsNone(leaked["evidence"]["openPath"], path)
         launcher = openssl(files={"openssl": ["/usr/share/applications/x.desktop"]},
                            fs={"/usr/share/applications/x.desktop": "file"})
         self.assertIsNone(launcher["evidence"]["openPath"])
@@ -243,12 +247,14 @@ class FirewallEvidenceTests(unittest.TestCase):
 class KernelEvidenceTests(unittest.TestCase):
     def test_the_proof_compares_running_and_newest_kernel_and_opens_the_modules_folder(self):
         kernel = {"running": "6.9.2-arch1-1", "newest": "6.9.3-arch1-1", "dir": "/usr/lib/modules/6.9.3-arch1-1"}
-        finding = run(kernel=kernel, fs=ON_DISK, proc_version="/proc/version")["kernel:reboot"]
+        finding = run(kernel=kernel, fs=ON_DISK)["kernel:reboot"]
         self.assertEqual(finding["evidence"]["proof"].split("\n"), [
             "running kernel: 6.9.2-arch1-1", "newest installed: 6.9.3-arch1-1",
         ])
         self.assertEqual((finding["evidence"]["openPath"], finding["evidence"]["openKind"]),
                          ("/usr/lib/modules/6.9.3-arch1-1", "folder"))
+        self.assertEqual(finding["evidence"]["paths"], ["/usr/lib/modules/6.9.3-arch1-1"])
+        self.assertNotIn("/proc/version", finding["evidence"]["paths"])
         self.assertEqual(finding["fix"], "systemctl reboot")
         self.assertEqual(finding["params"], {"running": "6.9.2-arch1-1", "newest": "6.9.3-arch1-1"})
 
