@@ -171,8 +171,8 @@
 
   "fix.cve.available": "The fix is available now: your mirror has %1. Run omarchy update (or sudo pacman -Syu outside Omarchy), then restart the programs that use %2.",
   "fix.cve.partial": "Your mirror has %1, which fixes some of these CVEs. Arch has no fix yet for the rest. Run omarchy update (or sudo pacman -Syu outside Omarchy), then restart the programs that use %2.",
-  "fix.cve.pending": "Arch fixed this in %1, but it is not on your mirror yet. Run omarchy update later, or pick a faster mirror.",
-  "fix.cve.pending.behind": "Arch fixed this in %1, but it is not on your mirror yet: your mirror only has %2. Run omarchy update later, or pick a faster mirror.",
+  "fix.cve.pending": "Arch fixed this in %1, but it is not on your mirror yet. Run omarchy update (or sudo pacman -Syu outside Omarchy) later, or pick a faster mirror.",
+  "fix.cve.pending.behind": "Arch fixed this in %1, but it is not on your mirror yet: your mirror only has %2. Run omarchy update (or sudo pacman -Syu outside Omarchy) later, or pick a faster mirror.",
   "fix.cve.not-in-repos": "%1 comes from no configured repository, so a system upgrade cannot fix it. Update it from its source, such as the AUR.",
   "fix.cve.no-arch-fix": "Arch has no fixed version of %1 yet. Nothing to install today. Watch for an update.",
   "fix.cve.unchecked": "Not checked yet. Run a scan to check the Arch mirrors.",

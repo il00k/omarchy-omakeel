@@ -130,7 +130,9 @@ If `checkupdates` is not installed, the board asks you to install `pacman-contri
 
 ## The fix says "not on your mirror yet" or "comes from no configured repository"
 
-- **Not on your mirror yet:** Arch has fixed the package, but your mirror has not synced the fix. Run `omarchy update` later, or pick a faster mirror.
+- **Not on your mirror yet:** Arch has fixed the package, but your mirror has not synced the fix. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy) later, or pick a faster mirror.
+- **Fixes some of these CVEs:** your mirror has an update for some advisories, and Arch has no fix yet for the rest. Run the update now. The rest stay listed until Arch fixes them.
+- **Not checked yet:** the finding comes from a scan made before OmaKeel checked mirrors. Press **Rescan**.
 - **Comes from no configured repository:** the package is from the AUR or a local build. A system upgrade cannot fix it, so update it from its source.
 - **No Arch fix:** arch-audit lists no fixed version yet. Nothing can be installed today, so watch for an update.
 

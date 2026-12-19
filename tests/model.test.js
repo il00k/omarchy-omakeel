@@ -713,6 +713,14 @@ test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not
   assert.match(missing.guidance, /pacman-contrib/)
 })
 
+test("every upgrade guidance names omarchy update with the sudo pacman -Syu fallback, never a partial upgrade", () => {
+  for (const key of ["fix.cve.available", "fix.cve.partial", "fix.cve.pending", "fix.cve.pending.behind", "fix.cve.unverified", "fix.cve.unverified.missing"]) {
+    assert.match(en[key], /omarchy update/, key)
+    assert.match(en[key], /sudo pacman -Syu/, key)
+    assert.doesNotMatch(en[key], /pacman -S |pacman -Sy\b/, key)
+  }
+})
+
 test("fixPlan says a finding from an older scan is not checked yet, not that the mirror was unreachable", () => {
   for (const fixCheck of [undefined, null]) {
     const legacy = M.fixPlan(finding({ kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "sudo pacman -Syu", fixCheck }), t)
