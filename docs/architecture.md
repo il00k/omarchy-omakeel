@@ -63,7 +63,7 @@ node --test tests/*.test.js
 ## Bar widget (`BarWidget.qml`)
 
 - Owns the bar button, the compact `PopupCard`, the scanner queue, and the file watch.
-- The peek shows counts (urgent, warning, quiet, snoozed), last scan, drift, and at most four urgent or warning titles. Quiet findings never appear as a long list on this card. When nothing is urgent or a warning, the card says all clear and how many quiet or snoozed items sit on the board.
+- The peek shows counts (urgent, warning, quiet, snoozed), last scan, drift, and at most four urgent or warning titles, urgent first. Quiet findings never appear as a long list on this card. When nothing is urgent or a warning, the card says all clear and how many quiet or snoozed items sit on the board.
 - **Open board** closes the peek and calls `bar.shell.summon(manifest.id, "{}")`, with `omarchy-shell shell summon` as the fallback.
 - Uses Omarchy's `Commons.Color`, `Style`, `Button`, and `WidgetButton`.
 - The icon's visibility is `Model.barShown(hasAlert, popupOpen, alwaysShow)`. `alwaysShow` is the optional "Always show icon in bar" setting, declared under `barWidget.defaults` and `barWidget.schema` in `manifest.json` and read with `setting("alwaysShow", false)` from Omarchy's base `BarWidget`.
@@ -72,7 +72,7 @@ node --test tests/*.test.js
 
 - Root `Item` with `opened`, `open(payloadJson)`, and `close()`. `close()` hides the overlay and asks `shell.hide(manifest.id)`.
 - `OverlayWindow` with a `Commons.Color.menu.scrim` backdrop. Click the scrim or press Escape to dismiss.
-- Two-column master-detail layout: header (title, counts, last scan, drift, Rescan, category toggles, Close), left list (All / Urgent / Warning / Quiet / Snoozed, search, keyboard `j`/`k` and arrows), right detail (reason, reach, versions, severity, CVE links, copyable fix, snooze).
+- Two-column master-detail layout: header (title, counts, last scan, drift, Rescan, category toggles, Close), left list (All / Urgent / Warning / Quiet / Snoozed, search, keyboard `j`/`k` and arrows), right detail (reason, reach, versions, severity, CVE links, copyable fix, snooze). A reload keeps the selected finding by id, and the detail pane returns to the top when the selection changes.
 - CVE ids are validated against `^CVE-\d{4}-\d{4,}$`. Only `https://security.archlinux.org/<id>` and `https://nvd.nist.gov/vuln/detail/<id>` can open, through `Qt.openUrlExternally`. Ids listed in `finding.kev` show a CISA KEV badge.
 - Display text uses `Text.PlainText`. Strings live in `i18n/en.json`. Numbers use `Commons.I18n.formatNumber`; dates use `Qt.locale(Commons.I18n.formatLocale)`.
 
