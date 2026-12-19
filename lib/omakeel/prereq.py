@@ -34,7 +34,8 @@ def chooser(config, present):
             continue
         rows.append({
             "tool": tool,
-            "feature": feature,
+            "feature": switch,
+            "label": feature,
             "present": bool(present.get(tool)),
             "package": package,
             "command": f"sudo pacman -Syu --needed {package}",

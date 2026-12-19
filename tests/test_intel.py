@@ -170,7 +170,7 @@ class PrereqTests(HarnessCase):
     def test_a_row_names_the_feature_the_package_and_the_command_shown_never_run(self):
         self.machine.invoke("scan")
         self.assertEqual(self.rows()["checkupdates"], {
-            "tool": "checkupdates", "feature": "verified fixes", "present": False,
+            "tool": "checkupdates", "feature": "host_cves", "label": "verified fixes", "present": False,
             "package": "pacman-contrib", "command": "sudo pacman -Syu --needed pacman-contrib",
         })
 
@@ -182,7 +182,7 @@ class PrereqTests(HarnessCase):
         self.set_switches("kev_notify")
         self.machine.invoke("scan")
         self.assertEqual(
-            {row["tool"]: row["package"] for row in self.machine.document()["prereqs"] if row["feature"] == "KEV notifications"},
+            {row["tool"]: row["package"] for row in self.machine.document()["prereqs"] if row["feature"] == "kev_notify"},
             {"notify-send": "libnotify", "omarchy-notification-send": "omarchy"},
         )
 
