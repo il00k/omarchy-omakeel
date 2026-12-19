@@ -1,0 +1,250 @@
+"""End to end through main(): a scan, snoozes and switches against temp directories.
+
+Commands and kernel and firewall files are fakes. Everything OmaKeel writes goes
+to temporary XDG directories, so the real state is never touched.
+"""
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+
+import support  # noqa: F401  (sets the import path)
+from omakeel import cli, collect
+from support import FakeRun, MISSING, fixture
+
+NOW = 1_800_000_000
+FIREWALL_DOWN = "ENABLED=no\n"
+FIREWALL_DROP = 'ENABLED=yes\n'
+DEFAULT_DROP = 'DEFAULT_INPUT_POLICY="DROP"\n'
+
+
+class Machine:
+    """A throwaway machine: files for ufw, kernels and /proc, plus fake commands."""
+
+    def __init__(self, root):
+        self.root = root
+        self.env = {
+            "HOME": root,
+            "XDG_STATE_HOME": os.path.join(root, "state"),
+            "XDG_CONFIG_HOME": os.path.join(root, "config"),
+            "XDG_CACHE_HOME": os.path.join(root, "cache"),
+        }
+        self.modules = os.path.join(root, "modules")
+        self.proc = os.path.join(root, "proc")
+        os.makedirs(self.modules)
+        os.makedirs(self.proc)
+        self.ufw_conf = os.path.join(root, "ufw.conf")
+        self.ufw_default = os.path.join(root, "ufw-default")
+        self.write(self.ufw_conf, FIREWALL_DROP)
+        self.write(self.ufw_default, DEFAULT_DROP)
+        self.routes = {
+            "arch-audit --json": (0, "[]", ""),
+            "pacman -Q": (0, "", ""),
+            "pacman -Ql": (0, "", ""),
+            "ss -H": (0, "", ""),
+            "docker ps": (1, "", "Cannot connect to the Docker daemon"),
+        }
+        self.fetch_error = OSError("offline")
+
+    def write(self, path, text):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def deps(self):
+        sources = collect.Sources(
+            modules_dir=self.modules, ufw_conf=self.ufw_conf, ufw_default=self.ufw_default, proc_dir=self.proc,
+        )
+        run = FakeRun(self.routes)
+
+        def fetch(url):
+            raise self.fetch_error
+
+        return collect.Deps(run=run, fetch=fetch, sources=sources, running="6.9.2-arch1-1"), run
+
+    def invoke(self, *argv, now=NOW):
+        deps, run = self.deps()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv), env=self.env, now=now, deps=deps)
+        return code, out.getvalue(), err.getvalue()
+
+    def document(self):
+        with open(os.path.join(self.env["XDG_STATE_HOME"], "omakeel", "latest.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def path(self, *parts):
+        return os.path.join(self.env["XDG_STATE_HOME"], "omakeel", *parts)
+
+
+class CliTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.machine = Machine(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def finding_ids(self, doc=None):
+        return {f["id"] for f in (doc or self.machine.document())["findings"]}
+
+    def finding(self, finding_id, doc=None):
+        return next(f for f in (doc or self.machine.document())["findings"] if f["id"] == finding_id)
+
+
+class ScanTests(CliTestCase):
+    def test_a_first_scan_writes_latest_and_has_no_drift_yet(self):
+        code, out, _ = self.machine.invoke("scan")
+        self.assertEqual(code, 0)
+        doc = self.machine.document()
+        self.assertEqual(doc["scannedAt"], NOW)
+        self.assertIsNone(doc["summary"]["drift"])
+        self.assertFalse(os.path.exists(self.machine.path("previous.json")))
+
+    def test_a_second_scan_keeps_the_old_document_and_reports_what_changed(self):
+        self.machine.invoke("scan", now=NOW)
+        self.machine.routes["ss -H"] = (0, fixture("ss.txt"), "")
+        self.machine.invoke("scan", now=NOW + 60)
+        doc = self.machine.document()
+        self.assertIn("exposure:tcp:22", doc["drift"]["newIds"])
+        self.assertEqual(doc["summary"]["drift"]["newCount"], len(doc["drift"]["newIds"]))
+        with open(self.machine.path("previous.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["scannedAt"], NOW)
+
+    def test_scanning_an_unchanged_machine_twice_changes_nothing(self):
+        self.machine.routes["ss -H"] = (0, fixture("ss.txt"), "")
+        self.machine.invoke("scan", now=NOW)
+        first = self.finding_ids()
+        self.machine.invoke("scan", now=NOW + 60)
+        doc = self.machine.document()
+        self.assertEqual(self.finding_ids(doc), first)
+        self.assertEqual((doc["drift"]["newIds"], doc["drift"]["resolvedIds"]), ([], []))
+
+    def test_a_package_a_running_process_loads_is_urgent_after_the_scan(self):
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\nzlib 1.3-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\nzlib /usr/lib/libz.so.1\n", "")
+        pid_dir = os.path.join(self.machine.proc, "4242")
+        os.makedirs(pid_dir)
+        self.machine.write(os.path.join(pid_dir, "maps"), "7f00-7f10 r-xp 0 08:01 1 /usr/lib/libssl.so.3\n")
+        self.machine.invoke("scan")
+        self.assertEqual(self.finding("pkg:openssl")["level"], "urgent")
+        self.assertEqual(self.finding("pkg:zlib")["level"], "quiet")
+
+    def test_an_arch_audit_failure_is_a_quiet_note_and_the_scan_still_completes(self):
+        self.machine.routes["arch-audit --json"] = (1, "", "error: failed to fetch the security tracker")
+        self.machine.routes["ss -H"] = (0, fixture("ss.txt"), "")
+        code, _, _ = self.machine.invoke("scan")
+        self.assertEqual(code, 0)
+        note = self.finding("tool:arch-audit")
+        self.assertEqual((note["kind"], note["level"]), ("tool-arch-audit-failed", "quiet"))
+        self.assertIn("exposure:tcp:22", self.finding_ids())
+
+    def test_arch_audit_not_installed_gives_the_install_hint_and_keeps_other_checks(self):
+        self.machine.routes["arch-audit --json"] = MISSING
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        code, _, _ = self.machine.invoke("scan")
+        self.assertEqual(code, 0)
+        hint = self.finding("tool:arch-audit")
+        self.assertEqual(hint["fix"], "sudo pacman -S --needed arch-audit")
+        self.assertEqual(self.finding("firewall:ufw")["level"], "warning")
+
+    def test_a_kernel_upgrade_is_urgent_until_the_machine_reboots(self):
+        for version, base in (("6.9.2-arch1-1", "linux"), ("6.9.3-arch1-1", "linux")):
+            directory = os.path.join(self.machine.modules, version)
+            os.makedirs(directory)
+            self.machine.write(os.path.join(directory, "pkgbase"), base + "\n")
+        self.machine.invoke("scan")
+        reboot = self.finding("kernel:reboot")
+        self.assertEqual((reboot["level"], reboot["params"]["newest"]), ("urgent", "6.9.3-arch1-1"))
+        self.assertEqual(reboot["fix"], "systemctl reboot")
+
+    def test_a_corrupt_snooze_file_is_ignored_instead_of_breaking_the_scan(self):
+        os.makedirs(self.machine.path(""), exist_ok=True)
+        self.machine.write(self.machine.path("snoozes.json"), "{not json")
+        code, _, _ = self.machine.invoke("scan")
+        self.assertEqual(code, 0)
+
+
+class SnoozeCommandTests(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan", now=NOW)
+
+    def test_a_seven_day_snooze_quiets_the_bar_and_can_be_undone(self):
+        code, out, _ = self.machine.invoke("snooze", "firewall:ufw", "--days", "7", now=NOW + 1)
+        self.assertEqual(code, 0)
+        doc = self.machine.document()
+        self.assertTrue(self.finding("firewall:ufw", doc)["snoozed"])
+        self.assertEqual(self.finding("firewall:ufw", doc)["snoozeUntil"], NOW + 1 + 7 * 86400)
+        self.assertFalse(doc["summary"]["barVisible"])
+        self.assertEqual(doc["summary"]["snoozed"], 1)
+
+        code, _, _ = self.machine.invoke("unsnooze", "firewall:ufw", now=NOW + 2)
+        self.assertEqual(code, 0)
+        self.assertTrue(self.machine.document()["summary"]["barVisible"])
+
+    def test_a_snooze_expires_on_a_later_scan(self):
+        self.machine.invoke("snooze", "firewall:ufw", "--days", "7", now=NOW + 1)
+        self.machine.invoke("scan", now=NOW + 8 * 86400)
+        doc = self.machine.document()
+        self.assertFalse(self.finding("firewall:ufw", doc)["snoozed"])
+        self.assertTrue(doc["summary"]["barVisible"])
+
+    def test_snoozing_a_finding_that_does_not_exist_changes_nothing(self):
+        before = self.machine.document()
+        code, _, err = self.machine.invoke("snooze", "pkg:nope", "--days", "7")
+        self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+        self.assertIn("No finding named pkg:nope", err)
+        self.assertEqual(self.machine.document(), before)
+
+    def test_snoozing_before_any_scan_says_to_scan_first(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        fresh = Machine(scratch.name)
+        fresh.write(fresh.ufw_conf, FIREWALL_DOWN)
+        code, _, err = fresh.invoke("snooze", "firewall:ufw", "--days", "7")
+        self.assertEqual(code, cli.EXIT_NO_SCAN)
+        self.assertIn("omakeel-scan scan", err)
+
+    def test_the_stored_snooze_survives_a_second_scan_on_the_same_machine(self):
+        self.machine.invoke("snooze", "firewall:ufw", "--days", "30", now=NOW + 1)
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertTrue(self.finding("firewall:ufw")["snoozed"])
+
+
+class ConfigSwitchTests(CliTestCase):
+    def test_switching_exposure_off_removes_those_findings_from_the_next_scan(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan", now=NOW)
+        self.assertIn("firewall:ufw", self.finding_ids())
+
+        code, out, _ = self.machine.invoke("config", "--set", "exposure=off")
+        self.assertEqual(code, 0)
+        self.assertFalse(json.loads(out)["exposure"])
+
+        self.machine.invoke("scan", now=NOW + 60)
+        self.assertNotIn("firewall:ufw", self.finding_ids())
+        self.assertFalse(self.machine.document()["config"]["exposure"])
+
+    def test_an_unknown_switch_or_value_is_refused(self):
+        code, _, err = self.machine.invoke("config", "--set", "wifi=off")
+        self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+        self.assertIn("Unknown switch", err)
+        code, _, err = self.machine.invoke("config", "--set", "kernel=maybe")
+        self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+        self.assertIn("on or off", err)
+
+
+class StatusTests(CliTestCase):
+    def test_status_before_any_scan_says_so(self):
+        code, _, err = self.machine.invoke("status")
+        self.assertEqual(code, cli.EXIT_NO_SCAN)
+        self.assertIn("No scan yet", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

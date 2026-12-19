@@ -1,0 +1,14 @@
+udp UNCONN 0      0                                  172.17.0.1:53    0.0.0.0:*
+udp UNCONN 0      0                                  127.0.0.54:53    0.0.0.0:*
+udp UNCONN 0      0                               127.0.0.53%lo:53    0.0.0.0:*
+udp UNCONN 0      0                                     0.0.0.0:41641 0.0.0.0:*
+udp UNCONN 0      0                                 224.0.0.251:5353  0.0.0.0:* users:(("chrome",pid=10313,fd=204))
+udp UNCONN 0      0                                     0.0.0.0:5353  0.0.0.0:*
+udp UNCONN 0      0                                        [::]:41641    [::]:*
+tcp LISTEN 0      4096                 100.65.61.101%tailscale0:443   0.0.0.0:*
+tcp LISTEN 0      511                                 127.0.0.1:3773  0.0.0.0:* users:(("t3",pid=12256,fd=47))
+tcp LISTEN 0      128                                   0.0.0.0:22    0.0.0.0:*
+tcp LISTEN 0      4096                                     [::]:8080    [::]:*  users:(("docker-proxy",pid=4411,fd=7))
+tcp LISTEN 0      4096                                   0.0.0.0:8080  0.0.0.0:*  users:(("docker-proxy",pid=4409,fd=7))
+tcp LISTEN 0      4096                                      [::1]:631     [::]:*
+tcp LISTEN 0      4096                                  *:9100        *:*  users:(("node_exporter",pid=901,fd=3),("sidecar",pid=902,fd=4))
