@@ -86,8 +86,10 @@ Item {
   }
 
   function rebuildRows() {
+    // Keep the finding the user chose. An empty selectedId means a fresh
+    // open, so the reset list starts at its first row instead of the
+    // leftover first row of the previous filter.
     var keepId = root.selectedId
-    if (keepId === "" && root.selected && root.selected.id) keepId = String(root.selected.id)
     root.rows = Model.boardFindings(root.doc ? root.doc.findings : [], root.filter, root.query)
     var found = Model.indexOfFinding(root.rows, keepId)
     if (root.rows.length === 0) root.selectedIndex = 0
