@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "repoLine", "SECONDARY_ALPHA"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -435,4 +435,208 @@ test("parseDocument keeps the full finding.cves list the board links from", () =
   ])))
   assert.equal(doc.findings[0].cves.length, 24)
   assert.equal(M.cveLinks(doc.findings[0]).length, 24)
+})
+
+// ---- counts, posture, and CVE details
+
+// WCAG 2.x relative luminance and contrast, for the readability guard below.
+function luminance(hex) {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const [r, g, b] = channels.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+// Foreground composited over background at an alpha, as Qt draws it.
+function over(fg, bg, alpha) {
+  const out = [1, 3, 5].map((i) => {
+    const f = parseInt(fg.slice(i, i + 2), 16)
+    const b = parseInt(bg.slice(i, i + 2), 16)
+    return Math.round(f * alpha + b * (1 - alpha)).toString(16).padStart(2, "0")
+  })
+  return "#" + out.join("")
+}
+
+test("secondary text clears WCAG 4.5:1 on dark and light Omarchy palettes, unlike the muted token", () => {
+  const tokyoNight = { fg: "#a9b1d6", bg: "#1a1b26", muted: "#414868" }
+  const flexokiLight = { fg: "#100f0f", bg: "#fffcf0" }
+  for (const palette of [tokyoNight, flexokiLight]) {
+    const text = over(palette.fg, palette.bg, M.SECONDARY_ALPHA)
+    assert.ok(contrast(text, palette.bg) >= 4.5, `secondary text on ${palette.bg} is ${contrast(text, palette.bg).toFixed(2)}`)
+  }
+  assert.ok(contrast(tokyoNight.muted, tokyoNight.bg) < 4.5, "the muted token is the unreadable one this change removes")
+})
+
+test("filterCounts gives a live count for every board tab, and All includes snoozed rows", () => {
+  const findings = [
+    finding({ id: "a", level: "urgent" }),
+    finding({ id: "b", level: "urgent" }),
+    finding({ id: "c", level: "warning" }),
+    finding({ id: "d", level: "quiet" }),
+    finding({ id: "e", level: "urgent", snoozed: true }),
+    null,
+  ]
+  assert.deepEqual(M.filterCounts(findings), { all: 5, urgent: 2, warning: 1, quiet: 1, snoozed: 1 })
+  assert.deepEqual(M.filterCounts([]), { all: 0, urgent: 0, warning: 0, quiet: 0, snoozed: 0 })
+  for (const key of ["urgent", "warning", "quiet", "snoozed"]) {
+    assert.equal(M.filterCounts(findings)[key], M.boardFindings(findings, key, "").length, key)
+  }
+})
+
+test("postureRows shows kernel, reboot and firewall even when everything is healthy", () => {
+  const doc = document([], { posture: { kernel: { running: "6.9.3-arch1-1", newest: null }, firewall: { state: "active", policy: "DROP" } } })
+  const rows = M.postureRows(doc, t)
+  assert.deepEqual(rows.map((r) => r.key), ["kernel", "reboot", "firewall"])
+  assert.equal(rows[0].value, "6.9.3-arch1-1")
+  assert.equal(rows[1].value, en["posture.reboot.none"])
+  assert.equal(rows[2].tone, "ok")
+  assert.match(rows[2].value, /DROP/)
+})
+
+test("postureRows flags a pending reboot and an off firewall, and says not checked when a check is off", () => {
+  const pending = M.postureRows(document([], { posture: { kernel: { running: "6.9.2-arch1-1", newest: "6.9.3-arch1-1" }, firewall: { state: "inactive", policy: null } } }), t)
+  assert.equal(pending[1].tone, "urgent")
+  assert.match(pending[1].value, /6\.9\.3-arch1-1/)
+  assert.equal(pending[2].tone, "warning")
+  const off = M.postureRows(document([], { posture: { kernel: null, firewall: null } }), t)
+  assert.deepEqual(off.map((r) => r.tone), ["muted", "muted", "muted"])
+  const older = M.postureRows(document([]), t)
+  assert.equal(older[0].value, en["posture.off"])
+})
+
+test("typeText turns each known Arch advisory type into a plain sentence and falls back cleanly", () => {
+  assert.equal(M.typeText("denial of service", t), en["cve.type.denial-of-service"])
+  assert.equal(M.typeText("Arbitrary Code Execution", t), en["cve.type.arbitrary-code-execution"])
+  assert.equal(M.typeText("unknown", t), en["cve.type.unknown"])
+  assert.equal(M.typeText("", t), en["cve.type.unknown"])
+  assert.equal(M.typeText(null, t), en["cve.type.unknown"])
+  assert.equal(M.typeText("new kind of flaw", t), "Advisory type: new kind of flaw.")
+})
+
+test("cveLinks adds type, advisory, fix and description per CVE and keeps link validation", () => {
+  const links = M.cveLinks(finding({
+    cves: ["CVE-2026-1234", "CVE-2026-5678"],
+    cveDetails: [
+      { id: "CVE-2026-1234", type: "denial of service", advisory: "ASA-202601-1", fixed: "3.4.1-1", status: "Vulnerable" },
+    ],
+  }), t)
+  assert.equal(links.length, 2)
+  assert.equal(links[0].advisory, "ASA-202601-1")
+  assert.equal(links[0].fixed, "3.4.1-1")
+  assert.equal(links[0].description, en["cve.type.denial-of-service"])
+  assert.equal(links[1].type, "unknown")
+  assert.equal(links[1].advisory, "")
+  assert.equal(links[1].fixed, null)
+  assert.equal(links[1].description, en["cve.type.unknown"])
+})
+
+// ---- evidence: local paths and safe opening
+
+test("isLocalPath accepts absolute paths and refuses relative, traversal and control-character paths", () => {
+  assert.equal(M.isLocalPath("/usr/lib/libssl.so.3"), true)
+  for (const bad of ["usr/lib", "/usr/../etc/shadow", "/etc/x\n/etc/y", "/etc/a\u0000b", "", null, 7, undefined]) {
+    assert.equal(M.isLocalPath(bad), false, JSON.stringify(bad))
+  }
+})
+
+test("openTarget opens a folder or a text file, and never a program", () => {
+  assert.deepEqual(M.openTarget({ openPath: "/usr/lib", openKind: "folder" }),
+    { kind: "folder", path: "/usr/lib", url: "file:///usr/lib" })
+  assert.deepEqual(M.openTarget({ openPath: "/etc/ufw/ufw.conf", openKind: "file" }),
+    { kind: "file", path: "/etc/ufw/ufw.conf", url: "file:///etc/ufw/ufw.conf" })
+  assert.equal(M.openTarget({ openPath: "/usr/bin/sshd", openKind: "file" }), null)
+  assert.equal(M.openTarget({ openPath: "/usr/bin/sshd", openKind: "program" }), null)
+  assert.equal(M.openTarget({ openPath: "/usr/../etc", openKind: "folder" }), null)
+  assert.equal(M.openTarget({ openPath: null, openKind: null }), null)
+  assert.equal(M.openTarget(null), null)
+})
+
+test("fileUrl encodes each path segment so a name cannot change the target", () => {
+  assert.equal(M.fileUrl("/home/a b/c#d?e.conf"), "file:///home/a%20b/c%23d%3Fe.conf")
+  assert.equal(M.fileUrl("relative/path"), "")
+})
+
+test("evidencePaths keeps only valid local paths, without duplicates, at most five", () => {
+  const paths = ["/usr/bin/a", "/usr/bin/a", "../bad", "/usr/bin/b", "/usr/bin/c", "/usr/bin/d", "/usr/bin/e", "/usr/bin/f"]
+  assert.deepEqual(M.evidencePaths({ paths }), ["/usr/bin/a", "/usr/bin/b", "/usr/bin/c", "/usr/bin/d", "/usr/bin/e"])
+  assert.deepEqual(M.evidencePaths({}), [])
+})
+
+test("proofLines splits the snippet into lines and caps it", () => {
+  assert.deepEqual(M.proofLines({ proof: "ENABLED=no\nDEFAULT_INPUT_POLICY=\"DROP\"" }), ["ENABLED=no", 'DEFAULT_INPUT_POLICY="DROP"'])
+  assert.deepEqual(M.proofLines({ proof: "" }), [])
+  assert.equal(M.proofLines({ proof: "1\n2\n3\n4\n5\n6\n7\n8" }).length, 6)
+})
+
+test("copyablePath prefers the open target, then the first valid path, and is empty when neither exists", () => {
+  assert.equal(M.copyablePath({ openPath: "/usr/lib", openKind: "folder", paths: ["/usr/lib/libssl.so"] }), "/usr/lib")
+  assert.equal(M.copyablePath({ openPath: null, paths: ["/usr/bin/x"] }), "/usr/bin/x")
+  assert.equal(M.copyablePath({ openPath: null, paths: [] }), "")
+})
+
+// ---- recommended fix
+
+test("fixPlan gives every finding kind non-empty guidance, even with no command", () => {
+  const kinds = [
+    finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "no-arch-fix" } }),
+    finding({ kind: "cve-package", params: { package: "openssl" }, fixCheck: { state: "unverified" } }),
+    finding({ kind: "kernel-reboot", params: { newest: "6.9.3-arch1-1" }, fix: "systemctl reboot" }),
+    finding({ kind: "firewall-off", params: { state: "inactive" }, fix: "sudo ufw enable" }),
+    finding({ kind: "firewall-off", params: { state: "missing" }, fix: "sudo pacman -S --needed ufw && sudo ufw enable" }),
+    finding({ kind: "exposure-listener", blocked: false, params: { port: 22, last: 22 }, fix: "sudo ufw enable" }),
+    finding({ kind: "exposure-listener", blocked: true, params: { port: 22, last: 22 }, fix: null }),
+    finding({ kind: "exposure-docker", params: { port: 3001, last: 3001, containers: ["api"] }, fix: "docker port api" }),
+    finding({ kind: "tool-arch-audit-missing", fix: "sudo pacman -S --needed arch-audit" }),
+    finding({ kind: "tool-kev-stale" }),
+  ]
+  for (const f of kinds) {
+    const plan = M.fixPlan(f, t)
+    assert.ok(plan.guidance.length > 0, f.kind)
+    assert.ok(!plan.guidance.includes("%"), `${f.kind} left a placeholder: ${plan.guidance}`)
+  }
+})
+
+test("fixPlan names the verified state for a package and copies only a real command", () => {
+  const available = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fix: "sudo pacman -Syu",
+    fixCheck: { state: "available", repoVersion: "3.4.2-1" },
+  }), t)
+  assert.equal(available.command, "sudo pacman -Syu")
+  assert.match(available.guidance, /3\.4\.2-1/)
+  assert.match(available.guidance, /openssl/)
+
+  const notInRepos = M.fixPlan(finding({ kind: "cve-package", params: { package: "tool" }, fix: null, fixCheck: { state: "not-in-repos" } }), t)
+  assert.equal(notInRepos.command, "")
+  assert.match(notInRepos.guidance, /AUR/)
+})
+
+test("fixPlan for a pending fix shows the version the repos have against the one Arch lists", () => {
+  const pending = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: "3.4.1-1", fix: "sudo pacman -Syu",
+    fixCheck: { state: "pending", repoVersion: "3.4.0-1" },
+  }), t)
+  assert.match(pending.guidance, /3\.4\.1-1/)
+  assert.match(pending.guidance, /3\.4\.0-1/)
+})
+
+test("rowContext names the version, CVE count, port and state instead of the severity word", () => {
+  assert.equal(M.rowContext(finding({ kind: "cve-package", installed: "3.4.0-1", cves: ["CVE-2026-0001", "AVG-1", "CVE-2026-0002"] }), t),
+    "Installed 3.4.0-1 · CVEs: 2")
+  assert.equal(M.rowContext(finding({ kind: "kernel-reboot", params: { running: "6.9.2", newest: "6.9.3" } }), t),
+    "Running 6.9.2 · newer 6.9.3")
+  assert.equal(M.rowContext(finding({ kind: "firewall-off", params: { state: "inactive" } }), t), en["row.firewall.off"])
+  assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: ["sshd"] } }), t),
+    "TCP 0.0.0.0 · sshd")
+  assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: [] } }), t),
+    "TCP 0.0.0.0 · no process name shown")
+  assert.equal(M.rowContext(finding({ kind: "tool-kev-stale" }), t), "")
+})
+
+test("versionLine and repoLine say what is installed, fixed, and newest in the repos", () => {
+  const f = finding({ installed: "3.4.0-1", fixed: "3.4.1-1", fixCheck: { state: "available", repoVersion: "3.4.2-1" } })
+  assert.equal(M.versionLine(f, t), "Installed 3.4.0-1, fixed in 3.4.1-1")
+  assert.equal(M.repoLine(f, t), "Latest in your package database: 3.4.2-1")
+  assert.equal(M.repoLine(finding({ fixCheck: { state: "unverified", repoVersion: null } }), t), "")
 })
