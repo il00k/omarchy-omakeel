@@ -697,6 +697,23 @@ test("fixPlan tells a fix not yet on the mirror apart from a mirror it could not
   assert.match(missing.guidance, /pacman-contrib/)
 })
 
+test("fixPlan keeps the upgrade when one advisory has a fix and another does not", () => {
+  const partial = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",
+    fixCheck: { state: "partial", mirrorVersion: "3.4.1-1", fixedVersion: "3.4.1-1", reason: null },
+  }), t)
+  assert.equal(partial.command, "omarchy update")
+  assert.match(partial.guidance, /3\.4\.1-1/)
+  assert.match(partial.guidance, /some of these CVEs/)
+  assert.match(partial.guidance, /sudo pacman -Syu/)
+  assert.doesNotMatch(partial.guidance, /no fixed version of/)
+  const pending = M.fixPlan(finding({
+    kind: "cve-package", params: { package: "openssl" }, fixed: null, fix: "omarchy update",
+    fixCheck: { state: "pending", mirrorVersion: null, fixedVersion: "3.4.1-1", reason: null },
+  }), t)
+  assert.match(pending.guidance, /Arch fixed this in 3\.4\.1-1/)
+})
+
 test("rowContext names the version, CVE count, port and state instead of the severity word", () => {
   assert.equal(M.rowContext(finding({ kind: "cve-package", installed: "3.4.0-1", cves: ["CVE-2026-0001", "AVG-1", "CVE-2026-0002"] }), t),
     "Installed 3.4.0-1 · CVEs: 2")

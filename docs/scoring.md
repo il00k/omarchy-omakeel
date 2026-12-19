@@ -32,11 +32,14 @@ Each package is checked against your configured mirror with stock `checkupdates`
 
 | State | Shown when | What the board tells you |
 | --- | --- | --- |
-| `available` | Your mirror has an update at or past the advisory's fixed version | The fix is available now. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy). The command is copied, never run. |
-| `pending` | Arch lists a fix, but your mirror has no update yet, or only an older one | Fixed upstream, not on your mirror yet. Update later, or pick a faster mirror. |
+| `available` | Your mirror has an update at or past every advisory's fixed version | The fix is available now. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy). The command is copied, never run. |
+| `partial` | Your mirror's update fixes some of the package's advisories, and the rest have no fix yet | The update fixes some of these CVEs now. Run `omarchy update` (or `sudo pacman -Syu`). |
+| `pending` | Arch lists a fix for at least one advisory, but your mirror has no update yet, or only an older one | Fixed upstream, not on your mirror yet. Update later, or pick a faster mirror. |
 | `unverified` | `checkupdates` failed (for example offline) or is not installed | OmaKeel could not verify your mirror. Run the update once you are online, or install `pacman-contrib`. |
 | `not-in-repos` | No configured repository provides the package (`pacman -Qm`, for example an AUR or local build) | A system upgrade cannot fix it. Update the package from its source. |
-| `no-arch-fix` | arch-audit lists no fixed version yet | Nothing to install today. Watch for an update. |
+| `no-arch-fix` | No advisory has a fixed version outside Testing, and your mirror has no update that carries one | Nothing to install today. Watch for an update. |
+
+A package often has several advisories. One fixed advisory is enough for `partial` or `pending`, so an unfixed advisory beside it never hides the update. A fix that is still in Testing counts only when your mirror already carries it.
 
 OmaKeel never suggests a partial upgrade such as `pacman -S <pkg>` or `pacman -Sy`. Every package fix is a full upgrade.
 

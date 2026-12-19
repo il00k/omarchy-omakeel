@@ -195,39 +195,55 @@ def _evidence(facts, candidates, proof_lines):
     }
 
 
-def fix_check(advisory_fixed, mirror, foreign, package):
-    """Whether your configured mirror has the advisory's fix right now.
+def _check(state, mirror_version=None, fixed_version=None, reason=None):
+    return {"state": state, "mirrorVersion": mirror_version, "fixedVersion": fixed_version, "reason": reason}
 
-    mirror is what stock `checkupdates` reported (see collect.mirror_updates),
-    foreign the packages no repository provides. The state says what the board
-    can tell the user:
-      available      the mirror has an update at or past the fix: install it now
+
+def fix_check(fixes, mirror, foreign, package):
+    """Whether your configured mirror has the advisories' fixes right now.
+
+    fixes has one (fixed version or None, in Testing) pair per advisory on the
+    package. mirror is what stock `checkupdates` reported (see
+    collect.mirror_updates), foreign the packages no repository provides. The
+    state says what the board can tell the user:
+      available      the mirror has an update at or past every advisory's fix
+      partial        the mirror's update fixes some advisories; the rest have no fix yet
       pending        Arch lists a fix, but your mirror does not have it yet
       unverified     the mirror could not be checked (offline, or no checkupdates)
-      no-arch-fix    arch-audit lists no fixed version yet
+      no-arch-fix    no advisory has a fix outside Testing, and the mirror has none
       not-in-repos   no repository provides the package (AUR, local build)
+    fixedVersion is the fix the state is about: the newest fix the mirror has,
+    or the newest fix Arch lists for pending and unverified.
     """
     update = mirror["updates"].get(package)
-    if advisory_fixed is None:
-        return {"state": "no-arch-fix", "mirrorVersion": update, "reason": None}
+    known = [fixed for fixed, _ in fixes if fixed]
+    stable = [fixed for fixed, testing in fixes if fixed and not testing]
+    newest = (lambda versions: max(versions, key=cmp_to_key(vercmp)))
+    if not known:
+        return _check("no-arch-fix", update)
     if package in foreign:
-        return {"state": "not-in-repos", "mirrorVersion": None, "reason": None}
+        return _check("not-in-repos")
     if mirror["state"] != "ok":
-        reason = "missing" if mirror["state"] == "missing" else "failed"
-        return {"state": "unverified", "mirrorVersion": None, "reason": reason}
-    if update is not None and vercmp(update, advisory_fixed) >= 0:
-        return {"state": "available", "mirrorVersion": update, "reason": None}
-    return {"state": "pending", "mirrorVersion": update, "reason": None}
+        if not stable:
+            return _check("no-arch-fix", update)
+        return _check("unverified", None, newest(stable), "missing" if mirror["state"] == "missing" else "failed")
+    covered = [fixed for fixed in known if update is not None and vercmp(update, fixed) >= 0]
+    if covered:
+        return _check("available" if len(covered) == len(fixes) else "partial", update, newest(covered))
+    if stable:
+        return _check("pending", update, newest(stable))
+    return _check("no-arch-fix", update)
 
 
 def cve_fix(check):
     """The command for a package fix, or None when an upgrade cannot install one."""
-    return UPDATE_COMMAND if check["state"] in ("available", "pending", "unverified") else None
+    return UPDATE_COMMAND if check["state"] in ("available", "partial", "pending", "unverified") else None
 
 
-def _check_line(package, check, advisory_fixed, mirror):
+def _check_line(package, check, mirror):
     state = check["state"]
     version = check["mirrorVersion"]
+    needed = check["fixedVersion"]
     if state == "no-arch-fix":
         return "arch-audit: no fixed version yet"
     if state == "not-in-repos":
@@ -238,12 +254,14 @@ def _check_line(package, check, advisory_fixed, mirror):
         return f"checkupdates: {mirror.get('error') or 'could not reach your mirror'}"
     if state == "available":
         return f"checkupdates: {package} -> {version} on your mirror"
+    if state == "partial":
+        return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest have no fix yet"
     if version is not None:
-        return f"checkupdates: {package} -> {version} on your mirror, fix needs {advisory_fixed}"
-    return f"checkupdates: no update for {package} on your mirror yet, fix needs {advisory_fixed}"
+        return f"checkupdates: {package} -> {version} on your mirror, fix needs {needed}"
+    return f"checkupdates: no update for {package} on your mirror yet, fix needs {needed}"
 
 
-def _cve_evidence(facts, package, installed, advisories, loaded_paths, check, fixed):
+def _cve_evidence(facts, package, installed, advisories, loaded_paths, check):
     files = (facts.get("files") or {}).get(package, [])
     proof = [f"pacman -Q: {package} {installed}" if installed else f"pacman -Q: {package} is not installed"]
     seen = []
@@ -263,7 +281,7 @@ def _cve_evidence(facts, package, installed, advisories, loaded_paths, check, fi
             proof.append(f"mapped: none of your processes load this package; {hidden} processes are not visible without root")
         else:
             proof.append("mapped: no running program loads this package")
-    proof.append(_check_line(package, check, fixed, facts.get("mirror") or {}))
+    proof.append(_check_line(package, check, facts.get("mirror") or {}))
     return _evidence(facts, list(loaded_paths) + list(files), proof)
 
 
@@ -387,7 +405,7 @@ def _cve_findings(facts):
         fixable = advisory["fixed"] is not None and advisory["status"] != "Testing"
         for package in advisory["packages"]:
             group = groups.setdefault(package, {
-                "severity": "Unknown", "cves": set(), "fixed": [], "all_fixable": True,
+                "severity": "Unknown", "cves": set(), "fixed": [], "fixes": [], "all_fixable": True,
                 "advisories": [], "details": {},
             })
             if SEVERITY_RANK[advisory["severity"]] > SEVERITY_RANK[group["severity"]]:
@@ -395,6 +413,7 @@ def _cve_findings(facts):
             ids = advisory["issues"] or [advisory["name"]]
             group["cves"].update(ids)
             group["advisories"].append(advisory)
+            group["fixes"].append((advisory["fixed"], advisory["status"] == "Testing"))
             for cve in ids:
                 _remember_detail(group["details"], cve, advisory)
             if fixable:
@@ -411,7 +430,7 @@ def _cve_findings(facts):
         kev_hits = [cve for cve in cves if cve in kev_set]
         is_loaded = package in loaded
         installed_version = installed.get(package)
-        check = fix_check(fixed, mirror, foreign, package)
+        check = fix_check(group["fixes"], mirror, foreign, package)
         details = [group["details"].get(cve) or {
             "id": cve, "type": "unknown", "advisory": "", "fixed": None, "status": "Unknown",
         } for cve in cves]
@@ -440,7 +459,7 @@ def _cve_findings(facts):
             fixCheck=check,
             hiddenProcesses=0 if is_loaded else facts.get("hidden_processes") or 0,
             evidence=_cve_evidence(facts, package, installed_version, group["advisories"],
-                                   loaded_paths.get(package, []), check, fixed),
+                                   loaded_paths.get(package, []), check),
         ))
     return out
 

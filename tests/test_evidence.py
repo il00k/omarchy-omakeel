@@ -73,23 +73,23 @@ class CveDetailsTests(unittest.TestCase):
 class FixCheckTests(unittest.TestCase):
     def test_an_update_at_or_past_the_fix_on_the_mirror_is_available_now(self):
         finding = openssl(mirror={"openssl": "3.4.2-1"})
-        self.assertEqual(finding["fixCheck"], {"state": "available", "mirrorVersion": "3.4.2-1", "reason": None})
+        self.assertEqual(finding["fixCheck"], {"state": "available", "mirrorVersion": "3.4.2-1", "fixedVersion": "3.4.1-1", "reason": None})
         self.assertEqual(finding["fix"], UPDATE)
         self.assertEqual(finding["level"], "warning")
 
     def test_a_mirror_update_older_than_the_fix_is_pending(self):
         finding = openssl(mirror={"openssl": "3.4.0-2"})
-        self.assertEqual(finding["fixCheck"], {"state": "pending", "mirrorVersion": "3.4.0-2", "reason": None})
+        self.assertEqual(finding["fixCheck"], {"state": "pending", "mirrorVersion": "3.4.0-2", "fixedVersion": "3.4.1-1", "reason": None})
         self.assertEqual(finding["fix"], UPDATE)
 
     def test_no_update_on_the_mirror_means_fixed_upstream_but_not_there_yet(self):
         finding = openssl(mirror={})
-        self.assertEqual(finding["fixCheck"], {"state": "pending", "mirrorVersion": None, "reason": None})
+        self.assertEqual(finding["fixCheck"], {"state": "pending", "mirrorVersion": None, "fixedVersion": "3.4.1-1", "reason": None})
         self.assertIn("no update for openssl on your mirror yet, fix needs 3.4.1-1", finding["evidence"]["proof"])
 
     def test_an_unreachable_mirror_is_unverified_and_still_offers_the_upgrade(self):
         finding = openssl(mirror_state="failed")
-        self.assertEqual(finding["fixCheck"], {"state": "unverified", "mirrorVersion": None, "reason": "failed"})
+        self.assertEqual(finding["fixCheck"], {"state": "unverified", "mirrorVersion": None, "fixedVersion": "3.4.1-1", "reason": "failed"})
         self.assertEqual(finding["fix"], UPDATE)
         self.assertIn("checkupdates: Cannot fetch updates", finding["evidence"]["proof"])
 
@@ -106,16 +106,57 @@ class FixCheckTests(unittest.TestCase):
 
     def test_a_foreign_package_gets_no_upgrade_command(self):
         finding = openssl(mirror={"openssl": "3.4.2-1"}, foreign=["openssl"])
-        self.assertEqual(finding["fixCheck"], {"state": "not-in-repos", "mirrorVersion": None, "reason": None})
+        self.assertEqual(finding["fixCheck"], {"state": "not-in-repos", "mirrorVersion": None, "fixedVersion": None, "reason": None})
         self.assertIsNone(finding["fix"])
         self.assertEqual(finding["fixed"], "3.4.1-1")
 
     def test_an_advisory_with_no_fixed_version_says_so(self):
         unpatched = [advisory("openssl", "High", ["CVE-2026-0005"], fixed=None, name="ASA-9")]
         finding = openssl(arch_audit={"state": "ok", "advisories": unpatched, "error": ""}, mirror={"openssl": "3.4.0-2"})
-        self.assertEqual(finding["fixCheck"], {"state": "no-arch-fix", "mirrorVersion": "3.4.0-2", "reason": None})
+        self.assertEqual(finding["fixCheck"], {"state": "no-arch-fix", "mirrorVersion": "3.4.0-2", "fixedVersion": None, "reason": None})
         self.assertIsNone(finding["fix"])
         self.assertIsNone(finding["fixed"])
+
+    def partial(self, mirror=None, mirror_state="ok", status="Vulnerable"):
+        """openssl with one advisory fixed in 3.4.1-1 and one with no fix yet (or one only in Testing)."""
+        advisories = [
+            advisory("openssl", "High", ["CVE-2026-0001"], fixed="3.4.1-1", name="ASA-1"),
+            advisory("openssl", "High", ["CVE-2026-0002"], fixed="3.4.3-1" if status == "Testing" else None,
+                     status=status, name="ASA-2"),
+        ]
+        return openssl(arch_audit={"state": "ok", "advisories": advisories, "error": ""},
+                       mirror=mirror, mirror_state=mirror_state)
+
+    def test_a_mirror_update_that_fixes_one_of_two_advisories_still_says_to_upgrade(self):
+        finding = self.partial(mirror={"openssl": "3.4.1-1"})
+        self.assertEqual(finding["fixCheck"], {"state": "partial", "mirrorVersion": "3.4.1-1", "fixedVersion": "3.4.1-1", "reason": None})
+        self.assertEqual(finding["fix"], UPDATE)
+        self.assertIn("fixes some advisories", finding["evidence"]["proof"])
+        self.assertIsNone(finding["fixed"])
+
+    def test_one_fixed_advisory_beside_an_unfixed_one_is_pending_not_no_arch_fix(self):
+        for status in ("Vulnerable", "Testing"):
+            finding = self.partial(status=status)
+            self.assertEqual(finding["fixCheck"]["state"], "pending", status)
+            self.assertEqual(finding["fixCheck"]["fixedVersion"], "3.4.1-1", status)
+            self.assertEqual(finding["fix"], UPDATE, status)
+            unverified = self.partial(mirror_state="failed", status=status)
+            self.assertEqual(unverified["fixCheck"]["state"], "unverified", status)
+
+    def test_a_fix_only_in_testing_that_your_mirror_carries_is_available(self):
+        testing = [advisory("openssl", "High", ["CVE-2026-0004"], fixed="3.4.1-1", status="Testing", name="ASA-4")]
+        finding = openssl(arch_audit={"state": "ok", "advisories": testing, "error": ""}, mirror={"openssl": "3.4.1-1"})
+        self.assertEqual(finding["fixCheck"]["state"], "available")
+        self.assertEqual(finding["fix"], UPDATE)
+        waiting = openssl(arch_audit={"state": "ok", "advisories": testing, "error": ""})
+        self.assertEqual(waiting["fixCheck"]["state"], "no-arch-fix")
+        self.assertIsNone(waiting["fix"])
+
+    def test_a_partial_fix_keeps_the_level_and_the_fingerprint(self):
+        partial = self.partial(mirror={"openssl": "3.4.1-1"})
+        pending = self.partial()
+        self.assertEqual(partial["level"], pending["level"])
+        self.assertEqual(partial["fingerprint"], pending["fingerprint"])
 
     def test_the_mirror_version_is_shown_without_moving_the_fingerprint(self):
         old = openssl(mirror={"openssl": "3.4.2-1"})

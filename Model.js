@@ -566,9 +566,11 @@ function fixPlan(f, t) {
     case "cve-package":
       var pkg = typeof p.package === "string" ? p.package : ""
       var mirror = typeof check.mirrorVersion === "string" ? check.mirrorVersion : ""
+      var needed = typeof check.fixedVersion === "string" ? check.fixedVersion : (f.fixed || "")
       if (check.state === "available") guidance = fill(tr("fix.cve.available"), [mirror, pkg])
-      else if (check.state === "pending" && mirror !== "") guidance = fill(tr("fix.cve.pending.behind"), [f.fixed || "", mirror])
-      else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [f.fixed || ""])
+      else if (check.state === "partial") guidance = fill(tr("fix.cve.partial"), [mirror, pkg])
+      else if (check.state === "pending" && mirror !== "") guidance = fill(tr("fix.cve.pending.behind"), [needed, mirror])
+      else if (check.state === "pending") guidance = fill(tr("fix.cve.pending"), [needed])
       else if (check.state === "not-in-repos") guidance = fill(tr("fix.cve.not-in-repos"), [pkg])
       else if (check.state === "no-arch-fix") guidance = fill(tr("fix.cve.no-arch-fix"), [pkg])
       else guidance = tr(check.reason === "missing" ? "fix.cve.unverified.missing" : "fix.cve.unverified")

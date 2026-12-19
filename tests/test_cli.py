@@ -406,7 +406,7 @@ class EvidenceScanTests(CliTestCase):
         self.machine.routes["checkupdates --nocolor"] = (0, "openssl 3.4.0-1 -> 3.4.2-1\n", "")
         self.machine.invoke("scan")
         openssl = self.finding("pkg:openssl")
-        self.assertEqual(openssl["fixCheck"], {"state": "available", "mirrorVersion": "3.4.2-1", "reason": None})
+        self.assertEqual(openssl["fixCheck"], {"state": "available", "mirrorVersion": "3.4.2-1", "fixedVersion": "3.4.1-1", "reason": None})
         self.assertEqual(openssl["fix"], "omarchy update")
 
     def test_no_pending_update_means_the_fix_is_not_on_the_mirror_yet(self):
