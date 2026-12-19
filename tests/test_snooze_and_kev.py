@@ -25,6 +25,39 @@ def scanned(installed_fixed="3.4.1-1", severity="High", now=NOW, **overrides):
     return model.evaluate(base, None, {}, now)[0]
 
 
+def osv_advisory(fixed):
+    """An intel OSV advisory with the given fixed value: a version, "" (none listed) or None (not read)."""
+    finding = {
+        "id": "intel:osv:npm:left:GHSA-0001", "category": "intel", "kind": "osv-advisory", "severity": None,
+        "installed": "1.0.0", "fixed": fixed, "cves": [], "kev": [], "blocked": False,
+        "params": {"package": "left", "version": "1.0.0"}, "snoozed": False,
+    }
+    return dict(finding, fingerprint=model._fingerprint(finding))
+
+
+class OsvFixStateSnoozeTests(unittest.TestCase):
+    def snooze_of(self, fixed):
+        return {"intel:osv:npm:left:GHSA-0001": snooze.make(osv_advisory(fixed), 30, NOW)}
+
+    def test_an_unfixed_advisory_whose_detail_cannot_be_read_keeps_its_snooze(self):
+        records = self.snooze_of("")
+        result, _, woke = snooze.apply([osv_advisory(None)], records, NOW + DAY, ("intel:osv:",))
+        self.assertTrue(result[0]["snoozed"])
+        self.assertEqual(woke, [])
+
+    def test_an_unknown_fix_that_resolves_to_no_fix_keeps_its_snooze(self):
+        records = self.snooze_of(None)
+        result, _, woke = snooze.apply([osv_advisory("")], records, NOW + DAY, ("intel:osv:",))
+        self.assertTrue(result[0]["snoozed"])
+        self.assertEqual(woke, [])
+
+    def test_an_unfixed_advisory_that_gains_a_fixed_version_wakes_its_snooze(self):
+        records = self.snooze_of("")
+        result, _, woke = snooze.apply([osv_advisory("1.0.1")], records, NOW + DAY, ("intel:osv:",))
+        self.assertFalse(result[0]["snoozed"])
+        self.assertEqual(woke, [{"id": "intel:osv:npm:left:GHSA-0001", "reason": "fix-available"}])
+
+
 class SnoozeTests(unittest.TestCase):
     def test_a_seven_day_snooze_hides_the_finding_until_it_expires(self):
         doc = scanned(installed_fixed=None)

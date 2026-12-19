@@ -343,7 +343,9 @@ def _fingerprint(finding):
         "kind": finding["kind"],
         "severity": finding["severity"],
         "installed": finding["installed"],
-        "fixed": finding["fixed"],
+        # "" (OSV lists no fix) and None (the detail was not read) are the same
+        # state for a snooze: neither is a fix, so neither wakes it.
+        "fixed": finding["fixed"] or None,
         "cves": finding["cves"],
         "kev": finding["kev"],
         "blocked": finding["blocked"],

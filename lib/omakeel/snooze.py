@@ -59,7 +59,7 @@ def wake_reason(record, finding):
     """Why a snooze must end early for this finding, or None if it still holds."""
     if record["fingerprint"] == finding["fingerprint"]:
         return None
-    if record["fixed"] is None and finding["fixed"] is not None:
+    if not record["fixed"] and finding["fixed"]:
         return "fix-available"
     if record["severity"] != finding["severity"]:
         return "severity-changed"

@@ -134,6 +134,9 @@ Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
 `intel:stale:appimage:<file name>`.
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.
+An OSV advisory that OSV lists no fix for, or whose fix could not be read this
+scan, is the same state: it does not wake the snooze. Only a fixed version
+appearing wakes it, as `fix-available`.
 
 The `circl` object on `cveDetails` entries holds `cvss`, `summary` and
 `published`. It is present only when CIRCL answered.
