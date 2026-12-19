@@ -2,11 +2,30 @@
 const { test } = require("node:test")
 const assert = require("node:assert/strict")
 const fs = require("fs")
+const os = require("os")
 const path = require("path")
 
 const root = path.join(__dirname, "..")
-const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
-const M = new Function(source + "\nreturn { parseDocument, fill, groups, describe, reachText, wakeText, copyable, tooltip, summaryLine, driftLine, SCHEMA, QUIET_ROWS }")()
+
+// Model.js is a Qt QML `.pragma library` script with no exports, so Node cannot
+// require it as is. Copy it to a temp .cjs file with the pragma dropped and a
+// module.exports tail added, require that copy, then delete it. Model.js stays
+// untouched, so QML loads exactly what ships.
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "SCHEMA", "QUIET_ROWS"]
+
+function loadModel() {
+  const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omakeel-model-"))
+  try {
+    const file = path.resolve(dir, "Model.cjs")
+    fs.writeFileSync(file, source + `\nmodule.exports = { ${EXPORTS.join(", ")} }\n`)
+    return require(file)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const M = loadModel()
 
 const en = JSON.parse(fs.readFileSync(path.join(root, "i18n", "en.json"), "utf8"))
 const t = (key) => (Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key)
