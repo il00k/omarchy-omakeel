@@ -39,6 +39,7 @@ Item {
   property string filter: "all"
   property string query: ""
   property int selectedIndex: 0
+  property string selectedId: ""
   property var rows: []
 
   readonly property var summary: doc ? doc.summary : null
@@ -65,6 +66,7 @@ Item {
     root.query = ""
     searchField.text = ""
     root.selectedIndex = 0
+    root.selectedId = ""
     latestFile.reload()
     root.rebuildRows()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
@@ -79,31 +81,45 @@ Item {
     root.hiding = false
   }
 
+  function rememberSelection() {
+    root.selectedId = root.selected && root.selected.id ? String(root.selected.id) : ""
+  }
+
   function rebuildRows() {
+    var keepId = root.selectedId
+    if (keepId === "" && root.selected && root.selected.id) keepId = String(root.selected.id)
     root.rows = Model.boardFindings(root.doc ? root.doc.findings : [], root.filter, root.query)
+    var found = Model.indexOfFinding(root.rows, keepId)
     if (root.rows.length === 0) root.selectedIndex = 0
-    else if (root.selectedIndex >= root.rows.length) root.selectedIndex = root.rows.length - 1
-    else if (root.selectedIndex < 0) root.selectedIndex = 0
+    else if (found >= 0) root.selectedIndex = found
+    else root.selectedIndex = 0
+    root.rememberSelection()
+    if (root.selectedId !== keepId) detailFlick.contentY = 0
     Qt.callLater(function() {
       if (root.rows.length > 0) findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
     })
   }
 
+  function selectIndex(index) {
+    if (root.rows.length === 0) return
+    root.selectedIndex = Math.max(0, Math.min(index, root.rows.length - 1))
+    root.rememberSelection()
+    findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+    detailFlick.contentY = 0
+  }
+
   function selectDelta(delta) {
     if (root.rows.length === 0) return
-    root.selectedIndex = (root.selectedIndex + delta + root.rows.length) % root.rows.length
-    findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+    root.selectIndex((root.selectedIndex + delta + root.rows.length) % root.rows.length)
   }
 
   function setFilter(next) {
     root.filter = next
-    root.selectedIndex = 0
     root.rebuildRows()
   }
 
   function setQuery(next) {
     root.query = next
-    root.selectedIndex = 0
     root.rebuildRows()
   }
 
@@ -503,7 +519,7 @@ Item {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                      root.selectedIndex = row.index
+                      root.selectIndex(row.index)
                       keyCatcher.forceActiveFocus()
                     }
                   }
@@ -529,6 +545,7 @@ Item {
               contentHeight: detailColumn.implicitHeight
               boundsBehavior: Flickable.StopAtBounds
               interactive: contentHeight > height
+              onVisibleChanged: if (visible) contentY = 0
 
               Column {
                 id: detailColumn
