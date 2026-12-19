@@ -254,7 +254,7 @@ def check(targets, cache_path, now, request):
             fixed_by_id[vid] = vulns[vid]["fixed"]
             continue
         if detail_failed or fetched >= MAX_DETAILS:
-            continue  # fix status unknown this scan: the hit keeps fixed=None
+            continue
         try:
             fixed = parse_vuln(request(VULN_URL + vid, None))
         except (OSError, ValueError, http.client.HTTPException):
@@ -268,10 +268,13 @@ def check(targets, cache_path, now, request):
     # fixed: the fixed version when OSV lists one, "" when the advisory has none for
     # this package, None when the detail could not be read this scan.
     for hit in hits:
-        if hit["id"] in fixed_by_id:
+        if hit["malicious"]:
+            hit["fixed"] = None
+        elif hit["id"] in fixed_by_id:
             hit["fixed"] = fixed_by_id[hit["id"]].get(f"{hit['ecosystem']}:{hit['name']}", "")
         else:
             hit["fixed"] = None
+            complete = False
     if dirty:
         _write(cache_path, queries, vulns, now)
     return {"state": "ok", "error": "", "complete": complete, "hits": hits}
