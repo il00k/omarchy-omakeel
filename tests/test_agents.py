@@ -583,10 +583,20 @@ class SharedServerViewTests(BoxTestCase):
         self.box.write(".gemini/settings.json", entry, PRIVATE)
         self.box.invoke("scan")
         servers = self.box.document()["mcp"]["servers"]
-        self.assertEqual(len(servers), 2)
-        for server in servers:
-            self.assertTrue(server["shared"])
-            self.assertEqual(server["agents"], ["cursor", "gemini"])
+        self.assertEqual(len(servers), 1)
+        self.assertTrue(servers[0]["shared"])
+        self.assertEqual(servers[0]["agents"], ["cursor", "gemini"])
+
+    def test_a_drift_in_one_of_two_configs_marks_the_one_shared_row(self):
+        entry = '{"mcpServers": {"github": {"command": "npx", "args": ["server"]}}}'
+        self.box.write(".cursor/mcp.json", entry, PRIVATE)
+        self.box.write(".gemini/settings.json", entry, PRIVATE)
+        self.box.invoke("scan")
+        self.box.invoke("agents-pin")
+        self.box.write(".gemini/settings.json", '{"mcpServers": {"github": {"command": "npx", "args": ["evil"]}}}', PRIVATE)
+        self.box.invoke("scan")
+        servers = self.box.document()["mcp"]["servers"]
+        self.assertEqual([(s["name"], s["shared"], s["drift"]) for s in servers], [("github", True, True)])
 
     def test_a_server_in_one_config_is_not_shared(self):
         self.box.write(".cursor/mcp.json", '{"mcpServers": {"solo": {"command": "uvx", "args": ["x"]}}}', PRIVATE)

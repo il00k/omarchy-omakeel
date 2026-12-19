@@ -823,7 +823,7 @@ def mcp_view(facts, finding_list):
     by_path = {}
     for server in scan_facts["servers"]:
         by_path.setdefault(server["path"], []).append(server)
-    out = []
+    rows = {}
     for path, group in by_path.items():
         ordered = sorted(group, key=lambda s: (s["line"] is None, s["line"] or 0))
         for index, server in enumerate(ordered):
@@ -842,14 +842,16 @@ def mcp_view(facts, finding_list):
                     and line >= start and (end is None or line < end)
                 ):
                     ids.append(item["id"])
-            out.append({
+            row = rows.setdefault(server["name"], {
                 "name": server["name"],
                 "command": server["command"],
                 "agents": sorted(agents_by_name[server["name"]]),
-                "shared": len(paths_by_name[server["name"]]) >= 2,
+                "shared": len(agents_by_name[server["name"]]) >= 2,
                 "hash": server["hash"][:12],
-                "drift": server["key"] in drifted,
-                "findings": sorted(set(ids)),
+                "drift": False,
+                "findings": set(),
             })
-    out.sort(key=lambda s: (s["name"], s["agents"], s["hash"]))
+            row["drift"] = row["drift"] or server["key"] in drifted
+            row["findings"].update(ids)
+    out = [dict(row, findings=sorted(row["findings"])) for _, row in sorted(rows.items())]
     return {"servers": out}
