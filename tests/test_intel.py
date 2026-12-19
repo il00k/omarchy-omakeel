@@ -156,5 +156,49 @@ class SwitchTests(HarnessCase):
         self.assertEqual(self.machine.document()["config"]["osv"], False)
 
 
+class PrereqTests(HarnessCase):
+    def rows(self):
+        return {row["tool"]: row for row in self.machine.document()["prereqs"]}
+
+    def test_with_only_the_default_checks_the_chooser_lists_the_host_and_port_tools(self):
+        self.machine.invoke("scan")
+        self.assertEqual(sorted(self.rows()), ["arch-audit", "checkupdates", "docker", "ss"])
+
+    def test_a_row_names_the_feature_the_package_and_the_command_shown_never_run(self):
+        self.machine.invoke("scan")
+        self.assertEqual(self.rows()["checkupdates"], {
+            "tool": "checkupdates", "feature": "verified fixes", "present": False,
+            "package": "pacman-contrib", "command": "sudo pacman -Syu --needed pacman-contrib",
+        })
+
+    def test_the_firmware_and_notification_tools_appear_only_when_their_switch_is_on(self):
+        self.set_switches("firmware")
+        self.machine.invoke("scan")
+        self.assertEqual(self.rows()["fwupdmgr"]["package"], "fwupd")
+        self.assertNotIn("notify-send", self.rows())
+        self.set_switches("kev_notify")
+        self.machine.invoke("scan")
+        self.assertEqual(
+            {row["tool"]: row["package"] for row in self.machine.document()["prereqs"] if row["feature"] == "KEV notifications"},
+            {"notify-send": "libnotify", "omarchy-notification-send": "omarchy"},
+        )
+
+    def test_presence_comes_from_the_path_lookup_and_nothing_is_executed(self):
+        self.machine.invoke("scan")
+        without = self.machine.commands()
+        self.machine.tools = {name: f"/usr/bin/{name}" for name in ("arch-audit", "checkupdates", "ss", "docker")}
+        self.machine.invoke("scan")
+        self.assertTrue(self.rows()["arch-audit"]["present"])
+        self.assertTrue(self.rows()["ss"]["present"])
+        self.assertTrue(self.rows()["checkupdates"]["present"])
+        self.assertEqual(self.machine.commands(), without)
+        self.assertFalse([c for c in self.machine.commands() if c.startswith("sudo")])
+
+    def test_a_switched_off_check_leaves_its_tool_out_of_the_chooser(self):
+        self.machine.invoke("config", "--set", "host_cves=off", "--set", "exposure=off")
+        self.machine.invoke("scan")
+        self.assertEqual(self.machine.document()["prereqs"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

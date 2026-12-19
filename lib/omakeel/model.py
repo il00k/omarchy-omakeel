@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import snooze
+from . import intel, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -728,14 +728,16 @@ def posture(facts):
 
 def _document(facts, findings, drift, woke, now):
     kev = facts["kev"]
+    config = {**DEFAULT_CONFIG, **facts["config"]}
     return {
         "schema": SCHEMA,
         "scannedAt": now,
-        "config": {**DEFAULT_CONFIG, **facts["config"]},
+        "config": config,
         "kev": {"status": kev["status"], "count": len(kev["cves"]), "fetchedAt": kev["fetchedAt"]},
         "drift": drift,
         "summary": summarize(findings, drift, woke),
         "posture": posture(facts),
+        "prereqs": intel.prereqs(facts, config),
         "findings": findings,
     }
 
