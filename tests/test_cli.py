@@ -461,6 +461,38 @@ class EvidenceScanTests(CliTestCase):
         self.assertEqual(openssl["evidence"]["openKind"], "folder")
         self.assertEqual(openssl["evidence"]["openPath"], self.tmp.name)
 
+    def test_only_plain_text_files_are_text_after_resolving_symlinks(self):
+        root = self.tmp.name
+
+        def make(name, mode=0o644):
+            path = os.path.join(root, name)
+            self.machine.write(path, "x")
+            os.chmod(path, mode)
+            return path
+
+        conf, script, launcher, library = make("a.conf"), make("run.conf", 0o755), make("app.desktop"), make("libx.so.1")
+        link = os.path.join(root, "link.conf")
+        os.symlink(script, link)
+        good_link = os.path.join(root, "good.conf")
+        os.symlink(conf, good_link)
+        found, real = collect.kinds([conf, script, launcher, library, link, good_link, root, "/proc/version"])
+        self.assertEqual(found[conf], "text")
+        self.assertEqual(found[good_link], "text")
+        for path in (script, launcher, library, link):
+            self.assertEqual(found[path], "file", path)
+        self.assertEqual(found[root], "dir")
+        self.assertEqual(real[link], script)
+        self.assertNotEqual(found.get("/proc/version"), "text")
+
+    def test_processes_whose_maps_cannot_be_read_are_counted_as_hidden(self):
+        readable = os.path.join(self.machine.proc, "10")
+        hidden = os.path.join(self.machine.proc, "11")
+        os.makedirs(readable)
+        os.makedirs(os.path.join(hidden, "maps"))
+        self.machine.write(os.path.join(readable, "maps"), "")
+        _, count = collect.mapped_paths(self.machine.proc)
+        self.assertEqual(count, 1)
+
     def test_the_firewall_proof_quotes_the_config_file_exactly(self):
         self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
         self.machine.invoke("scan")

@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "barState", "coverageLine", "barHeadline"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -356,8 +356,9 @@ test("barPreview keeps only urgent and warning titles and caps the list", () => 
   assert.equal(preview.quietOnly, false)
   assert.equal(preview.total, 5)
   assert.equal(preview.highlights.length, M.BAR_PREVIEW)
-  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "u2", "u3", "w1"])
-  assert.equal(preview.extra, 1)
+  assert.equal(M.BAR_PREVIEW, 3)
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "u2", "u3"])
+  assert.equal(preview.extra, 2)
 })
 
 test("barPreview shows urgent titles before earlier warnings in scan order", () => {
@@ -368,8 +369,8 @@ test("barPreview shows urgent titles before earlier warnings in scan order", () 
     finding({ id: "w4", level: "warning" }),
     finding({ id: "u1", level: "urgent" }),
   ])
-  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "w2", "w3"])
-  assert.equal(preview.extra, 1)
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "w2"])
+  assert.equal(preview.extra, 2)
 })
 
 test("indexOfFinding finds a board row by id and returns -1 when it is gone", () => {
@@ -585,6 +586,43 @@ test("openTarget opens a folder or a text file, and never a program", () => {
   assert.equal(M.openTarget(null), null)
 })
 
+test("openTarget never hands xdg-open a /proc file, a launcher, a library or a device", () => {
+  for (const openPath of ["/proc/version", "/usr/share/applications/x.desktop", "/etc/xdg/autostart/x.desktop",
+    "/usr/lib/libssl.so.3", "/usr/lib/libz.so", "/sys/kernel/notes.txt", "/dev/sda"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "file" }), null, openPath)
+  }
+  for (const openPath of ["/proc", "/proc/1", "/sys/kernel", "/dev"]) {
+    assert.equal(M.openTarget({ openPath, openKind: "folder" }), null, openPath)
+  }
+  assert.ok(M.openTarget({ openPath: "/etc/systemd/system/x.socket", openKind: "file" }))
+})
+
+test("safeUrl never lets a file or other scheme through, so only the two trackers open in a browser", () => {
+  assert.equal(M.safeUrl("file:///etc/passwd"), "")
+  assert.equal(M.safeUrl("https://security.archlinux.org.evil/CVE-2026-1234"), "")
+})
+
+test("reachDetail says root processes were not visible instead of implying nothing loads the package", () => {
+  const hidden = M.reachDetail(finding({ kind: "cve-package", loaded: false, hiddenProcesses: 40 }), t)
+  assert.ok(hidden.some((line) => /not visible without root/.test(line)), hidden.join(" | "))
+  assert.ok(!hidden.includes(en["detail.installed"]))
+  const seen = M.reachDetail(finding({ kind: "cve-package", loaded: false, hiddenProcesses: 0 }), t)
+  assert.ok(seen.includes(en["detail.installed"]))
+  const socket = M.reachDetail(finding({ kind: "exposure-listener", params: { processes: [] } }), t)
+  assert.ok(socket.some((line) => /not visible without root/.test(line)), socket.join(" | "))
+  assert.match(en["row.noprocess"], /not visible without root/)
+})
+
+test("barHeadline is one line: the alert count, the coverage gap, or the all-clear", () => {
+  const alert = { urgent: 2, warning: 1, quiet: 4, snoozed: 0, barVisible: true }
+  assert.equal(M.barHeadline(alert, [], t), "2 urgent, 1 warning")
+  const clean = { urgent: 0, warning: 0, quiet: 0, snoozed: 0, barVisible: false }
+  const gap = [finding({ id: "g", kind: "tool-arch-audit-missing" })]
+  assert.equal(M.barHeadline(clean, gap, t), M.coverageLine(gap, t))
+  assert.equal(M.barHeadline(clean, [], t), M.quietSummary(clean, t))
+  assert.equal(M.barHeadline(null, [], t), "")
+})
+
 test("fileUrl encodes each path segment so a name cannot change the target", () => {
   assert.equal(M.fileUrl("/home/a b/c#d?e.conf"), "file:///home/a%20b/c%23d%3Fe.conf")
   assert.equal(M.fileUrl("relative/path"), "")
@@ -672,7 +710,7 @@ test("rowContext names the version, CVE count, port and state instead of the sev
   assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: ["sshd"] } }), t),
     "TCP 0.0.0.0 · sshd")
   assert.equal(M.rowContext(finding({ kind: "exposure-listener", params: { proto: "tcp", addresses: ["0.0.0.0"], processes: [] } }), t),
-    "TCP 0.0.0.0 · no process name shown")
+    "TCP 0.0.0.0 · process not visible without root")
   assert.equal(M.rowContext(finding({ kind: "tool-kev-stale" }), t), "")
 })
 

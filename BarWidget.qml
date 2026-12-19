@@ -10,8 +10,9 @@ import "Model.js" as Model
 // urgent and no warnings, unless "Always show icon in bar" is on. When a
 // check could not run (arch-audit missing or failing, KEV unavailable) it
 // shows a neutral "?" instead, so a partial scan never looks all clear. A click
-// opens a compact peek: count tiles, last scan, a few urgent or warning
-// titles, Rescan, and Open board. The full review lives in Panel.qml.
+// opens a short peek: one headline, the last scan, up to three urgent or
+// warning titles, Rescan, and Open board. Count tiles and tab counts live on
+// the board, Panel.qml.
 //
 // Once the manifest declares the panel kind, omarchy-shell summon/hide/toggle
 // for this id routes to Panel.qml. This widget therefore keeps no ShellIpc
@@ -47,7 +48,7 @@ BarWidget {
   readonly property var summary: doc ? doc.summary : null
   readonly property string barState: Model.barState(summary, doc ? doc.findings : [])
   readonly property bool hasAlert: barState === "alert"
-  readonly property string coverageLine: Model.coverageLine(doc ? doc.findings : [], strings.t)
+  readonly property string headline: Model.barHeadline(summary, doc ? doc.findings : [], strings.t)
   readonly property var preview: Model.barPreview(doc ? doc.findings : [])
 
   // Hidden while nothing is urgent or a warning, except while its card is open
@@ -167,40 +168,6 @@ BarWidget {
     color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
   }
 
-  // A severity-tinted count: a bold number over its label, on a faint tinted surface.
-  component CountTile: BorderSurface {
-    id: tile
-    property string label: ""
-    property int tally: 0
-    property color tint: Commons.Color.muted
-
-    color: Qt.rgba(tile.tint.r, tile.tint.g, tile.tint.b, 0.12)
-    borderSpec: Border.flat(Qt.rgba(tile.tint.r, tile.tint.g, tile.tint.b, 0.45), Math.max(1, Style.space(1)))
-    radius: Style.cornerRadius
-    padding: Style.space(8)
-    height: tileColumn.implicitHeight + tile.contentTopInset + tile.contentBottomInset
-
-    Column {
-      id: tileColumn
-      x: tile.contentLeftInset
-      y: tile.contentTopInset
-      width: tile.width - tile.contentLeftInset - tile.contentRightInset
-      spacing: Style.space(2)
-
-      Label {
-        width: parent.width
-        text: Commons.I18n.formatNumber(tile.tally)
-        font.pixelSize: Style.font.heading
-        font.bold: true
-      }
-      Caption {
-        width: parent.width
-        text: tile.label
-        elide: Text.ElideRight
-      }
-    }
-  }
-
   component PreviewRow: Item {
     id: row
     required property var finding
@@ -253,42 +220,17 @@ BarWidget {
         font.bold: true
       }
 
-      Row {
-        id: tileRow
+      Label {
         width: parent.width
-        spacing: Style.space(6)
-        visible: root.summary !== null
-
-        CountTile {
-          width: (tileRow.width - tileRow.spacing * 2) / 3
-          label: strings.t("section.urgent")
-          tally: root.summary ? root.summary.urgent : 0
-          tint: Commons.Color.urgent
-        }
-        CountTile {
-          width: (tileRow.width - tileRow.spacing * 2) / 3
-          label: strings.t("section.warning")
-          tally: root.summary ? root.summary.warning : 0
-          tint: Commons.Color.warning
-        }
-        CountTile {
-          width: (tileRow.width - tileRow.spacing * 2) / 3
-          label: strings.t("section.quiet")
-          tally: root.summary ? root.summary.quiet : 0
-          tint: Commons.Color.muted
-        }
+        visible: text !== ""
+        text: root.headline
+        font.bold: root.hasAlert
       }
 
       Caption {
         width: parent.width
         visible: root.doc !== null
         text: root.doc ? strings.t("scanned").arg(root.scannedText(root.doc.scannedAt)) : ""
-      }
-
-      Caption {
-        width: parent.width
-        visible: text !== ""
-        text: root.summary && root.summary.drift ? Model.driftLine(root.summary.drift, strings.t) : ""
       }
 
       Caption {
@@ -308,18 +250,6 @@ BarWidget {
         width: parent.width
         visible: root.doc === null
         text: strings.t("never")
-      }
-
-      Caption {
-        width: parent.width
-        visible: root.doc !== null && root.preview.quietOnly && root.coverageLine === ""
-        text: Model.quietSummary(root.summary, strings.t)
-      }
-
-      Label {
-        width: parent.width
-        visible: root.coverageLine !== ""
-        text: root.coverageLine
       }
 
       Divider { width: parent.width; visible: root.preview.highlights.length > 0 }

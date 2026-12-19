@@ -21,7 +21,7 @@ Source: [arch-audit](https://gitlab.archlinux.org/archlinux/arch-audit) for inst
 | Fix available, severity High or Critical | **Warning** |
 | Anything else (no fix yet, or low/medium severity) | **Quiet** |
 
-- "Loaded" means a readable running process executes or maps a file the package owns (file list from `pacman -Ql`, process files from `/proc/<pid>/exe` and `/proc/<pid>/maps`). Processes owned by other users are not visible, so a package used only by them is not marked loaded.
+- "Loaded" means a readable running process executes or maps a file the package owns (file list from `pacman -Ql`, process files from `/proc/<pid>/exe` and `/proc/<pid>/maps`). Processes owned by root or other users are not visible, so a package used only by them is not marked loaded. The board says how many processes it could not see, as "not visible without root", rather than claiming nothing loads the package. The level stays the same.
 - KEV matches are exact CVE ids. The KEV feed is cached for 24 hours. If the fetch fails, OmaKeel uses the last cached copy and shows a quiet "saved copy" notice. With no cache at all, it shows a quiet "not available" notice. Either way, every other check still runs.
 
 ### Verified fixes

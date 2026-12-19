@@ -15,9 +15,9 @@ OPENSSL = [advisory("openssl", "High", ["CVE-2026-0001"], fixed="3.4.1-1", name=
 ON_DISK = {
     "/usr/lib/libssl.so.3": "file", "/usr/lib": "dir",
     "/usr/bin/sshd": "file", "/usr/bin": "dir",
-    "/etc/ufw/ufw.conf": "file", "/etc/default/ufw": "file", "/etc/ufw": "dir", "/etc": "dir",
-    "/etc/docker/daemon.json": "file",
-    "/usr/lib/modules/6.9.3-arch1-1": "dir", "/proc/version": "file",
+    "/etc/ufw/ufw.conf": "text", "/etc/default/ufw": "text", "/etc/ufw": "dir", "/etc": "dir",
+    "/etc/docker/daemon.json": "text",
+    "/usr/lib/modules/6.9.3-arch1-1": "dir", "/proc/version": "file", "/proc": "dir",
 }
 
 
@@ -173,6 +173,28 @@ class EvidenceShapeTests(unittest.TestCase):
         self.assertEqual(program["evidence"]["paths"], ["/usr/lib/libssl.so.3"])
         ufw = run(firewall={"state": "inactive", "policy": None, "confPath": "/etc/ufw/ufw.conf", "defaultPath": "/etc/default/ufw"}, fs=ON_DISK)
         self.assertEqual((ufw["firewall:ufw"]["evidence"]["openPath"], ufw["firewall:ufw"]["evidence"]["openKind"]), ("/etc/ufw/ufw.conf", "file"))
+
+    def test_only_folders_and_text_files_open_and_never_anything_under_proc(self):
+        kernel = {"running": "6.9.2-arch1-1", "newest": "6.9.3-arch1-1", "dir": None}
+        found = run(kernel=kernel, proc_version="/proc/version", fs=ON_DISK)["kernel:reboot"]
+        self.assertIn("/proc/version", found["evidence"]["paths"])
+        self.assertIsNone(found["evidence"]["openPath"])
+        launcher = openssl(files={"openssl": ["/usr/share/applications/x.desktop"]},
+                           fs={"/usr/share/applications/x.desktop": "file"})
+        self.assertIsNone(launcher["evidence"]["openPath"])
+
+    def test_a_symlink_opens_its_resolved_target(self):
+        finding = run(firewall={"state": "inactive", "policy": None, "confPath": "/etc/ufw/ufw.conf", "defaultPath": None},
+                      fs={"/etc/ufw/ufw.conf": "text", "/srv/cfg": "dir"}, real={"/etc/ufw/ufw.conf": "/srv/cfg/ufw.conf"})
+        self.assertEqual((finding["firewall:ufw"]["evidence"]["openPath"], finding["firewall:ufw"]["evidence"]["openKind"]),
+                         ("/srv/cfg/ufw.conf", "file"))
+
+    def test_an_unloaded_package_says_root_processes_were_not_visible(self):
+        finding = openssl(fs=ON_DISK, hidden_processes=12)
+        self.assertEqual(finding["hiddenProcesses"], 12)
+        self.assertIn("12 processes are not visible without root", finding["evidence"]["proof"])
+        self.assertEqual(openssl(loaded=["openssl"], hidden_processes=12)["hiddenProcesses"], 0)
+        self.assertEqual(openssl(fs=ON_DISK)["fingerprint"], finding["fingerprint"])
 
     def test_the_proof_for_a_loaded_package_names_version_advisory_and_mapping(self):
         finding = openssl(

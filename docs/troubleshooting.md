@@ -69,7 +69,11 @@ OmaKeel could not fetch the KEV feed and has no saved copy. Package findings sti
 
 The port check needs `ss` (`iproute2`). If it is missing or fails, the board shows "Listening ports could not be listed".
 
-The check also sees only what your user can read. Processes owned by root may show a port without a process name, but the port itself is still listed.
+The check also sees only what your user can read. A port owned by a root process shows "process not visible without root", but the port itself is still listed.
+
+## "Not visible without root"
+
+OmaKeel runs as your user and never uses `sudo`, so it cannot read the memory maps of root daemons or other users' processes. When a vulnerable package is not loaded by any process you can see, the board says how many processes it could not see instead of saying nothing uses the package. Treat it as possibly in use.
 
 ## The firewall shows "could not be read"
 
@@ -132,7 +136,7 @@ If `checkupdates` is not installed, the board asks you to install `pacman-contri
 
 ## The Open file or Open folder button is missing
 
-OmaKeel opens only a folder, or a text file such as a `.conf`, `.json` or anything under `/etc/`. A program is never opened. When the finding has a location but no button, the card lists the path, and **Copy path** copies it. When nothing is recorded, the card says "No local file or folder to open."
+OmaKeel opens only an existing folder, or a regular text or config file that nobody can execute, such as a `.conf`, a `.json`, or a config file under `/etc/`. It judges the file after resolving symlinks and opens the resolved path. It never opens a program, a `.so` library, a `.desktop` launcher, or anything under `/proc`, `/sys`, or `/dev`. A program or library opens its folder instead. When the finding has a location but no button, the card lists the path, and **Copy path** copies it. When nothing is recorded, the card says "No local file or folder to open."
 
 ## Proof says "No local proof was recorded"
 

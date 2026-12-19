@@ -11,7 +11,7 @@ var MAX_INPUT = 16 * 1024 * 1024
 // through boardFindings(); this cap is only for the older grouped view.
 var QUIET_ROWS = 50
 // The bar popover shows this many urgent/warning titles, then a count of the rest.
-var BAR_PREVIEW = 4
+var BAR_PREVIEW = 3
 var LEVELS = ["urgent", "warning", "quiet"]
 var BOARD_FILTERS = ["all", "urgent", "warning", "quiet", "snoozed"]
 var CVE_ID = /^CVE-\d{4}-\d{4,}$/
@@ -199,6 +199,16 @@ function barState(summary, findings) {
   return coverageGaps(findings).length > 0 ? "unknown" : "clear"
 }
 
+// The bar card's one headline: the alert count, else what could not be
+// checked, else the all-clear. "" before the first scan.
+function barHeadline(summary, findings, t) {
+  if (!summary) return ""
+  var state = barState(summary, findings)
+  if (state === "alert") return fill(t("bar.headline"), [summary.urgent, summary.warning])
+  if (state === "unknown") return coverageLine(findings, t)
+  return quietSummary(summary, t)
+}
+
 // One line naming the checks that could not run, or "" when all of them ran.
 function coverageLine(findings, t) {
   var parts = coverageGaps(findings).map(function (f) { return t(COVERAGE_GAPS[f.kind]) })
@@ -370,13 +380,17 @@ function reachDetail(finding, t) {
   var reach = reachText(finding, t)
   if (reach !== "") lines.push(reach)
   if (finding && finding.kind === "cve-package") {
-    lines.push(t(finding.loaded ? "detail.loaded" : "detail.installed"))
+    if (finding.loaded) lines.push(t("detail.loaded"))
+    else if (finding.hiddenProcesses > 0) lines.push(fill(t("detail.installed.hidden"), [finding.hiddenProcesses]))
+    else lines.push(t("detail.installed"))
   }
   if (Array.isArray(p.addresses) && p.addresses.length > 0) {
     lines.push(fill(t("detail.addresses"), [p.addresses.join(", ")]))
   }
   if (Array.isArray(p.processes) && p.processes.length > 0) {
     lines.push(fill(t("detail.processes"), [p.processes.join(", ")]))
+  } else if (finding && finding.kind === "exposure-listener") {
+    lines.push(t("detail.processes.hidden"))
   }
   if (Array.isArray(p.containers) && p.containers.length > 0) {
     lines.push(fill(t("detail.containers"), [p.containers.join(", ")]))
@@ -473,10 +487,20 @@ function isLocalPath(value) {
   return value.split("/").indexOf("..") < 0
 }
 
+// Never opened, whatever the scanner says: kernel and device trees, desktop
+// launchers (xdg-open runs them) and shared libraries.
+function isClosedPath(path) {
+  if (/^\/(proc|sys|dev)(\/|$)/.test(path)) return true
+  var name = path.slice(path.lastIndexOf("/") + 1).toLowerCase()
+  return /\.desktop$/.test(name) || /\.so(\.|$)/.test(name)
+}
+
 // True for a config or text file. A program is never a text file, so the
-// board never opens one.
+// board never opens one. The scanner also checked the file is regular and
+// not executable after resolving symlinks (collect.kinds).
 function isTextPath(path) {
-  if (path === "/proc/version" || path.indexOf("/etc/") === 0) return true
+  if (isClosedPath(path)) return false
+  if (path.indexOf("/etc/") === 0) return true
   var lower = path.toLowerCase()
   for (var i = 0; i < TEXT_SUFFIXES.length; i++) {
     var suffix = TEXT_SUFFIXES[i]
@@ -499,7 +523,7 @@ function fileUrl(path) {
 // What the Open button may do: a folder, or a text file. Anything else (a
 // program, an unknown kind, a traversal path) gives null and no button.
 function openTarget(evidence) {
-  if (!evidence || !isLocalPath(evidence.openPath)) return null
+  if (!evidence || !isLocalPath(evidence.openPath) || isClosedPath(evidence.openPath)) return null
   var url = fileUrl(evidence.openPath)
   if (url === "") return null
   if (evidence.openKind === "folder") return { kind: "folder", path: evidence.openPath, url: url }

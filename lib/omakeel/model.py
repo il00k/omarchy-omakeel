@@ -15,6 +15,7 @@ import hashlib
 import ipaddress
 import json
 import posixpath
+import re
 from functools import cmp_to_key
 
 from . import snooze
@@ -115,11 +116,15 @@ def is_local_path(value):
     )
 
 
-def is_text_path(path):
-    """True for config and text files a text editor can show. Programs never qualify."""
-    if path == "/proc/version":
-        return True
-    return path.startswith("/etc/") or path.lower().endswith(TEXT_SUFFIXES)
+def is_text_name(path):
+    """True for a config or text file name. Libraries, launchers and /proc never qualify.
+
+    The scanner also requires a regular, non-executable file (collect.kinds).
+    """
+    name = posixpath.basename(path).lower()
+    if path.startswith(("/proc/", "/sys/", "/dev/")) or name.endswith(".desktop") or re.search(r"\.so(\.|$)", name):
+        return False
+    return path.startswith("/etc/") or name.endswith(TEXT_SUFFIXES)
 
 
 def empty_evidence():
@@ -139,6 +144,7 @@ def _evidence(facts, candidates, proof_lines):
     or the first folder. A program file opens its containing folder instead.
     """
     kinds = facts.get("fs") or {}
+    real = facts.get("real") or {}
     seen = []
     for path in candidates:
         if is_local_path(path) and kinds.get(path) and path not in seen:
@@ -146,12 +152,15 @@ def _evidence(facts, candidates, proof_lines):
     open_path = None
     open_kind = None
     for path in seen:
+        target = real.get(path, path)
+        if not is_local_path(target) or target.startswith(("/proc", "/sys", "/dev")):
+            continue
         if kinds[path] == "dir":
-            open_path, open_kind = path, "folder"
-        elif is_text_path(path):
-            open_path, open_kind = path, "file"
-        elif kinds.get(posixpath.dirname(path)) == "dir":
-            open_path, open_kind = posixpath.dirname(path), "folder"
+            open_path, open_kind = target, "folder"
+        elif kinds[path] == "text":
+            open_path, open_kind = target, "file"
+        elif kinds.get(posixpath.dirname(target)) == "dir":
+            open_path, open_kind = posixpath.dirname(target), "folder"
         if open_path is not None:
             break
     return {
@@ -225,7 +234,11 @@ def _cve_evidence(facts, package, installed, advisories, loaded_paths, check, fi
     if loaded_paths:
         proof += [f"mapped: {path}" for path in loaded_paths[:2]]
     else:
-        proof.append("mapped: no running program loads this package")
+        hidden = facts.get("hidden_processes") or 0
+        if hidden:
+            proof.append(f"mapped: none of your processes load this package; {hidden} processes are not visible without root")
+        else:
+            proof.append("mapped: no running program loads this package")
     proof.append(_check_line(package, check, fixed, facts.get("mirror") or {}))
     return _evidence(facts, list(loaded_paths) + list(files), proof)
 
@@ -401,6 +414,7 @@ def _cve_findings(facts):
             fixable=fixed is not None,
             cveDetails=details,
             fixCheck=check,
+            hiddenProcesses=0 if is_loaded else facts.get("hidden_processes") or 0,
             evidence=_cve_evidence(facts, package, installed_version, group["advisories"],
                                    loaded_paths.get(package, []), check, fixed),
         ))

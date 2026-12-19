@@ -8,6 +8,7 @@ commands become facts that say so, so the rest of the scan still runs.
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import urllib.request
 from dataclasses import dataclass, field
@@ -144,12 +145,18 @@ def foreign_packages(run):
 
 
 def mapped_paths(proc_dir):
-    """Every file a readable process runs or maps. Other users' processes are skipped."""
+    """Every file a readable process runs or maps, and how many processes hid their maps.
+
+    A normal user cannot read the maps of root daemons or other users'
+    processes. The count says how much of the machine the loaded check could
+    not see, so the board never reads "not loaded" as "nothing uses it".
+    """
     paths = set()
+    hidden = 0
     try:
         entries = os.listdir(proc_dir)
     except OSError:
-        return paths
+        return paths, hidden
     for entry in entries:
         if not entry.isdigit():
             continue
@@ -164,9 +171,11 @@ def mapped_paths(proc_dir):
                     path = parse.parse_maps_path(line)
                     if path:
                         paths.add(path)
-        except OSError:
+        except FileNotFoundError:
             pass
-    return paths
+        except OSError:
+            hidden += 1
+    return paths, hidden
 
 
 def owned_files(run, names):
@@ -180,9 +189,8 @@ def owned_files(run, names):
     return parse.parse_pacman_ql(out)
 
 
-def loaded_paths(owned, proc_dir):
+def loaded_paths(owned, mapped):
     """{package: [paths]} for each package whose file a running process maps or runs."""
-    mapped = mapped_paths(proc_dir)
     out = {}
     for name, files in owned.items():
         hits = sorted(path for path in files if path in mapped)
@@ -206,25 +214,37 @@ def preferred_files(paths):
 
 
 def kinds(paths):
-    """{path: 'file' or 'dir'} for each path that exists, plus the folder of each file.
+    """What each existing path is, judged by its resolved target, and where symlinks lead.
 
-    The folder of a file is included, so the board can open it when the file is a program.
+    Returns ({path: 'dir', 'text' or 'file'}, {path: resolved path}). 'text' is
+    a regular file nobody can execute, with a config or text name; only it and
+    'dir' may be opened. Programs, libraries, launchers and /proc files are
+    'file'. The folder of each file is added, so a program opens its folder.
     """
     found = {}
+    real = {}
     for path in paths:
         if not path or not path.startswith("/"):
             continue
         try:
-            if os.path.isdir(path):
-                found[path] = "dir"
-            elif os.path.isfile(path):
-                found[path] = "file"
-                folder = os.path.dirname(path)
-                if os.path.isdir(folder):
-                    found[folder] = "dir"
+            target = os.path.realpath(path)
+            info = os.stat(target)
         except OSError:
             continue
-    return found
+        if stat.S_ISDIR(info.st_mode):
+            kind = "dir"
+        elif stat.S_ISREG(info.st_mode):
+            text = model.is_text_name(target) and not info.st_mode & 0o111
+            kind = "text" if text else "file"
+        else:
+            continue
+        found[path] = kind
+        if target != path:
+            real[path] = target
+        folder = os.path.dirname(target)
+        if kind != "dir" and os.path.isdir(folder):
+            found.setdefault(folder, "dir")
+    return found, real
 
 
 def listeners(run, proc_dir):
@@ -337,7 +357,8 @@ def collect_facts(config, now, paths, deps):
         owned = owned_files(deps.run, names)
         facts["arch_audit"] = audit
         facts["installed"] = installed_versions(deps.run, names)
-        facts["loaded_paths"] = loaded_paths(owned, sources.proc_dir)
+        mapped, facts["hidden_processes"] = mapped_paths(sources.proc_dir)
+        facts["loaded_paths"] = loaded_paths(owned, mapped)
         facts["loaded"] = sorted(facts["loaded_paths"])
         facts["files"] = {name: preferred_files(owned.get(name, [])) for name in names}
         fixable = any(advisory["fixed"] for advisory in audit["advisories"])
@@ -372,7 +393,7 @@ def collect_facts(config, now, paths, deps):
         facts["docker"] = None
     facts["docker_config"] = sources.docker_daemon
 
-    facts["fs"] = kinds(_candidate_paths(facts))
+    facts["fs"], facts["real"] = kinds(_candidate_paths(facts))
     return facts
 
 

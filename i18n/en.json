@@ -13,6 +13,7 @@
   "bar.quiet.snoozed": "All clear. %1 quiet and %2 snoozed items on the board.",
   "bar.more": "%1 more on the board",
   "bar.open": "Open board",
+  "bar.headline": "%1 urgent, %2 warning",
   "bar.unknown.tooltip": "Some checks could not run, so OmaKeel cannot say this machine is clear. Click for details.",
   "coverage.line": "Not checked: %1. This is not an all-clear.",
   "coverage.arch-audit-missing": "packages (arch-audit is not installed)",
@@ -61,6 +62,8 @@
 
   "detail.loaded": "A running program loads this package.",
   "detail.installed": "The package is installed and not loaded by a running program.",
+  "detail.installed.hidden": "None of your processes load this package. %1 processes, such as root daemons, are not visible without root, so OmaKeel cannot rule them out.",
+  "detail.processes.hidden": "The process behind this port is not visible without root.",
   "detail.addresses": "Listening on %1",
   "detail.processes": "Processes: %1",
   "detail.containers": "Containers: %1",
@@ -147,7 +150,7 @@
   "row.firewall.off": "ufw is off",
   "row.firewall.missing": "ufw is not installed",
   "row.listener": "%1 · %2",
-  "row.noprocess": "no process name shown",
+  "row.noprocess": "process not visible without root",
   "row.docker": "Published by %1",
   "row.docker.noname": "Docker",
 
