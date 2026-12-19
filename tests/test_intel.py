@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import circl, cli, collect, firmware, kev, model, osv, parse, web
+from omakeel import circl, cli, collect, firmware, kev, model, osv, parse, stale, web
 from support import FakeRun
 
 NOW = 1_800_000_000
@@ -698,6 +698,117 @@ class FirmwareScanTests(HarnessCase):
         self.machine.invoke("scan", now=NOW + 2)
         with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
             self.assertNotIn(finding_id, json.load(handle)["snoozes"])
+
+
+def desktop(name="App", exec_line=None, extra=""):
+    lines = ["[Desktop Entry]", "Type=Application", f"Name={name}"]
+    if exec_line is not None:
+        lines.append(f"Exec={exec_line}")
+    return "\n".join(lines + ([extra] if extra else [])) + "\n"
+
+
+class StaleParseTests(unittest.TestCase):
+    def test_only_the_desktop_entry_group_is_read(self):
+        text = "[Desktop Action New]\nExec=/bad\n[Desktop Entry]\nName=Real\nExec=/usr/bin/real %U\n"
+        keys = stale.read_entry(text)
+        self.assertEqual((keys["Name"], keys["Exec"]), ("Real", "/usr/bin/real %U"))
+
+    def test_the_program_is_read_with_field_codes_dropped_and_env_skipped(self):
+        self.assertEqual(stale.exec_program("/usr/bin/app --file=%f %U"), "/usr/bin/app")
+        self.assertEqual(stale.exec_program("env FOO=1 BAR=2 gone-prog --x"), "gone-prog")
+        self.assertEqual(stale.exec_program("100%% tool"), "100%")
+        self.assertIsNone(stale.exec_program('"unbalanced quote'))
+        self.assertIsNone(stale.exec_program("%u"))
+
+
+class StaleScanTests(HarnessCase):
+    def setUp(self):
+        super().setUp()
+        self.real = os.path.join(self.tmp.name, "bin", "present-app")
+        self.machine.write(self.real, "#!/bin/sh\n")
+        os.chmod(self.real, 0o755)
+        self.machine.tools = {"present-cmd": "/usr/bin/present-cmd"}
+        self.set_switches("stale_apps")
+
+    def launcher(self, name, text):
+        self.machine.write(os.path.join(self.machine.apps, name), text)
+
+    def stale_ids(self):
+        return {f["id"] for f in self.machine.document()["findings"] if f["kind"] == "stale-app"}
+
+    def test_a_launcher_whose_program_is_gone_is_a_quiet_stale_app(self):
+        self.launcher("gone.desktop", desktop("Old Tool", "/opt/nowhere/old-tool --flag %f"))
+        self.machine.invoke("scan")
+        finding = self.finding("intel:stale:launcher:gone.desktop")
+        self.assertEqual((finding["kind"], finding["level"], finding["category"]), ("stale-app", "quiet", "apps"))
+        self.assertEqual(finding["params"], {"name": "Old Tool", "program": "old-tool"})
+        self.assertEqual((finding["evidence"]["openPath"], finding["evidence"]["openKind"]), (self.machine.apps, "folder"))
+
+    def test_programs_that_exist_or_are_on_path_are_not_stale(self):
+        self.launcher("ok-abs.desktop", desktop("Fine", self.real + " %U"))
+        self.launcher("ok-path.desktop", desktop("Fine too", "present-cmd"))
+        self.machine.invoke("scan")
+        self.assertEqual(self.stale_ids(), set())
+
+    def test_relative_paths_hidden_and_nodisplay_launchers_and_bad_entries_are_left_alone(self):
+        self.launcher("hidden.desktop", desktop("H", "/opt/nowhere/h", extra="Hidden=true"))
+        self.launcher("nodisplay.desktop", desktop("N", "/opt/nowhere/n", extra="NoDisplay=true"))
+        self.launcher("relative.desktop", desktop("R", "./local/thing"))
+        self.launcher("noexec.desktop", "[Desktop Entry]\nName=No exec\n")
+        self.launcher("broken.desktop", desktop("B", '"unterminated'))
+        self.machine.invoke("scan")
+        self.assertEqual(self.stale_ids(), set())
+
+    def test_an_env_wrapper_is_judged_by_the_program_it_starts(self):
+        self.launcher("wrapped.desktop", desktop("Wrapped", "env MODE=x gone-prog"))
+        self.machine.invoke("scan")
+        self.assertEqual(self.finding("intel:stale:launcher:wrapped.desktop")["params"]["program"], "gone-prog")
+
+    def test_an_old_appimage_is_listed_and_a_recent_one_is_not(self):
+        old = os.path.join(self.machine.home, "Applications", "Old-1.0.AppImage")
+        fresh = os.path.join(self.machine.home, ".local", "bin", "Fresh.AppImage")
+        self.machine.write(old, "x")
+        self.machine.write(fresh, "x")
+        os.utime(old, (NOW - 400 * DAY, NOW - 400 * DAY))
+        os.utime(fresh, (NOW - 10 * DAY, NOW - 10 * DAY))
+        self.machine.invoke("scan", now=NOW)
+        finding = self.finding("intel:stale:appimage:Old-1.0.AppImage")
+        self.assertEqual((finding["kind"], finding["level"]), ("stale-app", "quiet"))
+        self.assertEqual(finding["params"], {"name": "Old-1.0", "kind": "appimage", "age_days": 400})
+        self.assertNotIn("intel:stale:appimage:Fresh.AppImage", self.ids())
+
+    def test_no_program_is_run_and_no_appimage_is_executed(self):
+        self.launcher("gone.desktop", desktop("Gone", "/opt/nowhere/gone-prog"))
+        self.machine.invoke("scan")
+        self.assertFalse([c for c in self.machine.commands() if "gone-prog" in c or "nowhere" in c])
+
+    def stored_snoozes(self):
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            return set(json.load(handle)["snoozes"])
+
+    def test_more_than_fifty_entries_are_cut_to_fifty_and_a_partial_check_keeps_its_snoozes(self):
+        for n in range(55):
+            self.launcher(f"gone-{n:02d}.desktop", desktop(f"App {n}", f"/opt/nowhere/app-{n}"))
+        self.machine.invoke("scan", now=NOW)
+        self.assertEqual(len(self.stale_ids()), stale.MAX_ENTRIES)
+        self.machine.invoke("snooze", "intel:stale:launcher:gone-00.desktop", "--days", "7", now=NOW + 1)
+
+        # Still over the cap, so the list is partial: a finding that is no longer listed keeps its snooze.
+        os.remove(os.path.join(self.machine.apps, "gone-00.desktop"))
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertIn("intel:stale:launcher:gone-00.desktop", self.stored_snoozes())
+
+        # Nothing is left to list, and the whole folder was read: the snooze has nothing to hide and is dropped.
+        for n in range(1, 55):
+            os.remove(os.path.join(self.machine.apps, f"gone-{n:02d}.desktop"))
+        self.machine.invoke("scan", now=NOW + 3)
+        self.assertNotIn("intel:stale:launcher:gone-00.desktop", self.stored_snoozes())
+
+    def test_with_the_switch_off_nothing_is_listed(self):
+        self.machine.invoke("config", "--set", "stale_apps=off")
+        self.launcher("gone.desktop", desktop("Gone", "/opt/nowhere/gone-prog"))
+        self.machine.invoke("scan")
+        self.assertEqual(self.stale_ids(), set())
 
 
 if __name__ == "__main__":

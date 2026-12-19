@@ -15,7 +15,7 @@ import os
 
 import re
 
-from . import circl, firmware, notify, osv, prereq
+from . import circl, firmware, notify, osv, prereq, stale
 
 OFF = "off"
 OSV_ID = "intel:osv:"
@@ -49,6 +49,9 @@ def gather(config, paths, now, deps, facts):
         data["notify"] = {"enabled": True, "tool": notify.pick_tool(deps.which)}
     if config.get("firmware"):
         data["firmware"] = firmware.gather(deps.which, deps.run)
+    if config.get("stale_apps"):
+        data["stale"] = stale.gather(deps.sources, deps.which, now)
+        data["paths"] += [entry["path"] for entry in data["stale"]["entries"]]
     return data
 
 
@@ -67,6 +70,8 @@ def settled_prefixes(facts):
         out.append(OSV_ID)
     if (data.get("firmware") or {}).get("state") == "ok":
         out.append(FIRMWARE_ID)
+    if (data.get("stale") or {}).get("state") == "ok":
+        out.append(STALE_ID)
     return tuple(out)
 
 
@@ -145,6 +150,19 @@ def _firmware_findings(firmware_fact):
     return out
 
 
+def _stale_findings(stale_fact):
+    out = []
+    for entry in stale_fact.get("entries") or []:
+        if entry["kind"] == "appimage":
+            params = {"name": entry["name"], "kind": "appimage", "age_days": entry["ageDays"]}
+            proof = [f"{entry['name']} was last changed {entry['ageDays']} days ago."]
+        else:
+            params = {"name": entry["name"], "program": entry["program"]}
+            proof = [f"{entry['name']} starts {entry['program']}, which is not installed or not on PATH."]
+        out.append(_spec(entry["id"], "apps", "stale-app", params=params, candidates=[entry["path"]], proof=proof))
+    return out
+
+
 def findings(facts):
     """Every intelligence finding spec for this scan. Empty when the facts are missing (tests, old documents)."""
     data = facts.get("intel") or {}
@@ -153,6 +171,7 @@ def findings(facts):
     if (data.get("circl") or {}).get("state") == "failed":
         out.append(_spec("tool:circl", "host-cves", "tool-circl-unavailable"))
     out += _firmware_findings(data.get("firmware") or {})
+    out += _stale_findings(data.get("stale") or {})
     notify_fact = data.get("notify") or {}
     if notify_fact.get("enabled") and notify_fact.get("tool") is None:
         out.append(_spec("tool:notify", "host-cves", "tool-notify-missing",
