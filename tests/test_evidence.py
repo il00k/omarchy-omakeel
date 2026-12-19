@@ -164,15 +164,39 @@ class FixCheckTests(unittest.TestCase):
         self.assertEqual(proof[-1], "checkupdates: openssl -> 3.4.1-1 on your mirror, fixes some advisories, the rest need 3.4.3-1")
         self.assertNotIn("no released fix", finding["evidence"]["proof"])
 
-    def test_a_newer_fix_beside_an_unfixed_advisory_is_still_partial_pending(self):
+    def test_a_newer_fix_beside_an_unfixed_advisory_is_partial_pending_and_never_says_arch_fixed_the_rest(self):
         advisories = [
             advisory("openssl", "High", ["CVE-2026-0001"], fixed="3.4.1-1", name="ASA-1"),
             advisory("openssl", "High", ["CVE-2026-0002"], fixed="3.4.3-1", name="ASA-2"),
             advisory("openssl", "High", ["CVE-2026-0003"], fixed=None, name="ASA-3"),
         ]
         finding = openssl(arch_audit={"state": "ok", "advisories": advisories, "error": ""}, mirror={"openssl": "3.4.1-1"})
+        self.assertEqual(finding["fixCheck"], {"state": "partial-pending", "mirrorVersion": "3.4.1-1",
+                                               "fixedVersion": "3.4.3-1", "reason": "unreleased-rest"})
+        proof = finding["evidence"]["proof"].split("\n")
+        self.assertEqual(proof[-1], "checkupdates: openssl -> 3.4.1-1 on your mirror, fixes some advisories, others need 3.4.3-1 or have no released fix")
+        self.assertNotIn("the rest need", finding["evidence"]["proof"])
+
+    def test_a_newer_fix_beside_a_testing_only_fix_is_partial_pending_with_unreleased_rest(self):
+        advisories = [
+            advisory("openssl", "High", ["CVE-2026-0001"], fixed="3.4.1-1", name="ASA-1"),
+            advisory("openssl", "High", ["CVE-2026-0002"], fixed="3.4.3-1", name="ASA-2"),
+            advisory("openssl", "High", ["CVE-2026-0003"], fixed="3.4.4-1", status="Testing", name="ASA-3"),
+        ]
+        finding = openssl(arch_audit={"state": "ok", "advisories": advisories, "error": ""}, mirror={"openssl": "3.4.1-1"})
         self.assertEqual(finding["fixCheck"]["state"], "partial-pending")
-        self.assertEqual(finding["fixCheck"]["fixedVersion"], "3.4.3-1")
+        self.assertEqual(finding["fixCheck"]["reason"], "unreleased-rest")
+
+    def test_a_newer_fix_for_every_remaining_advisory_keeps_the_arch_fixed_wording(self):
+        advisories = [
+            advisory("openssl", "High", ["CVE-2026-0001"], fixed="3.4.1-1", name="ASA-1"),
+            advisory("openssl", "High", ["CVE-2026-0002"], fixed="3.4.3-1", name="ASA-2"),
+            advisory("openssl", "High", ["CVE-2026-0003"], fixed="3.4.4-1", name="ASA-3"),
+        ]
+        finding = openssl(arch_audit={"state": "ok", "advisories": advisories, "error": ""}, mirror={"openssl": "3.4.1-1"})
+        self.assertEqual(finding["fixCheck"]["state"], "partial-pending")
+        self.assertIsNone(finding["fixCheck"]["reason"])
+        self.assertEqual(finding["fixCheck"]["fixedVersion"], "3.4.4-1")
 
     def test_a_partial_fix_keeps_the_level_and_the_fingerprint(self):
         partial = self.partial(mirror={"openssl": "3.4.1-1"})

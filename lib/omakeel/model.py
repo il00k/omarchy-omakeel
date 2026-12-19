@@ -213,7 +213,9 @@ def fix_check(fixes, mirror, foreign, package):
       available        the mirror has an update at or past every advisory's fix
       partial          the mirror's update fixes some advisories; the rest have no released fix
       partial-pending  the mirror's update fixes some advisories; Arch has a newer fix
-                       for the rest that your mirror does not have yet
+                       for the rest that your mirror does not have yet. reason is
+                       "unreleased-rest" when some of the rest have no released fix
+                       at all, so the text never says Arch fixed them
       pending          Arch lists a fix, but your mirror does not have it yet
       unverified       the mirror could not be checked (offline, or no checkupdates)
       no-arch-fix      no advisory has a fix outside Testing, and the mirror has none
@@ -235,10 +237,13 @@ def fix_check(fixes, mirror, foreign, package):
         return _check("unverified", None, newest(stable), "missing" if mirror["state"] == "missing" else "failed")
     covered = [fixed for fixed in known if update is not None and vercmp(update, fixed) >= 0]
     behind = [fixed for fixed in stable if update is None or vercmp(update, fixed) < 0]
-    if covered and len(covered) == len(fixes):
+    if len(covered) == len(fixes):
         return _check("available", update, newest(covered))
     if covered and behind:
-        return _check("partial-pending", update, newest(behind))
+        # Counted per advisory: an advisory is either covered, behind a released
+        # fix, or has no released fix at all. Only the last kind makes it "unreleased-rest".
+        unreleased = len(fixes) - len(covered) - len(behind)
+        return _check("partial-pending", update, newest(behind), "unreleased-rest" if unreleased else None)
     if covered:
         return _check("partial", update, newest(covered))
     if stable:
@@ -268,6 +273,8 @@ def _check_line(package, check, mirror):
     if state == "partial":
         return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest have no released fix"
     if state == "partial-pending":
+        if check["reason"] == "unreleased-rest":
+            return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, others need {needed} or have no released fix"
         return f"checkupdates: {package} -> {version} on your mirror, fixes some advisories, the rest need {needed}"
     if version is not None:
         return f"checkupdates: {package} -> {version} on your mirror, fix needs {needed}"

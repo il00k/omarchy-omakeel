@@ -34,7 +34,7 @@ Each package is checked against your configured mirror with stock `checkupdates`
 | --- | --- | --- |
 | `available` | Your mirror has an update at or past every advisory's fixed version | The fix is available now. Run `omarchy update` (or `sudo pacman -Syu` outside Omarchy). The command is copied, never run. |
 | `partial` | Your mirror's update fixes some of the package's advisories, and the rest have no released fix | The update fixes some of these CVEs now, and Arch has no released fix for the rest. Run `omarchy update` (or `sudo pacman -Syu`). |
-| `partial-pending` | Your mirror's update fixes some advisories, and Arch has a newer fix for the rest that your mirror does not have yet | The update fixes some of these CVEs now. Run it, then run it again once your mirror has the newer fix. |
+| `partial-pending` | Your mirror's update fixes some advisories, and Arch has a newer fix for the rest that your mirror does not have yet | The update fixes some of these CVEs now. Run it, then run it again once your mirror has the newer fix. If some of the rest have no released fix at all, the guidance says so instead of claiming Arch fixed them. |
 | `pending` | Arch lists a fix for at least one advisory, but your mirror has no update yet, or only an older one | Fixed upstream, not on your mirror yet. Update later, or pick a faster mirror. |
 | `unverified` | `checkupdates` failed (for example offline) or is not installed | OmaKeel could not verify your mirror. Run the update once you are online, or install `pacman-contrib`. |
 | `not-in-repos` | No configured repository provides the package (`pacman -Qm`, for example an AUR or local build) | A system upgrade cannot fix it. Update the package from its source. |
