@@ -17,7 +17,7 @@ function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omakeel-model-"))
   try {
-    const file = path.join(dir, "Model.cjs")
+    const file = path.resolve(dir, "Model.cjs")
     fs.writeFileSync(file, source + `\nmodule.exports = { ${EXPORTS.join(", ")} }\n`)
     return require(file)
   } finally {
