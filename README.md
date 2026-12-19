@@ -4,13 +4,15 @@ A quiet security posture monitor for the Omarchy bar. It stays hidden while your
 
 OmaKeel ranks findings by their real blast radius on this machine: whether an exploited CVE is loaded by a running program, whether a service is reachable past the firewall, and whether a kernel fix is waiting for a reboot.
 
+It also audits the AI agent setup in your home folder (Claude Code, Codex, Gemini, Cursor, Grok, T3, the shared `.agents` skills, OpenCode, and `.mcp.json`). That check is offline and static. It never runs an agent or an MCP server.
+
 ## What it watches
 
 | Level | Bar | Examples |
 | --- | --- | --- |
-| **Urgent** (red) | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block |
-| **Warning** (amber) | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks |
-| **Quiet** | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed |
+| **Urgent** (red) | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block, an AI agent base URL that sends requests to an unknown host |
+| **Warning** (amber) | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks, a plaintext key or risky flag in an agent setting, a hidden or injected instruction in an agent file |
+| **Quiet** | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed, symlinks that leave your home folder |
 
 The full rules, with the reasons for each decision, are in [docs/scoring.md](docs/scoring.md).
 
@@ -29,6 +31,11 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **Snoozes.** Acknowledge a finding for 7 or 30 days from the board. Snoozes end early if the finding changes, for example when a fix appears.
 - **Drift.** Each scan shows how many findings are new and how many resolved since the last one.
 - **Zero polling.** The widget and the board read one file and watch it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
+- **AI agent and MCP audit.** Checks credential file permissions, plaintext keys in agent and MCP settings, bypass flags such as `bypassPermissions` and `--yolo`, redirected API base URLs, hidden Unicode and instruction-override text in `AGENTS.md`, `CLAUDE.md` and `SKILL.md`, and symlinks that leave your home folder. Each finding carries OWASP MCP Top 10 or Agentic Skills Top 10 tags. Secret values are never shown, stored or copied. A pinned baseline flags an MCP server or skill that changes after you accepted it. See [docs/agent-audit.md](docs/agent-audit.md).
+- **Shared MCP view.** The board's **MCP servers** tab lists each server once, with every agent that sets it up, and marks servers that are shared, drifted, or linked to a finding.
+- **Opt-in intelligence.** Five checks are off until you turn them on: OSV.dev malware and advisory lookup for AI coding tools and pinned MCP packages, CIRCL CVE details, desktop alerts for newly exploited packages, firmware updates from `fwupdmgr`, and stale user apps. Each one says what it sends. See [docs/intel.md](docs/intel.md).
+- **Prerequisite chooser.** When an enabled check needs an optional tool that is not installed, the **Checks** tab shows the package and its command. OmaKeel never runs it.
+- **Send to agent.** A finding can be handed to your default agent with a prompt that asks it to explain the risk and propose the fix, and to ask before changing any file. It runs only on your click. **Copy fix prompt** does the same without launching anything. See [docs/board.md](docs/board.md).
 - **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
 - **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
 
@@ -37,6 +44,8 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. |
+
+The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. `host_cves`, `kernel`, `exposure` and `agents` are on by default. `osv`, `circl`, `kev_notify`, `firmware` and `stale_apps` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
 
 With the default (off), OmaKeel stays hidden while the machine is clean. To look at the icon on a clean machine, turn the setting on, then off again when you are done:
 
@@ -77,6 +86,9 @@ For the optional package checker and the scheduled scan, see [docs/installation.
 
 - [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
 - [Scoring rules](docs/scoring.md): what each level means and why
+- [AI agent and MCP audit](docs/agent-audit.md): what is read, the OWASP mapping, levels, and the pinned baseline
+- [Opt-in intelligence](docs/intel.md): the five switches that are off by default, what each sends, and what it caches
+- [The board](docs/board.md): the views, Send to agent, the copy prompt, and the theme contrast promise
 - [Snoozes](docs/snoozes.md): acknowledging, un-snoozing, and when a snooze wakes early
 - [Architecture](docs/architecture.md): scanner layers, bar widget, review board, data files, and design choices
 - [Troubleshooting](docs/troubleshooting.md): what the card and board messages mean and how to fix them
@@ -91,10 +103,11 @@ omakeel-scan status [--json]                   # show the last scan
 omakeel-scan snooze <finding-id> --days 7|30   # hide one finding
 omakeel-scan unsnooze <finding-id>             # show it again
 omakeel-scan config --set kernel=off           # switch a category on or off
+omakeel-scan agents-pin                        # accept the current agent and MCP baseline
 omakeel-scan open-check -- <path>              # print the safe folder or text file to open
 ```
 
-Switches: `host_cves`, `kernel`, `exposure`.
+Switches: `host_cves`, `kernel`, `exposure`, `agents` (on by default), and `osv`, `circl`, `kev_notify`, `firmware`, `stale_apps` (off by default).
 
 ## Development
 

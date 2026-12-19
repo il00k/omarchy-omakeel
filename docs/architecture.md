@@ -36,7 +36,10 @@ Layered so that the logic is testable without touching the real system.
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
 | `snooze.py` | Snooze records, expiry, and auto-wake rules | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
-| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, checks which evidence paths exist, and fetches KEV | Reads the system (read-only, never with `sudo`) |
+| `agents.py` | Static audit of the AI agent and MCP setup under your home folder: rules, redaction, symlink checks, shared-server view, and the pinned drift baseline. Reads text only and executes nothing (see [agent-audit.md](agent-audit.md)) | Reads the agent folders with `lstat`, writes the baseline through `state` |
+| `intel.py`, `osv.py`, `circl.py`, `notify.py`, `firmware.py`, `stale.py`, `prereq.py` | The opt-in checks and the prerequisite chooser (see [intel.md](intel.md)). Each one is off by default, takes injected run and fetch functions, and never installs or refreshes anything | Network only through `web.py`, and only when its switch is on |
+| `web.py` | The one HTTP path for the opt-in checks. HTTPS only, to a fixed host allowlist (`api.osv.dev`, `vulnerability.circl.lu`), with a timeout and a size cap | Network |
+| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, the agent folders, checks which evidence paths exist, and fetches KEV. The opt-in checks run only when their switch is on | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
 | `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `config`. Wires everything together | Writes state |
 
@@ -107,12 +110,15 @@ Scanner runs go through one queue on each surface. Rapid clicks apply in order, 
 | `~/.local/state/omakeel/snoozes.json` | scanner | scanner | Snooze records |
 | `~/.config/omakeel/config.json` | scanner (`config`) | scanner | Category switches (the UI reads them from `latest.json`) |
 | `~/.cache/omakeel/kev.json` | scanner | scanner | CISA KEV cache (24 hours) |
+| `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin` | scanner | Pinned hashes of MCP servers and skills, for drift |
+| `~/.local/state/omakeel/notified.json` | scanner (`kev_notify`) | scanner | CVE ids already sent as desktop alerts |
+| `~/.cache/omakeel/osv.json`, `circl.json` | scanner (`osv`, `circl`) | scanner | Opt-in lookup caches (24 hours) |
 
 Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 
 ## Document format
 
-`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), and `findings`. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them. A package finding with no `fixCheck` says it is not checked yet and asks for a scan. It does not claim the mirror was unreachable.
+`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), `findings`, `mcp` (the shared MCP servers, see [agent-audit.md](agent-audit.md)), and `prereqs` (optional tools and the command to install each, never run). Agent findings use the `ai-agents` category, and their `owasp` and `docs` fields are optional for older documents. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them. A package finding with no `fixCheck` says it is not checked yet and asks for a scan. It does not claim the mirror was unreachable.
 
 ## Why it is built this way
 

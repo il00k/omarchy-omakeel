@@ -1,8 +1,12 @@
 # Opt-in intelligence checks
 
-OmaKeel's default scan is local. These five checks add outside data or extra
-local reads, and each one is **off by default**. A switch that is off sends
-nothing, runs nothing and proves nothing.
+These five checks add outside data or extra local reads, and each one is
+**off by default**. A switch that is off sends nothing, runs nothing and proves
+nothing.
+
+The CISA exploited list (KEV) is not one of these switches. It has been part of
+the default scan since 1.0, is fetched at most once every 24 hours, and falls
+back to the saved copy when the network is down.
 
 Turn a switch on or off from a terminal:
 

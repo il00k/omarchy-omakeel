@@ -98,6 +98,14 @@ Non-blocking hints about what could not be checked (arch-audit missing or failin
 
 Three of them mean a whole check is missing: arch-audit missing, arch-audit failed, and KEV not available. When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy still covers its check, so it does not show the **?**.
 
+## AI agent and MCP findings (`agent-*`)
+
+These come from the static audit of your agent and MCP setup. The rules, the OWASP mapping, the levels, and the redaction promise are in [agent-audit.md](agent-audit.md). In short, a plaintext key or a credential file readable by others is **Warning** (**Urgent** when the file is world-readable and the key looks live), a base URL that sends requests to an unknown host is **Urgent**, bypass flags and hidden or injected text are **Warning**, and a symlink that leaves your home folder is **Quiet**. A changed MCP server or skill is **Warning** when it is new, and **Quiet** after it has been seen.
+
+## Opt-in intelligence (`osv-*`, `firmware-update`, `stale-app`)
+
+A known malicious package from OSV is **Urgent**. An OSV advisory is **Warning** when a fixed version exists, and **Quiet** otherwise. A firmware update is **Warning**. A stale launcher or AppImage is **Quiet**. These checks are off by default; see [intel.md](intel.md).
+
 ## Recommended fixes for other findings
 
 Kernel, firewall, listening-port, and Docker findings each have a plain description and a labeled **Recommended fix** on the board. The fix is always shown, even when there is no command to copy.

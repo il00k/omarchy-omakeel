@@ -11,7 +11,7 @@ AI agent findings (`agent-*`, from the AI agents check) and opt-in intel finding
 
 A kind the board does not know is dropped by the parser. A scanner kind the catalog has no text for shows its kind name and a generic note, never a crash.
 
-Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys. Until those keys ship, the board falls back to the kind name.
+Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys. Placeholders such as `%1` are filled from the finding, and a key that is missing falls back to the kind name and a generic note.
 
 OWASP tags (for example `MCP01`) are chips in the detail pane. Each chip links to a reference page only when the scanner wrote one and the host is on the allowlist (`owasp.org`, `genai.owasp.org`, `modelcontextprotocol.io`). Anything else is not a link.
 

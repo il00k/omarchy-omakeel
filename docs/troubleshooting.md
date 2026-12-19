@@ -150,6 +150,14 @@ Some findings, such as a tool notice, have no file or port to point at. The card
 - **Not checked:** that check is switched off in the board's **Checks** toggles. Switching a check on or off runs a scan straight away.
 - **Unknown firewall:** `/etc/ufw/ufw.conf` or `/etc/default/ufw` could not be read. See [The firewall shows "could not be read"](#the-firewall-shows-could-not-be-read).
 
+## An agent finding says my key is in plain text
+
+OmaKeel reports the setting name and the line number, never the value. Move the key to an environment variable or a secret store, rotate it, and rescan. OmaKeel never edits the file itself.
+
+## An MCP server or skill is marked as changed
+
+The scanner pins each server and skill the first time it sees it. A change after that is drift. If you made the change on purpose, run `omakeel-scan agents-pin` to accept the current state. Otherwise restore the previous version.
+
 ## Reset everything
 
 ```bash
