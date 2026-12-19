@@ -521,7 +521,9 @@ class _Scan:
 
     # --- issues
 
-    def _issue(self, kind, path, line, agent, rule, params, proof, fix, severity):
+    def _issue(self, kind, path, line, agent, rule, params, proof, fix, severity, command=None):
+        # fix is the by-hand instruction (prose). command is the one shell command
+        # OmaKeel offers to copy; it is None unless the fix is a single safe command.
         tag = kind[len("agent-"):]
         owasp, docs = RULE_TAGS[tag]
         self.issues.append({
@@ -533,7 +535,8 @@ class _Scan:
                 "owasp": list(owasp), "docs": list(docs),
             },
             "proof": proof,
-            "fix": fix,
+            "fix": command,
+            "fixText": fix,
             "severity": severity,
             "owasp": list(owasp),
             "docs": list(docs),
@@ -565,8 +568,9 @@ class _Scan:
                 f"mode {mode:04o}: readable by {who}",
                 "a key shaped like a live provider key is stored in it" if live else "no provider key shape found",
             ],
-            f"chmod 600 {shlex.quote(path)}",
+            "Make the file readable only by you, then rescan to confirm.",
             "High" if world and live else "Medium",
+            command=f"chmod 600 {shlex.quote(path)}",
         )
 
     def _config(self, path, agent, data, world):
@@ -758,7 +762,7 @@ def findings(facts, make, evidence):
     for issue in scan_facts["issues"]:
         out.append(make(
             issue["id"], "ai-agents", issue["kind"], reach="none",
-            params=issue["params"], fix=issue["fix"], severity=issue["severity"],
+            params=issue["params"], fix=issue["fix"], fixText=issue["fixText"], severity=issue["severity"],
             owasp=issue["owasp"], docs=issue["docs"],
             evidence=evidence(facts, [issue["path"]], issue["proof"]),
         ))
@@ -776,7 +780,7 @@ def findings(facts, make, evidence):
                 "agent": server["agent"], "rule": "mcp-drift", "hash": new,
                 "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
             },
-            fix="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
+            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
             severity="Medium", owasp=list(RULE_TAGS["mcp-drift"][0]), docs=list(RULE_TAGS["mcp-drift"][1]),
             evidence=evidence(facts, [server["path"]], [
                 f"{server['name']}: its command or settings differ from the version you accepted",
@@ -795,7 +799,7 @@ def findings(facts, make, evidence):
                 "rule": "skill-drift", "hash": new,
                 "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
             },
-            fix="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
+            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
             severity="Medium", owasp=list(RULE_TAGS["skill-drift"][0]), docs=list(RULE_TAGS["skill-drift"][1]),
             evidence=evidence(facts, [skill["path"]], [
                 "this skill file differs from the version you accepted",

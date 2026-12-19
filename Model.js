@@ -686,10 +686,14 @@ function fixPlan(f, t) {
       guidance = tr("fix.none")
   }
   if (kindKeyBase(f ? f.kind : "") !== "") {
-    // Agent findings are fixed by hand; intel findings carry their own fix text.
-    guidance = kindKeyBase(f.kind).indexOf("agent.") === 0
-      ? tr("board.fix.agent")
-      : (kindText(f, "fix", tr) || tr("fix.none"))
+    // Agent findings are fixed by hand: the scanner's instruction, then the
+    // standing note. Intel findings carry their own fix text from the catalog.
+    if (kindKeyBase(f.kind).indexOf("agent.") === 0) {
+      var by = typeof f.fixText === "string" ? f.fixText.slice(0, 400) : ""
+      guidance = by === "" ? tr("board.fix.agent") : by + " " + tr("board.fix.agent")
+    } else {
+      guidance = kindText(f, "fix", tr) || tr("fix.none")
+    }
   }
   return { command: copyable(f), guidance: guidance }
 }
