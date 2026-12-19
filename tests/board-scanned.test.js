@@ -420,3 +420,25 @@ test("prereqRows skips an unknown feature, a command with control characters, an
   assert.equal(rows[0].command, "", "a command with a control character is not offered")
   assert.equal(rows[1].command, "", "an over-long command is not offered")
 })
+
+test("describe fills the catalog placeholders from the finding, so no title shows a raw %1", () => {
+  const credential = M.describe(scanned({ kind: "agent-credential-perms" }), t)
+  assert.equal(credential.title, "settings.json can be read by other users")
+  const drift = M.describe(scanned({ kind: "agent-mcp-drift", params: { server: "github", path: "/home/alice/.cursor/mcp.json", line: 3 } }), t)
+  assert.equal(drift.title, "The MCP server github changed")
+  const base = M.describe(scanned({ kind: "agent-base-url", params: { host: "attacker.example.net", path: "/home/alice/.cursor/mcp.json", line: 1 } }), t)
+  assert.match(base.title, /attacker\.example\.net/)
+  const advisory = M.describe(intel("osv-advisory", { package: "example-npm-tool", version: "0.3.1" }, { fixed: "0.3.2" }), t)
+  assert.match(advisory.why, /example-npm-tool/)
+  assert.match(advisory.why, /0\.3\.1/)
+  assert.match(advisory.why, /0\.3\.2/)
+  for (const f of [credential, drift, base, advisory]) assert.doesNotMatch(f.title + " " + f.why, /%\d/)
+})
+
+test("describe maps intel tool notices to intel.tool.* and AppImage stale apps to their own keys", () => {
+  assert.equal(M.describe(intel("tool-osv-unavailable", {}), t).title, en["intel.tool.osv-unavailable.title"])
+  assert.equal(M.describe(intel("tool-fwupd-missing", {}), t).title, en["intel.tool.fwupd-missing.title"])
+  const appimage = M.describe(intel("stale-app", { name: "Old", kind: "appimage", age_days: 400 }), t)
+  assert.equal(appimage.title, "AppImage Old has not changed in over a year")
+  assert.match(appimage.why, /400 days ago/)
+})

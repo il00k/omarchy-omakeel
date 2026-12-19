@@ -124,11 +124,13 @@ function describe(f, t) {
       out.why = t("tool.ss.unavailable.why")
       break
   }
-  if (kindKeyBase(f.kind) !== "") {
+  if (keyBase(f) !== "") {
     // Scanner-written kinds: the catalog owns the words. A missing key falls
     // back to the kind name and a generic note, never to a crash.
-    out.title = kindText(f, "title", t) || String(f.kind)
-    out.why = kindText(f, "why", t) || t("board.why.fallback")
+    var titleText = kindText(f, "title", t)
+    var whyText = kindText(f, "why", t)
+    out.title = titleText !== "" ? fill(titleText, i18nArgs(f)) : String(f.kind)
+    out.why = whyText !== "" ? fill(whyText, i18nArgs(f)) : t("board.why.fallback")
   }
   return out
 }
@@ -143,9 +145,40 @@ function kindKeyBase(kind) {
 }
 
 // The translated text under one kind key, or "" when the catalog lacks it.
+// The catalog prefix for a finding. Intel tool notices live under intel.tool.*,
+// and an AppImage stale-app entry has its own keys.
+function keyBase(f) {
+  var kind = f && typeof f.kind === "string" ? f.kind : ""
+  if (kind.indexOf("tool-") === 0 && INTEL_KINDS.indexOf(kind) >= 0) return "intel.tool." + kind.slice("tool-".length)
+  if (kind === "stale-app" && f.params && f.params.kind === "appimage") return "intel.stale-appimage"
+  return kindKeyBase(kind)
+}
+
+// The values for a catalog's %1, %2 and %3, taken from the finding. Each
+// kind lists them in the order its catalog entry uses them.
+function i18nArgs(f) {
+  var p = f.params || {}
+  var name = pathBase(typeof p.path === "string" ? p.path : "")
+  var kind = f.kind || ""
+  if (kind === "agent-mcp-drift") return [p.server || name]
+  if (kind === "agent-base-url") return [p.host || name]
+  if (kind.indexOf("agent-") === 0) return [name]
+  if (kind === "osv-malicious" || kind === "osv-advisory") return [p.package || "", p.version || "", f.fixed || ""]
+  if (kind === "firmware-update") return [p.device || "", f.installed || "", p.release || f.fixed || ""]
+  if (kind === "stale-app") return [p.name || "", p.program || p.age_days || ""]
+  if (kind === "tool-fwupd-failed") return [p.error || ""]
+  return []
+}
+
+// The last segment of a path, for a title. Never empty when the path is not.
+function pathBase(path) {
+  var parts = String(path || "").split("/")
+  return parts[parts.length - 1] || String(path || "")
+}
+
 function kindText(f, suffix, t) {
   var tr = typeof t === "function" ? t : identity
-  var base = kindKeyBase(f && f.kind)
+  var base = keyBase(f)
   if (base === "") return ""
   var key = base + "." + suffix
   var text = tr(key)
@@ -685,10 +718,10 @@ function fixPlan(f, t) {
     default:
       guidance = tr("fix.none")
   }
-  if (kindKeyBase(f ? f.kind : "") !== "") {
+  if (keyBase(f) !== "") {
     // Agent findings are fixed by hand: the scanner's instruction, then the
     // standing note. Intel findings carry their own fix text from the catalog.
-    if (kindKeyBase(f.kind).indexOf("agent.") === 0) {
+    if (keyBase(f).indexOf("agent.") === 0) {
       var by = typeof f.fixText === "string" ? f.fixText.slice(0, 400) : ""
       guidance = by === "" ? tr("board.fix.agent") : by + " " + tr("board.fix.agent")
     } else {
@@ -721,7 +754,7 @@ function rowContext(f, t) {
     case "exposure-docker":
       return fill(t("row.docker"), [Array.isArray(p.containers) && p.containers.length > 0 ? p.containers.join(", ") : t("row.docker.noname")])
     default:
-      return kindKeyBase(f.kind) !== "" ? scannedRowContext(f) : ""
+      return keyBase(f) !== "" ? scannedRowContext(f) : ""
   }
 }
 
