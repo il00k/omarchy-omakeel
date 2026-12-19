@@ -270,22 +270,36 @@ function boardFindings(findings, filter, query) {
 }
 
 // Urgent and warning titles for the bar popover. Quiet and snoozed findings
-// stay off this list so the card never grows into a long scroll.
+// stay off this list so the card never grows into a long scroll. Urgent
+// titles come first: the scanner lists packages by name, so a warning can
+// otherwise fill the peek while a later urgent finding is only counted.
 function barPreview(findings, limit) {
   var cap = typeof limit === "number" && limit > 0 ? limit : BAR_PREVIEW
-  var highlights = []
+  var urgent = []
+  var warning = []
   var list = Array.isArray(findings) ? findings : []
   for (var i = 0; i < list.length; i++) {
     var f = list[i]
     if (!f || f.snoozed) continue
-    if (f.level === "urgent" || f.level === "warning") highlights.push(f)
+    if (f.level === "urgent") urgent.push(f)
+    else if (f.level === "warning") warning.push(f)
   }
+  var highlights = urgent.concat(warning)
   return {
     highlights: highlights.slice(0, cap),
     extra: Math.max(0, highlights.length - cap),
     total: highlights.length,
     quietOnly: highlights.length === 0
   }
+}
+
+// Index of a finding id in a board list, or -1 when it is gone.
+function indexOfFinding(rows, findingId) {
+  if (!Array.isArray(rows) || typeof findingId !== "string" || findingId === "") return -1
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i] && rows[i].id === findingId) return i
+  }
+  return -1
 }
 
 function summaryLineFull(summary, t) {

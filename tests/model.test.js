@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "summaryLineFull", "quietSummary", "reachDetail"]
+const EXPORTS = ["parseDocument", "fill", "groups", "describe", "reachText", "wakeText", "copyable", "tooltip", "summaryLine", "driftLine", "barShown", "SCHEMA", "QUIET_ROWS", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "summaryLineFull", "quietSummary", "reachDetail"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -356,8 +356,27 @@ test("barPreview keeps only urgent and warning titles and caps the list", () => 
   assert.equal(preview.quietOnly, false)
   assert.equal(preview.total, 5)
   assert.equal(preview.highlights.length, M.BAR_PREVIEW)
-  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "u2", "u3"])
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "u2", "u3", "w1"])
   assert.equal(preview.extra, 1)
+})
+
+test("barPreview shows urgent titles before earlier warnings in scan order", () => {
+  const preview = M.barPreview([
+    finding({ id: "w1", level: "warning" }),
+    finding({ id: "w2", level: "warning" }),
+    finding({ id: "w3", level: "warning" }),
+    finding({ id: "w4", level: "warning" }),
+    finding({ id: "u1", level: "urgent" }),
+  ])
+  assert.deepEqual(preview.highlights.map((f) => f.id), ["u1", "w1", "w2", "w3"])
+  assert.equal(preview.extra, 1)
+})
+
+test("indexOfFinding finds a board row by id and returns -1 when it is gone", () => {
+  const rows = [finding({ id: "a" }), finding({ id: "b" })]
+  assert.equal(M.indexOfFinding(rows, "b"), 1)
+  assert.equal(M.indexOfFinding(rows, "missing"), -1)
+  assert.equal(M.indexOfFinding(rows, ""), -1)
 })
 
 test("barPreview reports quietOnly when nothing is urgent or a warning", () => {
