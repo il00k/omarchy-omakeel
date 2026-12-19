@@ -1,15 +1,22 @@
 .pragma library
 
 // Pure view logic for OmaKeel: it reads latest.json and turns findings into
-// the words and groups the panel shows. No QML and no I/O, so tests/ can run
-// it under node.
+// the words, groups, bar preview, board filters, and CVE links the UI shows.
+// No QML and no I/O, so tests/ can run it under node.
 
 var SCHEMA = 1
 var MAX_INPUT = 16 * 1024 * 1024
 // Quiet and snoozed rows past this many are counted, not drawn. Urgent and
-// warning rows are always all drawn.
+// warning rows are always all drawn. The review board lists every finding
+// through boardFindings(); this cap is only for the older grouped view.
 var QUIET_ROWS = 50
+// The bar popover shows this many urgent/warning titles, then a count of the rest.
+var BAR_PREVIEW = 4
 var LEVELS = ["urgent", "warning", "quiet"]
+var BOARD_FILTERS = ["all", "urgent", "warning", "quiet", "snoozed"]
+var CVE_ID = /^CVE-\d{4}-\d{4,}$/
+var ARCH_CVE = "https://security.archlinux.org/"
+var NVD_CVE = "https://nvd.nist.gov/vuln/detail/"
 var KINDS = [
   "cve-package", "kernel-reboot", "firewall-off", "exposure-docker",
   "exposure-listener", "tool-arch-audit-missing", "tool-arch-audit-failed",
@@ -169,4 +176,152 @@ function driftLine(drift, t) {
 // true, or the string "true" when it was set without --json.
 function barShown(hasAlert, popupOpen, alwaysShow) {
   return hasAlert === true || popupOpen === true || alwaysShow === true || alwaysShow === "true"
+}
+
+// A CVE id the trackers accept: CVE-YYYY-N..., with at least four digits
+// after the year. Anything else is dropped before a URL is built.
+function isCveId(value) {
+  return typeof value === "string" && CVE_ID.test(value)
+}
+
+// Allowlisted tracker URLs only. The CVE id is the whole path, so a crafted
+// id cannot leave the two hosts the board is allowed to open.
+function safeUrl(url) {
+  if (typeof url !== "string" || url.length === 0 || url.length > 80) return ""
+  if (url.indexOf(ARCH_CVE) === 0) return isCveId(url.slice(ARCH_CVE.length)) ? url : ""
+  if (url.indexOf(NVD_CVE) === 0) return isCveId(url.slice(NVD_CVE.length)) ? url : ""
+  return ""
+}
+
+// Clickable CVE rows from the full finding.cves list. params.cves is capped
+// at 20 by the scanner and is not read here, so a long advisory still lists
+// every id. Invalid ids never become links.
+function cveLinks(finding) {
+  var cves = finding && Array.isArray(finding.cves) ? finding.cves : []
+  var kev = finding && Array.isArray(finding.kev) ? finding.kev : []
+  var kevSet = {}
+  for (var k = 0; k < kev.length; k++) {
+    if (isCveId(kev[k])) kevSet[kev[k]] = true
+  }
+  var out = []
+  var seen = {}
+  for (var i = 0; i < cves.length; i++) {
+    var id = cves[i]
+    if (!isCveId(id) || seen[id]) continue
+    var arch = safeUrl(ARCH_CVE + id)
+    var nvd = safeUrl(NVD_CVE + id)
+    if (arch === "" || nvd === "") continue
+    seen[id] = true
+    out.push({ id: id, arch: arch, nvd: nvd, kev: kevSet[id] === true })
+  }
+  return out
+}
+
+function findingStatus(finding) {
+  if (!finding) return ""
+  return finding.snoozed === true ? "snoozed" : String(finding.level || "")
+}
+
+function haystack(finding) {
+  var p = finding && finding.params ? finding.params : {}
+  var parts = [
+    finding && finding.id, p.package, p.proto, p.port, p.last,
+    finding && finding.installed, finding && finding.fixed, finding && finding.severity
+  ]
+  var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves]
+  var text = []
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] !== undefined && parts[i] !== null && parts[i] !== "") text.push(String(parts[i]))
+  }
+  for (var j = 0; j < lists.length; j++) {
+    if (!Array.isArray(lists[j])) continue
+    for (var n = 0; n < lists[j].length; n++) text.push(String(lists[j][n]))
+  }
+  return text.join(" ").toLowerCase()
+}
+
+// True when the query is empty or appears in the package, a CVE id, a port,
+// a process, a container, or the finding id.
+function matchesQuery(finding, query) {
+  var needle = String(query || "").trim().toLowerCase()
+  if (needle === "") return true
+  return haystack(finding).indexOf(needle) >= 0
+}
+
+function matchesFilter(finding, filter) {
+  var key = BOARD_FILTERS.indexOf(filter) >= 0 ? filter : "all"
+  if (key === "all") return true
+  return findingStatus(finding) === key
+}
+
+// Every finding the board should list, in scan order, after the status tab
+// and the search box. Unlike groups(), this never hides quiet rows.
+function boardFindings(findings, filter, query) {
+  var list = Array.isArray(findings) ? findings : []
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i]
+    if (!f) continue
+    if (!matchesFilter(f, filter)) continue
+    if (!matchesQuery(f, query)) continue
+    out.push(f)
+  }
+  return out
+}
+
+// Urgent and warning titles for the bar popover. Quiet and snoozed findings
+// stay off this list so the card never grows into a long scroll.
+function barPreview(findings, limit) {
+  var cap = typeof limit === "number" && limit > 0 ? limit : BAR_PREVIEW
+  var highlights = []
+  var list = Array.isArray(findings) ? findings : []
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i]
+    if (!f || f.snoozed) continue
+    if (f.level === "urgent" || f.level === "warning") highlights.push(f)
+  }
+  return {
+    highlights: highlights.slice(0, cap),
+    extra: Math.max(0, highlights.length - cap),
+    total: highlights.length,
+    quietOnly: highlights.length === 0
+  }
+}
+
+function summaryLineFull(summary, t) {
+  if (!summary) return ""
+  return fill(t("summary.full"), [summary.urgent, summary.warning, summary.quiet, summary.snoozed])
+}
+
+function quietSummary(summary, t) {
+  var quiet = summary && summary.quiet ? summary.quiet : 0
+  var snoozed = summary && summary.snoozed ? summary.snoozed : 0
+  if (quiet === 0 && snoozed === 0) return t("clear")
+  if (snoozed === 0) return fill(t("bar.quiet"), [quiet])
+  if (quiet === 0) return fill(t("bar.snoozed"), [snoozed])
+  return fill(t("bar.quiet.snoozed"), [quiet, snoozed])
+}
+
+function reachDetail(finding, t) {
+  var p = finding && finding.params ? finding.params : {}
+  var lines = []
+  var reach = reachText(finding, t)
+  if (reach !== "") lines.push(reach)
+  if (finding && finding.kind === "cve-package") {
+    lines.push(t(finding.loaded ? "detail.loaded" : "detail.installed"))
+  }
+  if (Array.isArray(p.addresses) && p.addresses.length > 0) {
+    lines.push(fill(t("detail.addresses"), [p.addresses.join(", ")]))
+  }
+  if (Array.isArray(p.processes) && p.processes.length > 0) {
+    lines.push(fill(t("detail.processes"), [p.processes.join(", ")]))
+  }
+  if (Array.isArray(p.containers) && p.containers.length > 0) {
+    lines.push(fill(t("detail.containers"), [p.containers.join(", ")]))
+  }
+  if (p.firewall) lines.push(fill(t("detail.firewall"), [p.firewall]))
+  if (finding && finding.kind === "exposure-listener") {
+    lines.push(t(finding.blocked ? "detail.blocked" : "detail.unblocked"))
+  }
+  return lines
 }
