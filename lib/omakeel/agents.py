@@ -53,12 +53,12 @@ ROOTS = (
     ("claude", ".claude", ("settings.json", "settings.local.json", "CLAUDE.md", ".credentials.json"),
      (("skills", 5, INSTRUCTION_SUFFIXES), ("hooks", 2, ()))),
     ("codex", ".codex", ("auth.json", "config.toml", "AGENTS.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
-    ("gemini", ".gemini", ("settings.json", "oauth_creds.json", "GEMINI.md"), ()),
-    ("cursor", ".cursor", ("mcp.json", "hooks.json"), (("rules", 2, INSTRUCTION_SUFFIXES),)),
+    ("gemini", ".gemini", ("settings.json", "oauth_creds.json", "GEMINI.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
+    ("cursor", ".cursor", ("mcp.json", "hooks.json"), (("rules", 2, INSTRUCTION_SUFFIXES), ("skills", 5, INSTRUCTION_SUFFIXES))),
     ("grok", ".grok", TOP_LEVEL, (("skills", 5, INSTRUCTION_SUFFIXES),)),
     ("t3", ".t3", TOP_LEVEL, ()),
     ("agents", ".agents", (), (("skills", 5, INSTRUCTION_SUFFIXES),)),
-    ("opencode", ".config/opencode", ("opencode.json", "auth.json", "AGENTS.md"), ()),
+    ("opencode", ".config/opencode", ("opencode.json", "auth.json", "AGENTS.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
 )
 # Files directly under HOME.
 FILES = (("claude", ".claude.json"), ("mcp", ".mcp.json"))

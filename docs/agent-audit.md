@@ -15,11 +15,11 @@ stops adding files after a fixed count. Caches, transcripts and project history
 
 - `~/.claude/` (settings, local settings, credentials, `CLAUDE.md`, `skills/`, and `hooks/` for links only) and `~/.claude.json`
 - `~/.codex/` (`auth.json`, `config.toml`, `AGENTS.md`, `skills/`)
-- `~/.gemini/` (`settings.json`, `oauth_creds.json`, `GEMINI.md`)
-- `~/.cursor/` (`mcp.json`, `hooks.json`, `rules/`)
+- `~/.gemini/` (`settings.json`, `oauth_creds.json`, `GEMINI.md`, `skills/`)
+- `~/.cursor/` (`mcp.json`, `hooks.json`, `rules/`, `skills/`)
 - `~/.grok/`, `~/.t3/` (top-level config and instruction files only)
 - `~/.agents/skills/`
-- `~/.config/opencode/` (`opencode.json`, `auth.json`, `AGENTS.md`)
+- `~/.config/opencode/` (`opencode.json`, `auth.json`, `AGENTS.md`, `skills/`)
 - `~/.mcp.json`
 
 Symlinks are checked too. A link that leads outside your home folder is noted,

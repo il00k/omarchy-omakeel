@@ -7,6 +7,7 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 ### Added
 
 - **Board size.** **Expand** in the board header, or `F11`, fills the screen with a comfortable margin, and **Restore** goes back. A grip in the bottom-right corner drags the board to any size that fits the screen, and double-clicking the grip returns to the default. The size is kept while the shell runs. See `docs/board.md`.
+- **More skill folders.** The AI agent audit now also walks `~/.gemini/skills/`, `~/.cursor/skills/`, and `~/.config/opencode/skills/` for `.md` and `.mdc` files, so every supported agent's `skills/` folder is checked. See `docs/agent-audit.md`.
 
 ### Fixed
 
