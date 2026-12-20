@@ -38,7 +38,8 @@ function parseDocument(text) {
   if (typeof text !== "string" || text.length === 0 || text.length > MAX_INPUT) return null
   var doc
   try { doc = JSON.parse(text) } catch (e) { return null }
-  if (!doc || doc.schema !== SCHEMA || !doc.summary || !Array.isArray(doc.findings)) return null
+  if (!doc || doc.schema !== SCHEMA || !doc.summary || typeof doc.summary !== "object" || !Array.isArray(doc.findings)) return null
+  doc.summary = parseSummary(doc.summary)
   var findings = []
   for (var i = 0; i < doc.findings.length; i++) {
     var f = doc.findings[i]
@@ -47,6 +48,25 @@ function parseDocument(text) {
   }
   doc.findings = findings
   return doc
+}
+
+var SUMMARY_COUNTS = ["urgent", "warning", "quiet", "snoozed"]
+
+// The summary with every count a whole number from 0 up, so the bar's count
+// and tooltip never show NaN, a negative, or a string from a corrupt file.
+function parseSummary(raw) {
+  var out = {}
+  for (var key in raw) out[key] = raw[key]
+  for (var i = 0; i < SUMMARY_COUNTS.length; i++) {
+    var value = raw[SUMMARY_COUNTS[i]]
+    out[SUMMARY_COUNTS[i]] = typeof value === "number" && isFinite(value) && value >= 0 ? Math.floor(value) : 0
+  }
+  out.barVisible = raw.barVisible === true
+  out.woke = Array.isArray(raw.woke) ? raw.woke.filter(function (w) { return w && typeof w.id === "string" }) : []
+  var drift = raw.drift
+  out.drift = drift && typeof drift === "object" && typeof drift.newCount === "number" && typeof drift.resolvedCount === "number"
+    ? drift : null
+  return out
 }
 
 // Printf-style fill: "%1" and "%2" become the arguments in order.
