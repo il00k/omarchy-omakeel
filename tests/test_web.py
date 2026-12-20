@@ -1,7 +1,7 @@
 """The intelligence HTTP path: redirect checks, one wall-clock budget, and the size cap.
 
 A local HTTPS server on 127.0.0.1 stands in for the services. The allowlist is
-patched to "localhost" for the test, and the client trusts only the test
+patched to "localhost" and the pinned port to the server's port for the test, and the client trusts only the test
 certificate through the private _context argument.
 """
 
@@ -57,6 +57,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "relative": "/ok",
                 "http": f"http://localhost:{port}/ok",
                 "other": "https://example.com/",
+                "port": f"https://localhost:{8443 if port != 8443 else 8444}/ok",
                 "userinfo": f"https://user:pass@localhost:{port}/ok",
                 "ok": f"https://localhost:{port}/ok",
                 "loop": f"https://localhost:{port}/redir/loop",
@@ -107,6 +108,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
+class CheckUrlTests(unittest.TestCase):
+    """The allowlist check alone, against the real hosts and port."""
+
+    def test_an_allowlisted_host_is_reachable_only_on_port_443(self):
+        for url in ("https://api.osv.dev/v1/query", "https://api.osv.dev:443/v1/query",
+                    "https://vulnerability.circl.lu:443/api/cve/CVE-2024-3094", "https://api.osv.dev:/v1/query"):
+            web.check_url(url)
+        for url in ("https://api.osv.dev:8443/v1/query", "https://api.osv.dev:80/v1/query",
+                    "https://api.osv.dev:0/v1/query", "https://vulnerability.circl.lu:444/",
+                    "https://api.osv.dev:65536/", "https://api.osv.dev:-1/"):
+            with self.assertRaises(ValueError, msg=url):
+                web.check_url(url)
+
+
 @unittest.skipUnless(shutil.which("openssl"), "openssl is needed to make a test certificate")
 class WebTests(unittest.TestCase):
     @classmethod
@@ -140,6 +155,12 @@ class WebTests(unittest.TestCase):
         patcher = mock.patch.object(web, "ALLOWED_HOSTS", ("localhost",))
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.allow_port(self.server.server_address[1])
+
+    def allow_port(self, port):
+        patcher = mock.patch.object(web, "HTTPS_PORT", port)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def get(self, path, timeout=5, body=None):
         return web.request_text(self.base + path, body, timeout=timeout, _context=self.client)
@@ -158,6 +179,10 @@ class WebTests(unittest.TestCase):
     def test_a_redirect_to_a_host_off_the_allowlist_is_refused(self):
         with self.assertRaisesRegex(ValueError, "allowlist"):
             self.get("/redir/other")
+
+    def test_a_redirect_to_another_port_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "port"):
+            self.get("/redir/port")
 
     def test_a_redirect_with_userinfo_is_refused(self):
         with self.assertRaisesRegex(ValueError, "user name"):
@@ -227,6 +252,7 @@ class WebTests(unittest.TestCase):
         listener, held = self.full_backlog()
         try:
             port = listener.getsockname()[1]
+            self.allow_port(port)
             self.assert_times_out(lambda: web.request_text(
                 f"https://localhost:{port}/", timeout=2, _context=self.client))
         finally:
@@ -258,6 +284,7 @@ class WebTests(unittest.TestCase):
 
         threading.Thread(target=drip, daemon=True).start()
         port = listener.getsockname()[1]
+        self.allow_port(port)
         with mock.patch.object(web.socket, "getaddrinfo", self.ipv4_only):
             self.assert_times_out(lambda: web.request_text(
                 f"https://localhost:{port}/", timeout=2, _context=self.client))

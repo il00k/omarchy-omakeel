@@ -46,7 +46,8 @@ agents facts when the scanner has them.
   the lookup incomplete, so snoozes under `intel:osv:` are kept until a later
   scan reads every detail.
 - A response over 1 MiB, a bad shape, or a timeout counts as unavailable. The timeout is one 15 second budget for the whole request: the name lookup, connecting, the TLS handshake, the headers, every redirect, and the body. A redirect's own body is held to the same 1 MiB cap.
-- A redirect is followed only to an `https://` URL on the same allowlist, with no user name or password, and at most 5 times. Any other redirect counts as unavailable.
+- Every request goes to port 443. A URL that names any other port is refused.
+- A redirect is followed only to an `https://` URL on the same allowlist and port, with no user name or password, and at most 5 times. Any other redirect counts as unavailable.
 - When the lookup fails, its findings are left out of that scan and their
   snoozes are kept, because a failed check proves nothing.
 

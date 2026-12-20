@@ -1,8 +1,8 @@
 """The one HTTP path the opt-in intelligence checks use.
 
-Only the fixed HTTPS hosts below are reachable. The first URL and every
-redirect are checked the same way: https, an allowlisted host, and no user
-name or password. Each request has one wall-clock budget that covers the
+Only the fixed HTTPS hosts below are reachable, on port 443. The first URL
+and every redirect are checked the same way: https, an allowlisted host, port
+443 or none given, and no user name or password. Each request has one wall-clock budget that covers the
 name lookup, connecting, the TLS handshake, the response headers, every
 redirect and the body. Every response, a redirect's included, is read under
 the same size cap. A
@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 
 ALLOWED_HOSTS = ("api.osv.dev", "vulnerability.circl.lu")
+HTTPS_PORT = 443
 TIMEOUT = 15
 MAX_BYTES = 1024 * 1024
 MAX_REDIRECTS = 5
@@ -35,7 +36,7 @@ class NotFound(ValueError):
 
 
 def check_url(url):
-    """Raise ValueError unless url is https on an allowlisted host, with no userinfo."""
+    """Raise ValueError unless url is https on an allowlisted host and port 443, with no userinfo."""
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
@@ -47,6 +48,8 @@ def check_url(url):
         raise ValueError("URL must not carry a user name or password")
     if (parts.hostname or "").lower() not in ALLOWED_HOSTS:
         raise ValueError("host is not on the OmaKeel allowlist")
+    if port is not None and port != HTTPS_PORT:
+        raise ValueError("only port 443 is allowed")
 
 
 class _Budget:
