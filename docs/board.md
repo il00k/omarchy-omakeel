@@ -20,7 +20,9 @@ OWASP tags (for example `MCP01`) are chips in the detail pane. Each chip links t
 `Send to agent` opens your default agent with the finding, after you confirm. OmaKeel cannot make an agent ask before it acts: the prompt asks, but the agent runs with whatever tool permissions it is configured with. What the board does instead:
 
 - After you click **Send to agent**, the board reads the id from `omarchy-default-agent` and shows a confirmation: "Launches <agent> in an interactive terminal with its own configured tool permissions, apart from a read-only or plan mode OmaKeel can turn on for it. Use Copy fix prompt if you want to review or paste it yourself." Nothing launches until you click **Launch <agent>**. **Cancel** sends nothing.
-- An empty answer, an unknown id, or an id with no launch entry sends nothing and says so.
+- An empty answer, an unknown id, or an id with no launch entry sends nothing and says so. If `omarchy-default-agent` itself fails, the board says it could not open the agent; it reads the answer only after the command exits, so a failure is never shown as "no default agent".
+- A waiting confirmation belongs to the card it came from. Selecting another finding, a rescan that rebuilds the list, or closing the board drops it, so **Launch** can never send a different finding than the one you clicked.
+- Each launch runs in its own process, which is removed when its terminal closes. A terminal that closes with an error after you moved to another card does not mark that card's send as failed.
 - The command is an argument array, never a shell string. The prompt is one argument.
 - Where the harness has a flag that limits edits, checked against that harness's own `--help`, the launch passes it:
 

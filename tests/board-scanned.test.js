@@ -325,14 +325,17 @@ test("sendPlan labels the harness, so the confirmation can name it", () => {
 })
 
 test("the board launches Send to agent only from the confirmation", () => {
+  // Only a confirm event on a waiting confirmation reaches "sent".
+  const finding = { id: "agent:a", kind: "agent-plaintext-secret", level: "warning", params: {}, evidence: {} }
+  const reading = M.sendReduce(M.SEND_IDLE, { type: "start", finding })
+  const waiting = M.sendReduce(reading, { type: "agent", exitCode: 0, output: "claude", t })
+  assert.equal(waiting.state, "confirm", "reading the agent never launches")
+  for (const s of [M.SEND_IDLE, reading]) assert.notEqual(M.sendReduce(s, { type: "confirm" }).state, "sent")
+  assert.equal(M.sendReduce(waiting, { type: "confirm" }).state, "sent")
+  // And the board calls launchAgent in one place, behind that state.
   const panel = fs.readFileSync(path.join(root, "Panel.qml"), "utf8")
-  const onDefault = panel.slice(panel.indexOf("function onDefaultAgent"), panel.indexOf("function confirmSend"))
-  assert.ok(onDefault.length > 0)
-  assert.equal(onDefault.indexOf("launchAgent"), -1, "onDefaultAgent must not launch")
-  assert.ok(onDefault.indexOf('root.sendState = "confirm"') >= 0)
   const confirm = panel.slice(panel.indexOf("function confirmSend"), panel.indexOf("function cancelSend"))
-  assert.ok(confirm.indexOf('root.sendState !== "confirm"') >= 0)
-  assert.ok(confirm.indexOf("root.launchAgent(argv)") >= 0)
+  assert.match(confirm, /root\.sendEvent\(\{ type: "confirm" \}\)\s+if \(root\.sendState === "sent"\) root\.launchAgent\(argv, root\.send\.serial\)/)
   assert.ok(panel.indexOf("onClicked: root.confirmSend()") >= 0)
   assert.ok(panel.indexOf("onClicked: root.cancelSend()") >= 0)
   assert.equal((panel.match(/root\.launchAgent\(/g) || []).length, 1)

@@ -50,14 +50,12 @@ Item {
   // findings | mcp | checks: the tab the left and right panes show.
   property string view: "findings"
   property string promptTarget: Model.TARGETS[0].id
-  // Send to agent: "" | reading | confirm | sent | cancelled | none |
-  // unsupported | failed. The finding is captured at the click, so a reply
-  // never lands on another card. The launch waits in sendArgv until the user
-  // confirms it.
-  property string sendState: ""
-  property string sendAgent: ""
-  property var sendFinding: null
-  property var sendArgv: []
+  // Send to agent, as the Model.sendReduce state machine. The finding is
+  // captured at the click, so a reply never lands on another card, and the
+  // launch waits in send.argv until the user confirms it.
+  property var send: Model.SEND_IDLE
+  readonly property string sendState: send.state
+  readonly property string sendAgent: send.agent
 
   readonly property var summary: doc ? doc.summary : null
   readonly property var config: doc && doc.config ? doc.config : defaultConfig
@@ -148,7 +146,7 @@ Item {
     root.filter = "all"
     root.query = ""
     root.view = "findings"
-    root.sendState = ""
+    root.sendEvent({ type: "reset" })
     searchField.text = ""
     root.selectedIndex = 0
     root.selectedId = ""
@@ -159,7 +157,7 @@ Item {
 
   function close() {
     root.opened = false
-    root.sendState = ""
+    root.sendEvent({ type: "reset" })
     if (root.hiding) return
     root.hiding = true
     if (root.shell && typeof root.shell.hide === "function")
@@ -182,6 +180,7 @@ Item {
     else if (found >= 0) root.selectedIndex = found
     else root.selectedIndex = 0
     root.rememberSelection()
+    root.sendEvent({ type: "rows", selectedId: root.selectedId })
     if (root.selectedId !== keepId) detailFlick.contentY = 0
     Qt.callLater(function() {
       if (root.rows.length > 0) findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
@@ -193,7 +192,7 @@ Item {
     root.selectedIndex = Math.max(0, Math.min(index, root.rows.length - 1))
     root.rememberSelection()
     // A send status belongs to the card it was sent from; moving on clears it.
-    root.sendState = ""
+    root.sendEvent({ type: "reset" })
     findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
     detailFlick.contentY = 0
   }
@@ -357,60 +356,48 @@ Item {
   // show the confirmation with the mapped harness. Only confirmSend launches
   // it. Both steps are argv arrays. Nothing launches for "" (no default) or
   // an unknown id.
+  function sendEvent(event) {
+    root.send = Model.sendReduce(root.send, event)
+  }
+
   function startSend() {
     if (!root.selected || defaultAgentProcess.running) return
-    root.sendArgv = []
-    root.sendFinding = root.selected
-    root.sendAgent = ""
-    root.sendState = "reading"
+    root.sendEvent({ type: "start", finding: root.selected })
+    if (root.sendState !== "reading") return
     defaultAgentProcess.command = ["omarchy-default-agent"]
     defaultAgentProcess.running = true
   }
 
-  function onDefaultAgent(output) {
-    if (root.sendState !== "reading" || !root.sendFinding) return
-    var plan = Model.sendPlan(output, root.sendFinding, strings.t)
-    if (plan.state === "none") {
-      root.sendState = "none"
-    } else if (plan.state === "unsupported") {
-      root.sendAgent = plan.agent
-      root.sendState = "unsupported"
-    } else {
-      root.sendAgent = plan.label
-      root.sendArgv = plan.argv
-      root.sendState = "confirm"
-    }
-  }
-
   function confirmSend() {
-    if (root.sendState !== "confirm" || root.sendArgv.length === 0) return
-    var argv = root.sendArgv
-    root.sendArgv = []
-    root.sendState = "sent"
-    root.launchAgent(argv)
+    var argv = root.send.argv
+    root.sendEvent({ type: "confirm" })
+    if (root.sendState === "sent") root.launchAgent(argv, root.send.serial)
   }
 
   function cancelSend() {
-    if (root.sendState !== "confirm") return
-    root.sendArgv = []
-    root.sendState = "cancelled"
+    root.sendEvent({ type: "cancel" })
   }
 
   // A terminal lives as long as its window, so each launch gets a Process of
   // its own; a shared one would refuse the next send until the window closed.
+  // Its exit carries the send's serial, so a window closed after the user
+  // moved on cannot mark a later send failed, and the Process is destroyed
+  // once it ends.
   Component {
     id: launchComponent
     Process {
+      property int serial: 0
       onExited: function(exitCode) {
-        if (exitCode !== 0) root.sendState = "failed"
+        root.sendEvent({ type: "launched", serial: serial, exitCode: exitCode })
+        destroy()
       }
     }
   }
 
-  function launchAgent(argv) {
-    var launch = launchComponent.createObject(root, { command: argv })
+  function launchAgent(argv, serial) {
+    var launch = launchComponent.createObject(root, { command: argv, serial: serial })
     if (launch === null) {
-      root.sendState = "failed"
+      root.sendEvent({ type: "launched", serial: serial, exitCode: -1 })
       return
     }
     launch.running = true
@@ -419,13 +406,14 @@ Item {
   Process {
     id: defaultAgentProcess
     stdout: StdioCollector {
+      id: agentText
       waitForEnd: true
-      onStreamFinished: root.onDefaultAgent(text)
     }
-    // A failed read (command missing) reports here; a clean exit is handled
-    // by the output above, whichever of the two arrives first.
+    // The exit comes after stdout has ended, so the read resolves here once,
+    // with the full output: a failed read with empty output is a failure,
+    // not "no default agent".
     onExited: function(exitCode) {
-      if (exitCode !== 0 && root.sendState === "reading") root.sendState = "failed"
+      root.sendEvent({ type: "agent", exitCode: exitCode, output: agentText.text, t: strings.t })
     }
   }
 

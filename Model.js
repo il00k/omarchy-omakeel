@@ -1059,6 +1059,62 @@ function sendPlan(output, f, t) {
   return { state: "ok", agent: id, label: label, argv: AGENT_LAUNCH[id](prompt) }
 }
 
+// Send to agent is one state machine. state is "" | reading | confirm | sent
+// | cancelled | none | unsupported | failed. finding is the card the click
+// came from, argv the launch waiting for Confirm, and serial counts sends so
+// a late reply or exit from an earlier one is ignored.
+var SEND_IDLE = { state: "", agent: "", argv: [], finding: null, serial: 0 }
+
+function sendWith(send, changes) {
+  var out = {}
+  for (var key in SEND_IDLE) out[key] = send[key]
+  for (var change in changes) out[change] = changes[change]
+  return out
+}
+
+// The next send state for an event:
+//   start {finding}        a Send to agent click
+//   agent {exitCode, output, t}  omarchy-default-agent exited
+//   confirm, cancel        the confirmation buttons
+//   launched {serial, exitCode}  a launched terminal exited
+//   rows {selectedId}      the board rebuilt its list
+//   reset                  the board opened, closed, or moved to another card
+function sendReduce(send, event) {
+  var s = send && typeof send === "object" ? send : SEND_IDLE
+  switch (event.type) {
+    case "start":
+      if (s.state === "reading" || !event.finding) return s
+      return sendWith(SEND_IDLE, { state: "reading", finding: event.finding, serial: s.serial + 1 })
+    case "agent":
+      if (s.state !== "reading" || !s.finding) return s
+      // Only the exit decides, after stdout has ended: a failed read with no
+      // output is a failure, not "no default agent".
+      if (event.exitCode !== 0) return sendWith(s, { state: "failed" })
+      var plan = sendPlan(event.output, s.finding, event.t)
+      if (plan.state === "none") return sendWith(s, { state: "none" })
+      if (plan.state === "unsupported") return sendWith(s, { state: "unsupported", agent: plan.agent })
+      return sendWith(s, { state: "confirm", agent: plan.label, argv: plan.argv })
+    case "confirm":
+      if (s.state !== "confirm" || s.argv.length === 0) return s
+      return sendWith(s, { state: "sent", argv: [] })
+    case "cancel":
+      if (s.state !== "confirm") return s
+      return sendWith(s, { state: "cancelled", argv: [] })
+    case "launched":
+      if (event.serial !== s.serial || s.state !== "sent" || event.exitCode === 0) return s
+      return sendWith(s, { state: "failed" })
+    case "rows":
+      // A rebuilt list keeps a finished send's note on its own card, and
+      // drops anything waiting: its argv was built from the old document.
+      var same = s.finding && s.finding.id === event.selectedId
+      if (s.state === "" || (same && s.state !== "reading" && s.state !== "confirm")) return s
+      return sendWith(SEND_IDLE, { serial: s.serial + 1 })
+    case "reset":
+      return sendWith(SEND_IDLE, { serial: s.serial + 1 })
+  }
+  return s
+}
+
 // ---- MCP posture and prerequisites
 
 var MCP_MAX = 60
