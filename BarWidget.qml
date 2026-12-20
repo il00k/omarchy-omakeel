@@ -9,7 +9,9 @@ import "Model.js" as Model
 // OmaKeel bar widget: stays out of the bar while the last scan found nothing
 // urgent and no warnings, unless "Always show icon in bar" is on. When a
 // check could not run (arch-audit missing or failing, KEV unavailable) it
-// shows a neutral "?" instead, so a partial scan never looks all clear. A click
+// shows a neutral "?" instead, so a partial scan never looks all clear. The
+// "?" also stands for a latest.json that could not be read and a first scan
+// that failed, and the first scan shows as "…" while it runs. A click
 // opens a short peek: one headline, the last scan, up to three urgent or
 // warning titles, Rescan, and Open board. Count tiles and tab counts live on
 // the board, Panel.qml.
@@ -38,6 +40,8 @@ BarWidget {
     Commons.Color.popups.text.b, Model.SECONDARY_ALPHA)
 
   property var doc: null
+  // ok | none | error, from the last read-latest run (Model.readLatestResult).
+  property string load: "none"
   property var queue: []
   property bool busy: false
   property bool scanFailed: false
@@ -47,14 +51,14 @@ BarWidget {
   property bool popupOpen: false
 
   readonly property var summary: doc ? doc.summary : null
-  readonly property string barState: Model.barState(summary, doc ? doc.findings : [])
-  readonly property bool hasAlert: barState === "alert"
+  readonly property string surface: Model.surfaceState(load, busy, scanFailed, summary, doc ? doc.findings : [])
+  readonly property bool hasAlert: surface === "alert"
   readonly property string headline: Model.barHeadline(summary, doc ? doc.findings : [], strings.t)
   readonly property var preview: Model.barPreview(doc ? doc.findings : [])
 
   // Hidden while nothing is urgent or a warning, except while its card is open
   // or "Always show icon in bar" is on, so a clean machine can still be opened.
-  visible: Model.barShown(root.barState !== "clear", root.popupOpen, setting("alwaysShow", false))
+  visible: Model.barShown(Model.surfaceMarked(root.surface), root.popupOpen, setting("alwaysShow", false))
   implicitWidth: visible ? button.implicitWidth : 0
   implicitHeight: button.implicitHeight
 
@@ -104,15 +108,15 @@ BarWidget {
   }
 
   function applyLatest(exitCode, text) {
-    if (exitCode === 0) {
-      root.doc = Model.parseDocument(text)
-    } else {
-      root.doc = null
-      // First run on a machine with no scan yet: scan once, so the card has data.
-      if (exitCode === 3 && !root.scanAttempted) {
-        root.scanAttempted = true
-        root.runScanner(["scan"])
-      }
+    var result = Model.readLatestResult(exitCode, text)
+    root.load = result.load
+    root.doc = result.doc
+    // First run on a machine with no scan yet: scan once, so the card has
+    // data. The board may start the same first scan; --if-missing makes the
+    // second one wait for the scan lock, find latest.json, and stop.
+    if (result.load === "none" && !root.scanAttempted) {
+      root.scanAttempted = true
+      root.runScanner(["scan", "--if-missing"])
     }
     if (root.latestReread) {
       root.latestReread = false
@@ -180,9 +184,9 @@ BarWidget {
     active: root.summary !== null && root.summary.urgent > 0
     text: root.hasAlert
       ? root.shieldIcon + " " + Commons.I18n.formatNumber(root.summary.urgent + root.summary.warning)
-      : root.barState === "unknown" ? root.shieldIcon + " ?" : root.shieldIcon
-    tooltipText: root.barState === "unknown" ? strings.t("bar.unknown.tooltip")
-      : root.summary ? Model.tooltip(root.summary, strings.t) : strings.t("title")
+      : root.surface === "scanning" ? root.shieldIcon + " \u2026"
+      : Model.surfaceMarked(root.surface) ? root.shieldIcon + " ?" : root.shieldIcon
+    tooltipText: Model.surfaceTooltip(root.surface, root.summary, strings.t)
     onPressed: function(mouseButton) { root.popupOpen = !root.popupOpen }
   }
 
@@ -275,6 +279,24 @@ BarWidget {
       // Urgent red as text fails 4.5:1 on light themes; the tint carries the red.
       Rectangle {
         width: parent.width
+        visible: root.load === "error"
+        height: loadFailedText.implicitHeight + Style.space(12)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, Model.BADGE_TINT)
+        border.color: Commons.Color.urgent
+        border.width: Math.max(1, Style.space(1))
+
+        Label {
+          id: loadFailedText
+          x: Style.space(8)
+          y: Style.space(6)
+          width: parent.width - Style.space(16)
+          text: strings.t("load.failed")
+        }
+      }
+
+      Rectangle {
+        width: parent.width
         visible: root.scanFailed
         height: scanFailedText.implicitHeight + Style.space(12)
         radius: Style.cornerRadius
@@ -299,7 +321,7 @@ BarWidget {
 
       Caption {
         width: parent.width
-        visible: root.doc === null
+        visible: root.surface === "none"
         text: strings.t("never")
       }
 

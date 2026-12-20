@@ -275,6 +275,49 @@ function coverageLine(findings, t) {
   return parts.length > 0 ? fill(t("coverage.line"), [parts.join(", ")]) : ""
 }
 
+var READ_NO_SCAN = 3
+
+// What a `read-latest` run means. load is "ok" with the parsed document,
+// "none" when there is no scan yet (exit 3), or "error" when the reader
+// refused the file (over 4 MiB, a symlink, not a regular file) or printed
+// something that is not a document this plugin reads. An error must never
+// look like "No scan yet".
+function readLatestResult(exitCode, text) {
+  if (exitCode === READ_NO_SCAN) return { load: "none", doc: null }
+  var doc = exitCode === 0 ? parseDocument(text) : null
+  return doc ? { load: "ok", doc: doc } : { load: "error", doc: null }
+}
+
+// What the bar and board say about the scan as a whole. A read document
+// decides with barState (alert, unknown or clear). Without one: "load-error"
+// when latest.json could not be read, "scan-error" when the scan meant to
+// write it failed, "scanning" while it runs, and "none" before it starts.
+function surfaceState(load, busy, scanFailed, summary, findings) {
+  if (load === "ok") return barState(summary, findings)
+  if (load === "error") return "load-error"
+  if (scanFailed) return "scan-error"
+  if (busy) return "scanning"
+  return "none"
+}
+
+// Every state but an all-clear and "nothing yet" marks the bar icon, so a
+// failed read, a failed first scan, or one in progress is never hidden.
+function surfaceMarked(state) {
+  return state !== "clear" && state !== "none"
+}
+
+var SURFACE_TOOLTIPS = {
+  unknown: "bar.unknown.tooltip",
+  "load-error": "load.failed.tooltip",
+  "scan-error": "scan.failed.tooltip",
+  scanning: "scanning"
+}
+
+function surfaceTooltip(state, summary, t) {
+  if (SURFACE_TOOLTIPS.hasOwnProperty(state)) return t(SURFACE_TOOLTIPS[state])
+  return summary ? tooltip(summary, t) : t("title")
+}
+
 // A CVE id the trackers accept: CVE-YYYY-N..., with at least four digits
 // after the year. Anything else is dropped before a URL is built.
 function isCveId(value) {

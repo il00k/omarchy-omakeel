@@ -32,6 +32,9 @@ Item {
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
 
   property var doc: null
+  // ok | none | error, from the last read-latest run (Model.readLatestResult).
+  property string load: "none"
+  readonly property string surface: Model.surfaceState(load, busy, scanFailed, summary, doc ? doc.findings : [])
   property var queue: []
   property bool busy: false
   property bool scanFailed: false
@@ -256,14 +259,14 @@ Item {
   }
 
   function applyLatest(exitCode, text) {
-    if (exitCode === 0) {
-      root.doc = Model.parseDocument(text)
-    } else {
-      root.doc = null
-      if (exitCode === 3 && !root.scanAttempted) {
-        root.scanAttempted = true
-        root.runScanner(["scan"])
-      }
+    var result = Model.readLatestResult(exitCode, text)
+    root.load = result.load
+    root.doc = result.doc
+    // The bar widget may start the same first scan; --if-missing makes the
+    // second one wait for the scan lock, find latest.json, and stop.
+    if (result.load === "none" && !root.scanAttempted) {
+      root.scanAttempted = true
+      root.runScanner(["scan", "--if-missing"])
     }
     root.rebuildRows()
     if (root.latestReread) {
@@ -947,6 +950,23 @@ Item {
           // red in its tint and draws its words in the foreground.
           Rectangle {
             width: parent.width
+            visible: root.load === "error"
+            height: loadFailedText.implicitHeight + Style.space(12)
+            radius: root.cornerRadius
+            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
+            border.color: Commons.Color.urgent
+            border.width: Math.max(1, Style.space(1))
+
+            Label {
+              id: loadFailedText
+              x: Style.space(8)
+              y: Style.space(6)
+              width: parent.width - Style.space(16)
+              text: strings.t("load.failed")
+            }
+          }
+          Rectangle {
+            width: parent.width
             visible: root.scanFailed
             height: scanFailedText.implicitHeight + Style.space(12)
             radius: root.cornerRadius
@@ -964,7 +984,7 @@ Item {
           }
           Caption {
             width: parent.width
-            visible: root.doc === null
+            visible: root.surface === "none"
             text: strings.t("never")
           }
 
