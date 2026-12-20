@@ -56,23 +56,39 @@ test("an earlier launch's exit cannot mark a later send failed", () => {
   assert.equal(M.sendReduce(second, { type: "launched", serial: second.serial, exitCode: 0 }).state, "sent")
 })
 
-test("a rebuilt list drops a waiting confirmation, so Launch cannot send the wrong finding", () => {
-  const waiting = run([{ type: "start", finding: A }, { type: "agent", exitCode: 0, output: "claude", t }])
-  for (const selectedId of ["agent:a", "agent:b", ""]) {
-    const s = M.sendReduce(waiting, { type: "rows", selectedId })
-    assert.equal(s.state, "", selectedId)
-    assert.deepEqual(s.argv, [])
-    assert.equal(s.finding, null)
-    assert.equal(M.sendReduce(s, { type: "confirm" }).state, "", "nothing left to launch")
-  }
+test("a rebuilt list drops a waiting send when the selected finding changed, went away, or its prompt changed", () => {
   const reading = run([{ type: "start", finding: A }])
-  assert.equal(M.sendReduce(reading, { type: "rows", selectedId: "agent:a" }).state, "")
+  const waiting = run([{ type: "agent", exitCode: 0, output: "claude", t }], reading)
+  const changedA = Object.assign({}, A, { evidence: { paths: ["/home/u/.codex/config.toml"] } })
+  for (const pending of [reading, waiting]) {
+    for (const finding of [B, null, changedA]) {
+      const s = M.sendReduce(pending, { type: "rows", finding })
+      assert.equal(s.state, "", pending.state + " " + JSON.stringify(finding))
+      assert.deepEqual(s.argv, [])
+      assert.equal(s.finding, null)
+      assert.equal(M.sendReduce(s, { type: "confirm" }).state, "", "nothing left to launch")
+    }
+  }
+})
+
+test("a rebuilt list keeps a waiting send when the same finding with the same prompt is still selected", () => {
+  // Opening the board reads latest.json again and rebuilds the list; a Send
+  // started before that read finishes must survive it.
+  const sameA = JSON.parse(JSON.stringify(A))
+  const reading = run([{ type: "start", finding: A }])
+  const kept = M.sendReduce(reading, { type: "rows", finding: sameA })
+  assert.equal(kept, reading)
+  const waiting = run([{ type: "agent", exitCode: 0, output: "claude", t }], kept)
+  assert.equal(waiting.state, "confirm")
+  const stillWaiting = M.sendReduce(waiting, { type: "rows", finding: sameA })
+  assert.equal(stillWaiting, waiting)
+  assert.equal(M.sendReduce(stillWaiting, { type: "confirm" }).state, "sent")
 })
 
 test("a finished send keeps its note on its own card through a rebuild, and clears on another card", () => {
   const sent = run([{ type: "start", finding: A }, { type: "agent", exitCode: 0, output: "claude", t }, { type: "confirm" }])
-  assert.equal(M.sendReduce(sent, { type: "rows", selectedId: "agent:a" }).state, "sent")
-  assert.equal(M.sendReduce(sent, { type: "rows", selectedId: "agent:b" }).state, "")
+  assert.equal(M.sendReduce(sent, { type: "rows", finding: A }).state, "sent")
+  assert.equal(M.sendReduce(sent, { type: "rows", finding: B }).state, "")
 })
 
 test("a reply that arrives after a reset is ignored", () => {
@@ -97,5 +113,5 @@ test("the board resolves the default agent on exit only, and destroys each looku
   assert.match(panel, /id: agentLookupComponent[\s\S]*?onExited: function\(exitCode\) \{\s*root\.sendEvent\(\{ type: "agent", serial: serial, exitCode: exitCode, output: agentText\.text, t: strings\.t \}\)\s*destroy\(\)/)
   assert.doesNotMatch(panel, /defaultAgentProcess/, "no shared lookup Process can block the next send")
   assert.match(panel, /id: launchComponent[\s\S]*?destroy\(\)/)
-  assert.match(panel, /root\.sendEvent\(\{ type: "rows", selectedId: root\.selectedId \}\)/)
+  assert.match(panel, /root\.sendEvent\(\{ type: "rows", finding: root\.selected \}\)/)
 })

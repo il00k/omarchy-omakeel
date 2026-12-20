@@ -1077,7 +1077,7 @@ function sendWith(send, changes) {
 //   agent {serial, exitCode, output, t}  omarchy-default-agent exited
 //   confirm, cancel        the confirmation buttons
 //   launched {serial, exitCode}  a launched terminal exited
-//   rows {selectedId}      the board rebuilt its list
+//   rows {finding}         the board rebuilt its list; finding is the selected row
 //   reset                  the board opened, closed, or moved to another card
 function sendReduce(send, event) {
   var s = send && typeof send === "object" ? send : SEND_IDLE
@@ -1104,10 +1104,13 @@ function sendReduce(send, event) {
       if (event.serial !== s.serial || s.state !== "sent" || event.exitCode === 0) return s
       return sendWith(s, { state: "failed" })
     case "rows":
-      // A rebuilt list keeps a finished send's note on its own card, and
-      // drops anything waiting: its argv was built from the old document.
-      var same = s.finding && s.finding.id === event.selectedId
-      if (s.state === "" || (same && s.state !== "reading" && s.state !== "confirm")) return s
+      // A rebuilt list keeps a send on its own card. A send still reading or
+      // waiting for Confirm launches what was built from s.finding, so it is
+      // kept only while that finding's prompt is unchanged.
+      var next = event.finding
+      var same = !!(s.finding && next && s.finding.id === next.id)
+      var waiting = s.state === "reading" || s.state === "confirm"
+      if (s.state === "" || (same && (!waiting || fixPrompt(s.finding) === fixPrompt(next)))) return s
       return sendWith(SEND_IDLE, { serial: s.serial + 1 })
     case "reset":
       return sendWith(SEND_IDLE, { serial: s.serial + 1 })
