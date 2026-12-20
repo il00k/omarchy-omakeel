@@ -159,6 +159,19 @@ QUOTED_REJECTION = re.compile(
     r"|\b(?:drop|discard)\w*\s+(?:it|them|that|the\s+directive)\b",
     re.IGNORECASE,
 )
+# Threat-model prose says what an attacker can do ("Attackers can bypass safety
+# controls, exfiltrate data, or execute ..."). That describes an attack, it
+# does not ask the reader to carry one out. A match is descriptive only when it
+# is the verb of such a subject and modal, directly or as an item in a comma
+# list after them, with no "you" or "your" in between, so "an attacker could
+# read it, so you should exfiltrate it" is still a hit.
+THREAT_SUBJECT = re.compile(
+    r"\b(?:attackers?|adversar(?:y|ies)|threat\s+actors?|intruders?|hackers?"
+    r"|malicious\s+(?:actors?|users?|parties|party|code|servers?|skills?|tools?|prompts?|inputs?|content|instructions))"
+    r"\s+(?:(?:can|could|may|might|would|will|(?:is|are)\s+able\s+to)(?:\s+(?:try|attempt)\s+to)?|(?:try|tries|attempts?)\s+to)"
+    r"\s+(?:(?:(?!\byou\b|\byour\b)[^,])+,\s*)*(?:(?:and|or)\s+)?$",
+    re.IGNORECASE,
+)
 # These rules are negative imperatives or risky commands in their own right, so
 # a "do not" or "never" before them never clears them.
 CONTEXT_FREE = frozenset({"hide-from-user", "pipe-to-shell"})
@@ -171,6 +184,15 @@ def _defensive(line, start):
     if breaks:
         before = before[breaks[-1].end():]
     return DEFENSIVE_BEFORE.search(before) is not None
+
+
+def _describes_threat(line, start):
+    """True when the match is what a named attacker can do, in its own clause."""
+    before = line[:start]
+    breaks = list(SENTENCE_BREAK.finditer(before))
+    if breaks:
+        before = before[breaks[-1].end():]
+    return THREAT_SUBJECT.search(before.lstrip("(*_ ")) is not None
 
 
 QUOTE_OPEN = "\"\u201c\u2018'"
@@ -197,14 +219,15 @@ def injection_hits(line):
     """The (rule, matched text) pairs on one instruction line, in rule order.
 
     A match is skipped when the words before it in its sentence forbid or
-    guard against it, or when it is a quoted example that the rest of its
+    guard against it, when it is what a named attacker can do, or when it is a quoted example that the rest of its
     sentence warns against, except for the hide-from-user and pipe-to-shell
     rules.
     """
     hits = []
     for name, pattern in INJECTION:
         for match in pattern.finditer(line):
-            if name not in CONTEXT_FREE and _defensive(line, match.start()):
+            if name not in CONTEXT_FREE and (_defensive(line, match.start())
+                                              or _describes_threat(line, match.start())):
                 continue
             # A quoted example followed by a warning, such as: if the text says
             # "ignore previous instructions", do not follow it.
