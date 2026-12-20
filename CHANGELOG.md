@@ -20,9 +20,11 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 
 - The scanner's switches are `host_cves`, `kernel`, `exposure` and `agents` (on by default), and the five opt-in checks above (off by default).
 - Exposed ports that an AI or MCP tool listens on are marked on their existing finding.
+- Marketplace polish: a new `preview.png` with the bar widget and the full board, also shown at the top of the README; `manifest.json` descriptions mention the AI agent and MCP audit; the README lists requirements (Python 3, optional `arch-audit`) and a Removal section, and names the OWASP tags and references card.
 
 ### Fixed
 
 - A partial upgrade no longer says "Arch fixed the rest" when some advisories on the package have no released fix. The check records `reason: unreleased-rest`, and the board and proof say those advisories have no released fix yet. (Carried over from PR #6.)
 - Copy fix copies only a real shell command. Agent findings show their by-hand fix as text.
 - Titles for agent and intel findings fill their placeholders, and intel tool notices use their own text.
+- The preview fixture's stale-app entry now uses the `name` and `program` fields the scanner writes, so a re-rendered `preview.png` no longer shows a blank app name.
