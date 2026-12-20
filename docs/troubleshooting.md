@@ -66,7 +66,7 @@ arch-audit --json | head
 
 ## "CISA's exploited list is not available"
 
-OmaKeel could not fetch the KEV feed and has no saved copy. Package findings still appear, just without the exploited mark. This clears once the machine can reach `cisa.gov` and you press **Rescan**.
+OmaKeel could not fetch the KEV feed and has no saved copy. Package findings still appear, just without the exploited mark. This clears once the machine can reach `https://www.cisa.gov` directly and you press **Rescan**. OmaKeel does not use `HTTPS_PROXY` or other proxy variables, so a network that allows the web only through a proxy shows this notice.
 
 "Using a saved copy" means the fetch failed but an older copy exists. Its age is 24 hours or more and it will refresh on the next scan that can reach the feed.
 

@@ -40,6 +40,7 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **Send to agent.** A finding can be handed to your default agent with a prompt that asks it to explain the risk and propose the fix, and to ask before changing any file. It runs only on your click, and only after you confirm a note that says the agent opens with its own configured tool permissions. Where the agent has a read-only or plan-mode flag, OmaKeel passes it. **Copy fix prompt** does the same without launching anything. See [docs/board.md](docs/board.md).
 - **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
 - **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
+- **One hardened HTTPS client.** The KEV feed and the opt-in checks reach only fixed hosts, over HTTPS on port 443, with every redirect checked, one 15 second budget per request, and a size cap. See [docs/architecture.md](docs/architecture.md).
 
 ## Settings
 

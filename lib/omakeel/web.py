@@ -1,14 +1,16 @@
-"""The one HTTP path the opt-in intelligence checks use.
+"""The one HTTP path OmaKeel uses: the CISA KEV feed and the opt-in intelligence checks.
 
-Only the fixed HTTPS hosts below are reachable, on port 443. The first URL
-and every redirect are checked the same way: https, an allowlisted host, port
+Only the fixed HTTPS hosts below are reachable, on port 443. Each caller has
+its own host list, so the intelligence checks cannot reach the KEV host and
+the KEV fetch cannot reach the intelligence hosts. The first URL and every
+redirect are checked the same way: https, a host on the caller's list, port
 443 or none given, and no user name or password. Each request has one wall-clock budget that covers the
 name lookup, connecting, the TLS handshake, the response headers, every
 redirect and the body. Every response, a redirect's included, is read under
-the same size cap. A
-POST sends only the JSON its caller built, and nothing here adds a key, a
-token or a local path. Proxies from the environment are not used. Tests
-never reach this function: they inject a fake through collect.Deps.request.
+the same size cap. A POST sends only the JSON its caller built, and nothing
+here adds a key, a token or a local path. Proxies from the environment are
+not used. Scan tests never reach this function: they inject fakes through
+collect.Deps.request and collect.Deps.fetch.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import urllib.parse
 import urllib.request
 
 ALLOWED_HOSTS = ("api.osv.dev", "vulnerability.circl.lu")
+KEV_HOSTS = ("www.cisa.gov",)
 HTTPS_PORT = 443
 TIMEOUT = 15
 MAX_BYTES = 1024 * 1024
@@ -35,8 +38,11 @@ class NotFound(ValueError):
     """The service has no record for this id (HTTP 404)."""
 
 
-def check_url(url):
-    """Raise ValueError unless url is https on an allowlisted host and port 443, with no userinfo."""
+def check_url(url, hosts=None):
+    """Raise ValueError unless url is https on one of hosts and port 443, with no userinfo.
+
+    hosts defaults to ALLOWED_HOSTS, the intelligence hosts.
+    """
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
@@ -46,7 +52,7 @@ def check_url(url):
         raise ValueError("only https URLs are allowed")
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise ValueError("URL must not carry a user name or password")
-    if (parts.hostname or "").lower() not in ALLOWED_HOSTS:
+    if (parts.hostname or "").lower() not in (ALLOWED_HOSTS if hosts is None else hosts):
         raise ValueError("host is not on the OmaKeel allowlist")
     if port is not None and port != HTTPS_PORT:
         raise ValueError("only port 443 is allowed")
@@ -172,20 +178,22 @@ def _set_timeout(sock, seconds):
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only to a URL that passes check_url, at most MAX_REDIRECTS times."""
 
-    def __init__(self, budget):
+    def __init__(self, budget, hosts, limit):
         self.budget = budget
+        self.hosts = hosts
+        self.limit = limit
         self.hops = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self.hops += 1
         if self.hops > MAX_REDIRECTS:
             raise ValueError("too many redirects")
-        check_url(urllib.parse.urljoin(req.full_url, newurl))
+        check_url(urllib.parse.urljoin(req.full_url, newurl), self.hosts)
         # The stdlib handler drains the redirect body with an unbounded
         # fp.read() after this returns, so drain it here under the cap; its
         # read then finds the body already at its end.
         try:
-            if len(_read_bounded(fp, self.budget, MAX_BYTES)) > MAX_BYTES:
+            if len(_read_bounded(fp, self.budget, self.limit)) > self.limit:
                 raise ValueError("response is larger than expected")
         except BaseException:
             fp.close()
@@ -230,9 +238,13 @@ def _read_bounded(response, budget, limit):
     return b"".join(chunks)
 
 
-def request_text(url, body=None, timeout=TIMEOUT, _context=None):
-    """The response text for a GET (body None) or a JSON POST. Raises OSError, ValueError or NotFound."""
-    check_url(url)
+def request_text(url, body=None, timeout=TIMEOUT, *, hosts=None, limit=MAX_BYTES, _context=None):
+    """The response text for a GET (body None) or a JSON POST. Raises OSError, ValueError or NotFound.
+
+    hosts is the allowlist for the first URL and every redirect, ALLOWED_HOSTS
+    when None. limit caps each response body in bytes.
+    """
+    check_url(url, hosts)
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     data = None
     if body is not None:
@@ -242,15 +254,15 @@ def request_text(url, body=None, timeout=TIMEOUT, _context=None):
     budget = _Budget(timeout)
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
-        _CheckedRedirects(budget),
+        _CheckedRedirects(budget, hosts, limit),
         _https_handler(budget, _context),
     )
     try:
         try:
             with opener.open(request, timeout=timeout) as response:
                 final = response.geturl()
-                check_url(final)
-                raw = _read_bounded(response, budget, MAX_BYTES)
+                check_url(final, hosts)
+                raw = _read_bounded(response, budget, limit)
         except urllib.error.HTTPError as exc:
             exc.close()
             budget.remaining()
@@ -268,6 +280,6 @@ def request_text(url, body=None, timeout=TIMEOUT, _context=None):
             raise
     finally:
         budget.close()
-    if len(raw) > MAX_BYTES:
+    if len(raw) > limit:
         raise ValueError("response is larger than expected")
     return raw.decode("utf-8", errors="replace")

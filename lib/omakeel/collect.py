@@ -7,11 +7,11 @@ commands become facts that say so, so the rest of the scan still runs.
 
 from __future__ import annotations
 
+import http.client
 import os
 import shutil
 import stat
 import subprocess
-import urllib.request
 from dataclasses import dataclass, field
 
 from . import agents, intel, kev, model, parse, state, web
@@ -23,7 +23,6 @@ PACMAN_TIMEOUT = 30
 CHECKUPDATES_TIMEOUT = 90
 KEV_FETCH_TIMEOUT = 15
 MAX_KEV_BYTES = 8 * 1024 * 1024
-USER_AGENT = "omakeel/1 (+https://github.com/il00k/omarchy-omakeel)"
 # Files per package OmaKeel checks on disk. Ranked first, then stat'ed.
 CANDIDATES_PER_PACKAGE = 12
 # Package paths that are never useful evidence: docs, headers, man pages.
@@ -60,14 +59,18 @@ def run_command(argv, timeout):
     return result.returncode, result.stdout, result.stderr
 
 
-def fetch_kev(url):
-    """The KEV feed text, capped in size. Raises OSError or ValueError on failure."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=KEV_FETCH_TIMEOUT) as response:
-        data = response.read(MAX_KEV_BYTES + 1)
-    if len(data) > MAX_KEV_BYTES:
-        raise ValueError("KEV feed is larger than expected")
-    return data.decode("utf-8", errors="replace")
+def fetch_kev(url, _context=None):
+    """The KEV feed text, through web.py on its own host list. Raises OSError or ValueError on failure.
+
+    The feed is about 2 MB, so it gets its own 8 MiB cap rather than the 1 MiB
+    intelligence cap. A broken HTTP response becomes OSError so kev.load falls
+    back to the cache instead of failing the scan.
+    """
+    try:
+        return web.request_text(url, timeout=KEV_FETCH_TIMEOUT, hosts=web.KEV_HOSTS, limit=MAX_KEV_BYTES,
+                                _context=_context)
+    except http.client.HTTPException as exc:
+        raise OSError(f"KEV fetch failed: {type(exc).__name__}") from None
 
 
 @dataclass(frozen=True)
@@ -78,7 +81,7 @@ class Deps:
     fetch: object = fetch_kev
     sources: Sources = field(default_factory=Sources)
     running: str | None = None
-    # Opt-in checks only: PATH lookup, and the one HTTP path (web.request_text).
+    # Opt-in checks only: PATH lookup, and the intelligence hosts through web.request_text.
     which: object = shutil.which
     request: object = web.request_text
 

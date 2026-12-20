@@ -6,7 +6,9 @@ nothing.
 
 The CISA exploited list (KEV) is not one of these switches. It has been part of
 the default scan since 1.0, is fetched at most once every 24 hours, and falls
-back to the saved copy when the network is down.
+back to the saved copy when the network is down. It goes through the same
+HTTPS client as these checks, with its own host list (`www.cisa.gov` only),
+port 443, one 15 second budget, checked redirects, and an 8 MiB cap.
 
 Turn a switch on or off from a terminal:
 

@@ -1,4 +1,4 @@
-"""The intelligence HTTP path: redirect checks, one wall-clock budget, and the size cap.
+"""The HTTP path for intelligence and the KEV feed: redirect checks, one wall-clock budget, and the size cap.
 
 A local HTTPS server on 127.0.0.1 stands in for the services. The allowlist is
 patched to "localhost" and the pinned port to the server's port for the test, and the client trusts only the test
@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import web
+from omakeel import collect, kev, web
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -96,6 +96,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
             self.close_connection = True
             return
+        if path == "/garbage":
+            self.wfile.write(b"NOT HTTP\r\n\r\n")
+            self.close_connection = True
+            return
+        if path in ("/kev", "/kev-big"):
+            # A feed over the 1 MiB intelligence cap, and one over the KEV cap.
+            size = 2 * web.MAX_BYTES if path == "/kev" else collect.MAX_KEV_BYTES + 10
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            try:
+                self.wfile.write(b"k" * size)
+            except OSError:
+                pass
+            return
         if path == "/stall":
             time.sleep(20)
             return
@@ -110,6 +125,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class CheckUrlTests(unittest.TestCase):
     """The allowlist check alone, against the real hosts and port."""
+
+    def test_the_kev_and_intelligence_host_lists_do_not_overlap(self):
+        kev_url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+        web.check_url(kev_url, web.KEV_HOSTS)
+        web.check_url("https://api.osv.dev/v1/query")
+        for url, hosts in ((kev_url, None), ("https://api.osv.dev/v1/query", web.KEV_HOSTS),
+                           ("https://vulnerability.circl.lu/", web.KEV_HOSTS),
+                           ("https://www.cisa.gov:8443/feed.json", web.KEV_HOSTS),
+                           ("http://www.cisa.gov/feed.json", web.KEV_HOSTS)):
+            with self.assertRaises(ValueError, msg=url):
+                web.check_url(url, hosts)
 
     def test_an_allowlisted_host_is_reachable_only_on_port_443(self):
         for url in ("https://api.osv.dev/v1/query", "https://api.osv.dev:443/v1/query",
@@ -288,6 +314,43 @@ class WebTests(unittest.TestCase):
         with mock.patch.object(web.socket, "getaddrinfo", self.ipv4_only):
             self.assert_times_out(lambda: web.request_text(
                 f"https://localhost:{port}/", timeout=2, _context=self.client))
+
+    def kev(self, path, timeout=None):
+        """collect.fetch_kev against the test server, with localhost as the only KEV host."""
+        for name, value in (("KEV_HOSTS", ("localhost",)), ("ALLOWED_HOSTS", ("api.osv.dev",))):
+            patcher = mock.patch.object(web, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        if timeout is not None:
+            patcher = mock.patch.object(collect, "KEV_FETCH_TIMEOUT", timeout)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return collect.fetch_kev(self.base + path, _context=self.client)
+
+    def test_the_kev_feed_has_its_own_host_list_and_an_8_mib_cap(self):
+        self.assertEqual(len(self.kev("/kev")), 2 * web.MAX_BYTES)
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            self.get("/ok")  # the intelligence list no longer has the KEV host
+
+    def test_an_oversized_kev_feed_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "larger"):
+            self.kev("/kev-big")
+
+    def test_a_kev_redirect_off_the_kev_host_list_or_port_is_refused(self):
+        self.assertEqual(self.kev("/redir/ok"), '{"ok": true}')
+        for path, reason in (("/redir/other", "allowlist"), ("/redir/port", "port"), ("/redir/http", "https")):
+            with self.assertRaisesRegex(ValueError, reason, msg=path):
+                self.kev(path)
+
+    def test_a_stalled_kev_feed_stops_at_the_wall_clock_budget(self):
+        self.assert_times_out(lambda: self.kev("/drip", timeout=2))
+
+    def test_a_broken_kev_response_falls_back_to_the_quiet_unavailable_notice(self):
+        with self.assertRaises(OSError):
+            self.kev("/garbage")
+        with tempfile.TemporaryDirectory() as folder:
+            feed = kev.load(os.path.join(folder, "kev.json"), 1_800_000_000, lambda _url: self.kev("/garbage"))
+        self.assertEqual(feed.status, "unavailable")
 
     @staticmethod
     def ipv4_only(host, port, *args, **kwargs):
