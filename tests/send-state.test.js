@@ -15,7 +15,11 @@ const read = (file) => fs.readFileSync(path.join(root, file), "utf8")
 
 const A = { id: "agent:a", kind: "agent-plaintext-secret", level: "warning", params: { path: "/home/u/.claude/settings.json" }, evidence: {} }
 const B = Object.assign({}, A, { id: "agent:b" })
-const run = (events, start) => events.reduce((s, e) => M.sendReduce(s, e), start || M.SEND_IDLE)
+// An agent event answers the send that is current when it is fed in, unless
+// the test names an older serial.
+const run = (events, start) => events.reduce(
+  (s, e) => M.sendReduce(s, e.type === "agent" && !("serial" in e) ? Object.assign({ serial: s.serial }, e) : e),
+  start || M.SEND_IDLE)
 
 test("a failed default-agent read is a failure even when stdout ended empty", () => {
   const s = run([{ type: "start", finding: A }, { type: "agent", exitCode: 1, output: "", t }])
@@ -72,14 +76,26 @@ test("a finished send keeps its note on its own card through a rebuild, and clea
 })
 
 test("a reply that arrives after a reset is ignored", () => {
-  const reset = run([{ type: "start", finding: A }, { type: "reset" }])
-  assert.equal(M.sendReduce(reset, { type: "agent", exitCode: 0, output: "claude", t }).state, "")
+  const started = run([{ type: "start", finding: A }])
+  const reset = M.sendReduce(started, { type: "reset" })
+  assert.equal(M.sendReduce(reset, { type: "agent", serial: started.serial, exitCode: 0, output: "claude", t }).state, "")
 })
 
-test("the board resolves the default agent on exit only, and destroys each launch Process when it ends", () => {
+test("a send after a reset is not blocked or answered by the earlier lookup", () => {
+  const first = run([{ type: "start", finding: A }])
+  const second = run([{ type: "reset" }, { type: "start", finding: A }], first)
+  assert.equal(second.state, "reading", "the click after a reset starts a new read")
+  const late = M.sendReduce(second, { type: "agent", serial: first.serial, exitCode: 1, output: "", t })
+  assert.equal(late, second, "the earlier lookup's exit changes nothing")
+  const answered = M.sendReduce(late, { type: "agent", serial: second.serial, exitCode: 0, output: "claude", t })
+  assert.equal(answered.state, "confirm")
+})
+
+test("the board resolves the default agent on exit only, and destroys each lookup and launch Process when it ends", () => {
   const panel = read("Panel.qml")
   assert.doesNotMatch(panel, /onStreamFinished: root\.onDefaultAgent/, "stdout alone must not resolve the read")
-  assert.match(panel, /id: defaultAgentProcess[\s\S]*?onExited: function\(exitCode\) \{\s*root\.sendEvent\(\{ type: "agent", exitCode: exitCode, output: agentText\.text, t: strings\.t \}\)/)
+  assert.match(panel, /id: agentLookupComponent[\s\S]*?onExited: function\(exitCode\) \{\s*root\.sendEvent\(\{ type: "agent", serial: serial, exitCode: exitCode, output: agentText\.text, t: strings\.t \}\)\s*destroy\(\)/)
+  assert.doesNotMatch(panel, /defaultAgentProcess/, "no shared lookup Process can block the next send")
   assert.match(panel, /id: launchComponent[\s\S]*?destroy\(\)/)
   assert.match(panel, /root\.sendEvent\(\{ type: "rows", selectedId: root\.selectedId \}\)/)
 })

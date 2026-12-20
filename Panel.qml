@@ -361,11 +361,16 @@ Item {
   }
 
   function startSend() {
-    if (!root.selected || defaultAgentProcess.running) return
+    if (!root.selected) return
     root.sendEvent({ type: "start", finding: root.selected })
     if (root.sendState !== "reading") return
-    defaultAgentProcess.command = ["omarchy-default-agent"]
-    defaultAgentProcess.running = true
+    var serial = root.send.serial
+    var lookup = agentLookupComponent.createObject(root, { serial: serial })
+    if (lookup === null) {
+      root.sendEvent({ type: "agent", serial: serial, exitCode: -1, output: "", t: strings.t })
+      return
+    }
+    lookup.running = true
   }
 
   function confirmSend() {
@@ -403,17 +408,25 @@ Item {
     launch.running = true
   }
 
-  Process {
-    id: defaultAgentProcess
-    stdout: StdioCollector {
-      id: agentText
-      waitForEnd: true
-    }
-    // The exit comes after stdout has ended, so the read resolves here once,
-    // with the full output: a failed read with empty output is a failure,
-    // not "no default agent".
-    onExited: function(exitCode) {
-      root.sendEvent({ type: "agent", exitCode: exitCode, output: agentText.text, t: strings.t })
+  // Each default-agent lookup gets a Process of its own, like a launch: a
+  // shared one still exiting after a reset would swallow the next click. The
+  // exit carries the send's serial, so a late reply from a reset send is
+  // ignored. The exit comes after stdout has ended, so the read resolves here
+  // once, with the full output: a failed read with empty output is a failure,
+  // not "no default agent".
+  Component {
+    id: agentLookupComponent
+    Process {
+      property int serial: 0
+      command: ["omarchy-default-agent"]
+      stdout: StdioCollector {
+        id: agentText
+        waitForEnd: true
+      }
+      onExited: function(exitCode) {
+        root.sendEvent({ type: "agent", serial: serial, exitCode: exitCode, output: agentText.text, t: strings.t })
+        destroy()
+      }
     }
   }
 

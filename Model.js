@@ -1074,7 +1074,7 @@ function sendWith(send, changes) {
 
 // The next send state for an event:
 //   start {finding}        a Send to agent click
-//   agent {exitCode, output, t}  omarchy-default-agent exited
+//   agent {serial, exitCode, output, t}  omarchy-default-agent exited
 //   confirm, cancel        the confirmation buttons
 //   launched {serial, exitCode}  a launched terminal exited
 //   rows {selectedId}      the board rebuilt its list
@@ -1086,7 +1086,7 @@ function sendReduce(send, event) {
       if (s.state === "reading" || !event.finding) return s
       return sendWith(SEND_IDLE, { state: "reading", finding: event.finding, serial: s.serial + 1 })
     case "agent":
-      if (s.state !== "reading" || !s.finding) return s
+      if (event.serial !== s.serial || s.state !== "reading" || !s.finding) return s
       // Only the exit decides, after stdout has ended: a failed read with no
       // output is a failure, not "no default agent".
       if (event.exitCode !== 0) return sendWith(s, { state: "failed" })

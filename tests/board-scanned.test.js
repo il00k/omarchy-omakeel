@@ -328,7 +328,7 @@ test("the board launches Send to agent only from the confirmation", () => {
   // Only a confirm event on a waiting confirmation reaches "sent".
   const finding = { id: "agent:a", kind: "agent-plaintext-secret", level: "warning", params: {}, evidence: {} }
   const reading = M.sendReduce(M.SEND_IDLE, { type: "start", finding })
-  const waiting = M.sendReduce(reading, { type: "agent", exitCode: 0, output: "claude", t })
+  const waiting = M.sendReduce(reading, { type: "agent", serial: reading.serial, exitCode: 0, output: "claude", t })
   assert.equal(waiting.state, "confirm", "reading the agent never launches")
   for (const s of [M.SEND_IDLE, reading]) assert.notEqual(M.sendReduce(s, { type: "confirm" }).state, "sent")
   assert.equal(M.sendReduce(waiting, { type: "confirm" }).state, "sent")
