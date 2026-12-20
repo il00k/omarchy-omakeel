@@ -26,6 +26,20 @@ test("parseDocument turns a missing, negative, fractional or string count into a
   assert.equal(M.parseDocument(JSON.stringify({ schema: 1, summary: "x", findings: [] })), null)
 })
 
+test("parseDocument drops a drift whose counts are not whole numbers from 0 up", () => {
+  // JSON has no NaN, but 1e999 parses to Infinity; NaN can only come from a
+  // document built in memory, so it is checked through parseSummary.
+  const bad = ["1e999", "-1e999", "1.5", "-1", "\"2\"", "null", "true"]
+  for (const value of bad) {
+    for (const drift of [`{"newCount": ${value}, "resolvedCount": 0}`, `{"newCount": 0, "resolvedCount": ${value}}`]) {
+      const text = `{"schema": 1, "findings": [], "summary": {"urgent": 0, "warning": 0, "quiet": 0, "snoozed": 0, "drift": ${drift}}}`
+      assert.equal(M.parseDocument(text).summary.drift, null, drift)
+    }
+  }
+  assert.equal(M.parseSummary({ drift: { newCount: NaN, resolvedCount: 0 } }).drift, null)
+  assert.deepEqual(M.parseSummary({ drift: { newCount: 0, resolvedCount: 4 } }).drift, { newCount: 0, resolvedCount: 4 })
+})
+
 test("parseDocument keeps valid counts, wake entries and drift as they are", () => {
   const summary = { urgent: 2, warning: 1, quiet: 0, snoozed: 3, barVisible: true, woke: [{ id: "pkg:a", reason: "expired" }], drift: { newCount: 1, resolvedCount: 0 } }
   const doc = M.parseDocument(docText(summary))

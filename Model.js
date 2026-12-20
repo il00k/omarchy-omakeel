@@ -63,10 +63,16 @@ function parseSummary(raw) {
   }
   out.barVisible = raw.barVisible === true
   out.woke = Array.isArray(raw.woke) ? raw.woke.filter(function (w) { return w && typeof w.id === "string" }) : []
+  // The drift line prints both counts as they are, so a drift that is not two
+  // whole numbers from 0 up is dropped rather than shown as NaN or -1.
   var drift = raw.drift
-  out.drift = drift && typeof drift === "object" && typeof drift.newCount === "number" && typeof drift.resolvedCount === "number"
+  out.drift = drift && typeof drift === "object" && isWholeCount(drift.newCount) && isWholeCount(drift.resolvedCount)
     ? drift : null
   return out
+}
+
+function isWholeCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
 }
 
 // Printf-style fill: "%1" and "%2" become the arguments in order.
