@@ -554,3 +554,15 @@ test("every catalog key is read by the board, the bar widget, or a key family Mo
   const dead = Object.keys(en).filter((key) => !sources.includes('"' + key + '"') && !families.some((live) => live(key)))
   assert.deepEqual(dead, [])
 })
+
+test("every key the board, the bar widget and Model.js name literally is in the catalog", () => {
+  const missing = []
+  for (const file of ["Panel.qml", "BarWidget.qml", "Model.js"]) {
+    const source = fs.readFileSync(path.join(root, file), "utf8")
+    const pattern = file === "Model.js" ? /\b(?:t|tr)\("([^"]+)"\)/g : /strings\.t\("([^"]+)"\)/g
+    for (const match of source.matchAll(pattern)) {
+      if (!Object.prototype.hasOwnProperty.call(en, match[1])) missing.push(file + ": " + match[1])
+    }
+  }
+  assert.deepEqual(missing, [])
+})

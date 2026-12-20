@@ -95,7 +95,7 @@ node --test tests/*.test.js
 
 ## Model (`Model.js`)
 
-Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size, and summary counts, which must be whole numbers from 0 up or read as 0), writes the plain-English text, builds the bar preview and headline, filters the board, allowlists CVE URLs, and provides the board helpers: `filterCounts`, `postureRows`, `typeText`, `openTarget`, `evidencePaths`, `proofLines`, `copyablePath`, `fixPlan`, `rowContext`, `rowSubtitle`, `versionLine`, and `mirrorLine`. A large scan always loads. The board lists every finding that matches the current filter and search. It has its own tests under `tests/model.test.js`.
+Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size, and summary counts, which must be whole numbers from 0 up or read as 0), writes the plain-English text, builds the bar preview and headline, filters the board, allowlists CVE URLs, and provides the board helpers: `filterCounts`, `postureRows`, `typeText`, `openTarget`, `evidencePaths`, `proofLines`, `copyablePath`, `fixPlan`, `rowContext`, `rowSubtitle`, `versionLine`, and `mirrorLine`. It also holds the state the QML only drives: `readLatestResult` and `surfaceState` for the read and the first scan, `errorLine` for the scan failed notice, `boardView` and `listStep` for tabs and keys, and `sendReduce` for Send to agent. A large scan always loads. The board lists every finding that matches the current filter and search. Its tests are the `tests/*.test.js` files, which `node --test tests/` runs; `tests/load-model.js` exports every top-level name in `Model.js` to them.
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
