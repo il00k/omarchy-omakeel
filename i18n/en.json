@@ -7,6 +7,8 @@
   "never": "No scan yet. Rescan to check this machine.",
   "load.failed": "OmaKeel could not read its last scan: latest.json is too large, a link, or not a scan file. Rescan to write a new one.",
   "load.failed.tooltip": "OmaKeel could not read its last scan. Click for details.",
+  "reader.failed": "OmaKeel could not run its scanner to read the last scan. Check that python3 is installed and the plugin's bin/omakeel-scan is present.",
+  "reader.failed.tooltip": "OmaKeel could not run its scanner. Click for details.",
   "scan.failed.tooltip": "The scan failed. Click for details.",
   "clear": "All clear. Nothing on this machine needs attention.",
   "bar.quiet": "All clear. %1 quiet items on the board.",

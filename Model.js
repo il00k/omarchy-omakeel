@@ -309,25 +309,38 @@ function coverageLine(findings, t) {
 }
 
 var READ_NO_SCAN = 3
+var READ_REFUSED = 4
 
 // What a `read-latest` run means. load is "ok" with the parsed document,
-// "none" when there is no scan yet (exit 3), or "error" when the reader
-// refused the file (over 4 MiB, a symlink, not a regular file) or printed
-// something that is not a document this plugin reads. An error must never
-// look like "No scan yet".
+// "none" when there is no scan yet (exit 3), "error" when the reader refused
+// the file (exit 4: over 4 MiB, a symlink, not a regular file) or printed
+// something that is not a document this plugin reads, and "unavailable" when
+// the reader itself failed (python3 or the scanner missing or crashing), so
+// the file was never judged. An error must never look like "No scan yet".
 function readLatestResult(exitCode, text) {
   if (exitCode === READ_NO_SCAN) return { load: "none", doc: null }
-  var doc = exitCode === 0 ? parseDocument(text) : null
+  if (exitCode === READ_REFUSED) return { load: "error", doc: null }
+  if (exitCode !== 0) return { load: "unavailable", doc: null }
+  var doc = parseDocument(text)
   return doc ? { load: "ok", doc: doc } : { load: "error", doc: null }
+}
+
+// The notice the bar card and the board show for a load that has no document.
+var LOAD_NOTICES = { error: "load.failed", unavailable: "reader.failed" }
+
+function loadNotice(load) {
+  return Object.prototype.hasOwnProperty.call(LOAD_NOTICES, load) ? LOAD_NOTICES[load] : ""
 }
 
 // What the bar and board say about the scan as a whole. A read document
 // decides with barState (alert, unknown or clear). Without one: "load-error"
-// when latest.json could not be read, "scan-error" when the scan meant to
+// when latest.json could not be read, "reader-error" when the reader could not
+// run, "scan-error" when the scan meant to
 // write it failed, "scanning" while it runs, and "none" before it starts.
 function surfaceState(load, busy, scanFailed, summary, findings) {
   if (load === "ok") return barState(summary, findings)
   if (load === "error") return "load-error"
+  if (load === "unavailable") return "reader-error"
   if (scanFailed) return "scan-error"
   if (busy) return "scanning"
   return "none"
@@ -342,6 +355,7 @@ function surfaceMarked(state) {
 var SURFACE_TOOLTIPS = {
   unknown: "bar.unknown.tooltip",
   "load-error": "load.failed.tooltip",
+  "reader-error": "reader.failed.tooltip",
   "scan-error": "scan.failed.tooltip",
   scanning: "scanning"
 }

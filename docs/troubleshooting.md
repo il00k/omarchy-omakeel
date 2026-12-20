@@ -23,6 +23,7 @@ The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 The icon shows "?" whenever OmaKeel cannot say the machine is clear:
 
 - **OmaKeel could not read its last scan.** `latest.json` is over 4 MiB, a symlink, not a regular file, or not a scan file. The card and the board say so. Press **Rescan** to write a new one.
+- **OmaKeel could not run its scanner to read the last scan.** `omakeel-scan read-latest` did not run or crashed, so `latest.json` was never checked: `python3` is missing, or the plugin's `bin/omakeel-scan` is gone or broken. The bar icon shows "?", and the card and the board say so. Install `python3` or reinstall the plugin, then reopen the board. OmaKeel does not start a first scan here, since the scan needs the same scanner.
 - **The first scan failed.** The card shows "The scan failed" with the first line of the error. See [below](#the-scan-failed-in-the-card-or-board).
 - **A check could not run.** The card names what was not checked:
 

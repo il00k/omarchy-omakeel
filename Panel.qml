@@ -960,7 +960,7 @@ Item {
           // red in its tint and draws its words in the foreground.
           Rectangle {
             width: parent.width
-            visible: root.load === "error"
+            visible: Model.loadNotice(root.load) !== ""
             height: loadFailedText.implicitHeight + Style.space(12)
             radius: root.cornerRadius
             color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
@@ -972,7 +972,7 @@ Item {
               x: Style.space(8)
               y: Style.space(6)
               width: parent.width - Style.space(16)
-              text: strings.t("load.failed")
+              text: Model.loadNotice(root.load) !== "" ? strings.t(Model.loadNotice(root.load)) : ""
             }
           }
           Rectangle {

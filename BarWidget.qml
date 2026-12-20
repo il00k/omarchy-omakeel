@@ -279,7 +279,7 @@ BarWidget {
       // Urgent red as text fails 4.5:1 on light themes; the tint carries the red.
       Rectangle {
         width: parent.width
-        visible: root.load === "error"
+        visible: Model.loadNotice(root.load) !== ""
         height: loadFailedText.implicitHeight + Style.space(12)
         radius: Style.cornerRadius
         color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, Model.BADGE_TINT)
@@ -291,7 +291,7 @@ BarWidget {
           x: Style.space(8)
           y: Style.space(6)
           width: parent.width - Style.space(16)
-          text: strings.t("load.failed")
+          text: Model.loadNotice(root.load) !== "" ? strings.t(Model.loadNotice(root.load)) : ""
         }
       }
 

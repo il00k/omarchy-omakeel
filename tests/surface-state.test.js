@@ -23,10 +23,27 @@ test("read-latest exit 3 is no scan yet, and only exit 3", () => {
 
 test("a refused, oversized, symlinked or corrupt latest.json is a load error, never no scan yet", () => {
   assert.equal(M.readLatestResult(4, "").load, "error", "read-latest refused the file")
-  assert.equal(M.readLatestResult(1, "").load, "error", "read-latest crashed")
   assert.equal(M.readLatestResult(0, "{not json").load, "error", "corrupt JSON")
   assert.equal(M.readLatestResult(0, JSON.stringify({ schema: 99 })).load, "error", "another schema")
   assert.equal(M.readLatestResult(0, "").load, "error", "empty output")
+})
+
+test("a reader that could not run is its own error, not a bad latest.json or no scan yet", () => {
+  // 1: python3 ran but read-latest crashed. 2: python3 could not open the
+  // script. 127: no python3. -1: the process never started.
+  for (const code of [1, 2, 127, -1]) {
+    assert.deepEqual(M.readLatestResult(code, ""), { load: "unavailable", doc: null }, String(code))
+    assert.equal(M.readLatestResult(code, docText()).load, "unavailable", "output is not trusted on exit " + code)
+  }
+  const state = M.surfaceState("unavailable", false, false, null, [])
+  assert.equal(state, "reader-error")
+  assert.equal(M.surfaceMarked(state), true)
+  assert.equal(M.surfaceTooltip(state, null, t), en["reader.failed.tooltip"])
+  assert.equal(t(M.loadNotice("unavailable")), en["reader.failed"])
+  assert.equal(t(M.loadNotice("error")), en["load.failed"])
+  assert.equal(M.loadNotice("ok"), "")
+  assert.equal(M.loadNotice("none"), "")
+  assert.doesNotMatch(en["reader.failed"], /too large|a link|not a scan file/)
 })
 
 test("a valid document reads as ok", () => {
@@ -45,7 +62,8 @@ test("a load error marks the bar with ? and its own tooltip, and the card says s
   const bar = read("BarWidget.qml")
   const panel = read("Panel.qml")
   for (const source of [bar, panel]) {
-    assert.match(source, /strings\.t\("load\.failed"\)/)
+    assert.match(source, /visible: Model\.loadNotice\(root\.load\) !== ""/)
+    assert.match(source, /strings\.t\(Model\.loadNotice\(root\.load\)\)/)
     assert.match(source, /Model\.readLatestResult\(/)
   }
 })
