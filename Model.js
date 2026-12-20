@@ -734,7 +734,7 @@ function fixPlan(f, t) {
       var by = typeof f.fixText === "string" ? f.fixText.slice(0, 400) : ""
       guidance = by === "" ? tr("board.fix.agent") : by + " " + tr("board.fix.agent")
     } else {
-      guidance = kindText(f, "fix", tr) || tr("fix.none")
+      guidance = fill(kindText(f, "fix", tr), i18nArgs(f)) || tr("fix.none")
     }
   }
   return { command: copyable(f), guidance: guidance }

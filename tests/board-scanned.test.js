@@ -199,6 +199,35 @@ test("fixPlan reads intel guidance from its fix key and falls back when it is mi
   assert.ok(M.fixPlan(intel("tool-osv-unavailable", {}), t).guidance.length > 0)
 })
 
+// One finding for each intel catalog prefix: the nine kinds plus the AppImage
+// form of stale-app, which has its own keys.
+const INTEL_SAMPLES = [
+  intel("osv-malicious", { ecosystem: "npm", package: "evil-mcp", version: "1.0.0" }),
+  intel("osv-advisory", { ecosystem: "npm", package: "example-tool", version: "0.3.1" }, { fixed: "0.3.2" }),
+  intel("firmware-update", { device: "System Firmware", release: "1.2.3" }, { installed: "1.0.0" }),
+  intel("stale-app", { name: "old.desktop", program: "oldtool" }),
+  intel("stale-app", { name: "Old.AppImage", kind: "appimage", age_days: 400 }),
+  intel("tool-osv-unavailable", {}),
+  intel("tool-circl-unavailable", {}),
+  intel("tool-fwupd-missing", {}, { fix: "sudo pacman -Syu --needed fwupd" }),
+  intel("tool-fwupd-failed", { error: "daemon not running" }),
+  intel("tool-notify-missing", {}, { fix: "sudo pacman -Syu --needed libnotify" }),
+]
+
+test("every intel kind has its own Recommended fix text, filled from the finding", () => {
+  const kinds = new Set(INTEL_SAMPLES.map((f) => f.kind))
+  assert.deepEqual([...kinds].sort(), [...M.INTEL_KINDS].sort(), "a sample for every intel kind")
+  for (const f of INTEL_SAMPLES) {
+    const guidance = M.fixPlan(f, t).guidance
+    assert.notEqual(guidance, en["fix.none"], f.kind + " falls back to no known fix")
+    assert.doesNotMatch(guidance, /%\d/, f.kind + ": " + guidance)
+  }
+  assert.match(M.fixPlan(INTEL_SAMPLES[0], t).guidance, /evil-mcp 1\.0\.0/)
+  assert.match(M.fixPlan(INTEL_SAMPLES[2], t).guidance, /1\.2\.3 for System Firmware/)
+  assert.match(M.fixPlan(INTEL_SAMPLES[3], t).guidance, /provides oldtool/)
+  assert.match(M.fixPlan(INTEL_SAMPLES[4], t).guidance, /Old\.AppImage/)
+})
+
 // ---- the copy fix prompt
 
 const SECRET_PATTERN = /sk-ant-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{12,}|Bearer\s+[A-Za-z0-9._-]{8,}|password\s*[=:]\s*\S+/i

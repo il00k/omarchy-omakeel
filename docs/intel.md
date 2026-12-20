@@ -120,6 +120,8 @@ Each intelligence finding has the usual fields (`id`, `kind`, `level`, `params`,
 always `none`, and `fix` is only set on the two tool notices. `params` lists
 the values the i18n strings fill, in order: `%1`, `%2`, `%3`.
 
+Each kind's `.fix` key is the Recommended fix card's guidance, filled from the same `params`.
+
 | Kind | Level | `params` (in order) | i18n key |
 | --- | --- | --- | --- |
 | `osv-malicious` | urgent | `ecosystem`, `package`, `version`, `id` | `intel.osv-malicious.*` |
