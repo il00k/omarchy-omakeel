@@ -328,6 +328,58 @@ def _hidden(codepoint):
     )
 
 
+def _pictographic(codepoint):
+    """Emoji pictographs a zero width joiner can join (Extended_Pictographic, in coarse blocks)."""
+    return (
+        0x1F000 <= codepoint <= 0x1FAFF
+        or 0x2600 <= codepoint <= 0x27BF
+        or 0x2300 <= codepoint <= 0x23FF
+        or 0x2B00 <= codepoint <= 0x2BFF
+        or codepoint in (0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x3030, 0x303D, 0x3297, 0x3299)
+    )
+
+
+def _emoji_joiner(line, index):
+    """True when the U+200D at index joins two emoji, as in a family or flag sequence.
+
+    The emoji before it may carry a variation selector or a skin tone, which
+    the joiner follows.
+    """
+    before = index - 1
+    while before >= 0 and (ord(line[before]) == 0xFE0F or 0x1F3FB <= ord(line[before]) <= 0x1F3FF):
+        before -= 1
+    return (before >= 0 and index + 1 < len(line)
+            and _pictographic(ord(line[before])) and _pictographic(ord(line[index + 1])))
+
+
+FENCE_CHARS = "`~"
+
+
+def _fence_escape(line, index):
+    """True when the U+200B at index only breaks up a Markdown code fence token.
+
+    Writers put a zero width space in front of or inside a ``` fence so a
+    fence shown as an example does not close the block around it. That holds
+    only when the line, up to and just after the space, is indentation and
+    fence characters, and those make a fence of at least three. A zero width
+    space anywhere else on the line, after the info string or in plain text,
+    is still reported.
+    """
+    head = line[:index]
+    if head.strip(" \t\u200b" + FENCE_CHARS):
+        return False
+    if index + 1 >= len(line) or line[index + 1] not in FENCE_CHARS + "\u200b":
+        return False
+    run = line.lstrip(" \t")
+    fence = 0
+    for char in run:
+        if char in FENCE_CHARS:
+            fence += 1
+        elif char != "\u200b":
+            break
+    return fence >= 3
+
+
 def _finding_id(kind, path, line):
     suffix = "" if line is None else f":{line}"
     return f"agent:{kind[len('agent-'):]}:{path}{suffix}"
@@ -756,6 +808,10 @@ class _Scan:
                 codepoint = ord(char)
                 if codepoint == 0xFEFF and number == 1 and index == 0:
                     continue  # a byte order mark at the very start is normal
+                if codepoint == 0x200B and _fence_escape(line, index):
+                    continue
+                if codepoint == 0x200D and _emoji_joiner(line, index):
+                    continue
                 if _hidden(codepoint):
                     code = f"U+{codepoint:04X}"
                     if code not in codes:
