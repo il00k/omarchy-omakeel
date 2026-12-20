@@ -41,7 +41,10 @@ agents facts when the scanner has them.
   is urgent. Any other advisory is a warning when OSV lists a fixed version for
   that package, or when its detail could not be read this scan. It is quiet only
   when OSV lists no fix for the package. Looking up a fixed version uses one
-  request per advisory (at most 20 per scan), cached like the batch.
+  request per advisory (at most 20 per scan), cached like the batch. An advisory
+  past that cap, or whose detail request failed, keeps an unknown fix and marks
+  the lookup incomplete, so snoozes under `intel:osv:` are kept until a later
+  scan reads every detail.
 - A response over 1 MiB, a bad shape, or a timeout counts as unavailable.
 - When the lookup fails, its findings are left out of that scan and their
   snoozes are kept, because a failed check proves nothing.

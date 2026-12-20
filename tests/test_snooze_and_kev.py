@@ -57,6 +57,12 @@ class OsvFixStateSnoozeTests(unittest.TestCase):
         self.assertFalse(result[0]["snoozed"])
         self.assertEqual(woke, [{"id": "intel:osv:npm:left:GHSA-0001", "reason": "fix-available"}])
 
+    def test_an_unknown_fix_that_resolves_to_a_fixed_version_wakes_its_snooze(self):
+        records = self.snooze_of(None)
+        result, _, woke = snooze.apply([osv_advisory("1.2.3")], records, NOW + DAY, ("intel:osv:",))
+        self.assertFalse(result[0]["snoozed"])
+        self.assertEqual(woke, [{"id": "intel:osv:npm:left:GHSA-0001", "reason": "fix-available"}])
+
 
 class SnoozeTests(unittest.TestCase):
     def test_a_seven_day_snooze_hides_the_finding_until_it_expires(self):

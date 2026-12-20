@@ -351,6 +351,41 @@ class OsvLookupTests(HarnessCase):
         self.machine.invoke("scan")
         unknown = self.finding("intel:osv:npm:@anthropic-ai/claude-code:GHSA-bad-0000-0001")
         self.assertEqual((unknown["level"], unknown["fixed"]), ("warning", None))
+        self.assertIn("could not read the fixed version", unknown["evidence"]["proof"])
+
+    def test_a_failed_detail_fetch_reports_the_lookup_incomplete(self):
+        def request(url, body):
+            if url == osv.BATCH_URL:
+                return osv_batch({"pkg": ["GHSA-a", "GHSA-b"]})(url, body)
+            raise OSError("timed out")
+        target = [{"ecosystem": "npm", "name": "pkg", "version": "1.0.0", "source": "mcp", "path": "/x"}]
+        result = osv.check(target, os.path.join(self.tmp.name, "osv.json"), NOW, request)
+        self.assertEqual(result["state"], "ok")
+        self.assertFalse(result["complete"])
+        self.assertEqual([h["fixed"] for h in result["hits"]], [None, None])
+
+    def test_more_advisories_than_the_detail_cap_leave_the_rest_unknown_and_the_lookup_incomplete(self):
+        ids = [f"GHSA-{n:04d}" for n in range(osv.MAX_DETAILS + 2)]
+        def request(url, body):
+            if url == osv.BATCH_URL:
+                return osv_batch({"@anthropic-ai/claude-code": ids})(url, body)
+            return osv_detail({})(url, body)
+        target = [{"ecosystem": "npm", "name": "@anthropic-ai/claude-code", "version": "1.0.0", "source": "mcp", "path": "/x"}]
+        result = osv.check(target, os.path.join(self.tmp.name, "osv.json"), NOW, request)
+        fixed = [h["fixed"] for h in result["hits"]]
+        self.assertEqual(fixed.count(""), osv.MAX_DETAILS, "checked advisories say no fix is listed")
+        self.assertEqual(fixed.count(None), 2, "advisories past the cap stay unknown")
+        self.assertFalse(result["complete"])
+
+    def test_every_detail_read_keeps_the_lookup_complete(self):
+        target = [{"ecosystem": "npm", "name": "@anthropic-ai/claude-code", "version": "1.0.0", "source": "mcp", "path": "/x"}]
+        def request(url, body):
+            if url == osv.BATCH_URL:
+                return osv_batch({"@anthropic-ai/claude-code": ["GHSA-ok"]})(url, body)
+            return osv_detail({"GHSA-ok": "1.0.1"})(url, body)
+        result = osv.check(target, os.path.join(self.tmp.name, "osv.json"), NOW, request)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["hits"][0]["fixed"], "1.0.1")
 
     def test_an_advisory_gets_its_detail_fetched_once_and_then_read_from_cache(self):
         self.install_cli("claude", "@anthropic-ai/claude-code", "1.0.5")
