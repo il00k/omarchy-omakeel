@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
-import io
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -22,11 +22,12 @@ class ReadLatestTests(unittest.TestCase):
         os.makedirs(self.paths.state_dir)
 
     def run_read(self):
-        out, err = io.BytesIO(), io.StringIO()
-        stdout = mock.Mock(buffer=out)
-        with mock.patch.object(cli.sys, "stdout", stdout), contextlib.redirect_stderr(err):
-            code = cli.main(["read-latest"], env=self.env)
-        return code, out.getvalue(), err.getvalue()
+        env = dict(os.environ, **self.env)
+        result = subprocess.run(
+            [sys.executable, os.path.join(support.TESTS, "..", "bin", "omakeel-scan"), "read-latest"],
+            capture_output=True, env=env, timeout=30, check=False,
+        )
+        return result.returncode, result.stdout, result.stderr.decode("utf-8", "replace")
 
     def write(self, data):
         with open(self.paths.latest, "wb") as handle:
@@ -46,8 +47,9 @@ class ReadLatestTests(unittest.TestCase):
 
     def test_a_ten_megabyte_file_is_refused_without_being_read(self):
         self.write(b"x" * (10 * 1024 * 1024))
+        code, out, err = self.run_read()
         with mock.patch.object(state.os, "read", side_effect=AssertionError("must not read")):
-            code, out, err = self.run_read()
+            self.assertEqual(state.read_latest_bounded(self.paths.latest), ("refused", b""))
         self.assertEqual(code, cli.EXIT_REFUSED)
         self.assertEqual(out, b"")
         self.assertIn("too large", err)
