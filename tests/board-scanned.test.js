@@ -449,11 +449,25 @@ test("each switch that is off by default says so in its hint, and says what it c
   for (const row of rows.filter((r) => !r.defaultOn)) {
     assert.ok(/off by default/i.test(row.hint), row.key + ": " + row.hint)
   }
-  const contacting = ["osv", "circl", "firmware"]
+  const contacting = ["osv", "circl"]
   for (const key of contacting) {
     const row = rows.find((r) => r.key === key)
     assert.ok(/\.org|\.lu|lvfs|osv\.dev|circl|cve/i.test(row.hint), row.key + ": " + row.hint)
   }
+})
+
+// firmware.py runs fwupdmgr get-updates against local metadata only, and
+// stale.py reads launchers and AppImages; neither contacts a service.
+test("the firmware and stale apps hints describe local checks and what they read", () => {
+  const rows = M.switchRows({}, t)
+  const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
+  for (const key of ["firmware", "stale_apps", "kev_notify", "agents"]) {
+    assert.match(byKey[key].hint, /local only/i, key)
+    assert.doesNotMatch(byKey[key].hint, /contacts|fwupd\.org|lvfs|repository data/i, key)
+  }
+  assert.match(byKey.stale_apps.hint, /launchers/)
+  assert.match(byKey.stale_apps.hint, /AppImages/)
+  assert.match(byKey.firmware.hint, /never refreshes/i)
 })
 
 test("prereqRows shows only tools that are missing for a switch that is on", () => {
