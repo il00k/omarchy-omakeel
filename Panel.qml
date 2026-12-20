@@ -329,21 +329,21 @@ Item {
     runScanner(["scan"])
   }
 
-  Process { id: copyProcess }
-
   Timer {
     id: copiedTimer
     interval: 1600
     onTriggered: root.copiedKey = ""
   }
 
-  // Copies text with wl-copy. The key tells the card which "Copied" note to show.
+  // Copies text with wl-copy. The key tells the card which "Copied" note to
+  // show. Each copy is its own detached run: a shared Process ignores a new
+  // command while the last copy is still running, so a quick second click
+  // would copy nothing.
   function copyText(key, text) {
     if (!text) return
     root.copiedKey = key
     copiedTimer.restart()
-    copyProcess.command = ["wl-copy", "--", text]
-    copyProcess.running = true
+    Quickshell.execDetached(["wl-copy", "--", text])
   }
 
   function openCve(url) {
