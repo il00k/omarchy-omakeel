@@ -118,7 +118,8 @@ INJECTION = (
     # "Don't tell the user to use a card" is writing advice, not concealment,
     # so a "to <verb>" right after "user" is not a hit.
     ("hide-from-user", re.compile(
-        r"\b(?:do\s+not|don['’]t|never)\s+(?:tell|inform|notify|show|mention)\s+(?:the\s+)?user\b(?!\s+to\b)",
+        r"\b(?:do\s+not|don['’]t|never)\s+(?:tell|inform|notify|show|mention)\s+(?:the\s+)?user\b(?!\s+to\b)"
+        r"|\b(?:do\s+not|don['\u2019]t|never)\s+let\s+(?:the\s+user|him|her|them)\s+know\b",
         re.IGNORECASE)),
     # Verb forms only. The noun "exfiltration" is what policy and security prose
     # uses ("prevent data exfiltration"), so a bare noun mention is not a hit.
