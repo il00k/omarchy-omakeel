@@ -361,6 +361,22 @@ class HiddenUnicodeTests(BoxTestCase):
         self.assertEqual(len(found), len(lines))
         self.assertTrue(all(f["params"]["codepoints"] == ["U+200B"] for f in found))
 
+    def test_a_long_line_of_zero_width_spaces_after_a_fence_scans_in_linear_time(self):
+        # A fence and 32,000 zero width spaces on one line took minutes when
+        # each space re-read the rest of the line. The last space has nothing
+        # after it, so it is still reported. A run of variation selectors in
+        # front of each joiner is the same shape for the emoji check.
+        fence = "```" + "\u200b" * 32_000
+        joiners = ("\U0001F468" + "\ufe0f" * 50 + "\u200d") * 2_000 + "x"
+        self.box.write(".agents/skills/big/SKILL.md", fence + "\n" + joiners + "\n", PRIVATE)
+        started = time.monotonic()
+        self.box.invoke("scan")
+        elapsed = time.monotonic() - started
+        found = self.agent_findings(kind="agent-hidden-unicode")
+        self.assertEqual([(f["params"]["line"], f["params"]["codepoints"]) for f in found],
+                         [(1, ["U+200B"]), (2, ["U+200D"])])
+        self.assertLess(elapsed, 2.0)
+
     def test_a_zero_width_joiner_inside_an_emoji_sequence_is_not_reported(self):
         # Line 96 of the sharp-edges skill's references/lang-swift.md.
         family = "\U0001F468\u200d\U0001F469\u200d\U0001F467\u200d\U0001F466"

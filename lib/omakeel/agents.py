@@ -376,31 +376,29 @@ def _emoji_joiner(line, index):
 
 
 FENCE_CHARS = "`~"
+FENCE_RUN = re.compile("[`~\u200b]*")
+FENCE_HEAD = re.compile("[ \t`~\u200b]*")
 
 
-def _fence_escape(line, index):
-    """True when the U+200B at index only breaks up a Markdown code fence token.
+def _fence_escape_end(line):
+    """Where the span ends in which a U+200B can only break up a Markdown code fence token.
 
     Writers put a zero width space in front of or inside a ``` fence so a
     fence shown as an example does not close the block around it. That holds
     only when the line, up to and just after the space, is indentation and
-    fence characters, and those make a fence of at least three. A zero width
-    space anywhere else on the line, after the info string or in plain text,
-    is still reported.
+    fence characters, and those make a fence of at least three. So a U+200B
+    is skipped only before this index, and only when a fence character or
+    another U+200B follows it. A zero width space anywhere else on the line,
+    after the info string or in plain text, is still reported. 0 when the
+    line has no such fence.
+
+    Two regex matches and no loop, so a crafted line of a fence and many
+    zero width spaces costs linear time and cannot stall the scan.
     """
-    head = line[:index]
-    if head.strip(" \t\u200b" + FENCE_CHARS):
-        return False
-    if index + 1 >= len(line) or line[index + 1] not in FENCE_CHARS + "\u200b":
-        return False
-    run = line.lstrip(" \t")
-    fence = 0
-    for char in run:
-        if char in FENCE_CHARS:
-            fence += 1
-        elif char != "\u200b":
-            break
-    return fence >= 3
+    run = FENCE_RUN.match(line.lstrip(" \t")).group()
+    if len(run) - run.count("\u200b") < 3:
+        return 0
+    return FENCE_HEAD.match(line).end()
 
 
 def _finding_id(kind, path, line):
@@ -827,11 +825,13 @@ class _Scan:
         text = data.decode("utf-8", "replace")
         for number, line in enumerate(text.split("\n"), 1):
             codes = []
+            fence_end = _fence_escape_end(line) if "\u200b" in line else 0
             for index, char in enumerate(line):
                 codepoint = ord(char)
                 if codepoint == 0xFEFF and number == 1 and index == 0:
                     continue  # a byte order mark at the very start is normal
-                if codepoint == 0x200B and _fence_escape(line, index):
+                if (codepoint == 0x200B and index < fence_end and index + 1 < len(line)
+                        and line[index + 1] in FENCE_CHARS + "\u200b"):
                     continue
                 if codepoint == 0x200D and _emoji_joiner(line, index):
                     continue
