@@ -15,3 +15,11 @@ test("each copy runs its own detached wl-copy, so a quick second click is never 
   assert.doesNotMatch(panel, /id: copyProcess/)
   assert.match(panel, /Quickshell\.execDetached\(\["wl-copy", "--", text\]\)/)
 })
+
+test("switches that rescan are disabled while a scan runs, so a click never reads a stale state", () => {
+  const panel = read("Panel.qml")
+  const toggles = panel.match(/onClicked: root\.setSwitch\(/g) || []
+  const guarded = panel.match(/enabled: !root\.busy\s+onClicked: root\.setSwitch\(/g) || []
+  assert.ok(toggles.length >= 4)
+  assert.equal(guarded.length, toggles.length)
+})

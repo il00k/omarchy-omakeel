@@ -52,7 +52,7 @@ The `MCP servers` tab lists the shared MCP servers the scanner found, read-only.
 
 ## Checks
 
-The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. Checks that contact an outside service (OSV, CIRCL) are off by default, and so are the local-only firmware, stale app and desktop alert checks. The firmware check reads the updates fwupd already knows about and never refreshes its metadata.
+The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. The switches, and the Host CVEs, Kernel and Firewall buttons in the header, are disabled while a scan runs, because until it ends they still show the old state. Checks that contact an outside service (OSV, CIRCL) are off by default, and so are the local-only firmware, stale app and desktop alert checks. The firmware check reads the updates fwupd already knows about and never refreshes its metadata.
 
 When a missing tool stops a switched-on check, the board shows a prerequisite card with the install command. The command is for copying only. The board never runs it, and the card says so.
 

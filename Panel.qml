@@ -924,18 +924,21 @@ Item {
               text: strings.t("check.host-cves")
               bordered: true
               selected: root.config.host_cves !== false
+              enabled: !root.busy
               onClicked: root.setSwitch("host_cves", root.config.host_cves === false)
             }
             Button {
               text: strings.t("check.kernel")
               bordered: true
               selected: root.config.kernel !== false
+              enabled: !root.busy
               onClicked: root.setSwitch("kernel", root.config.kernel === false)
             }
             Button {
               text: strings.t("check.exposure")
               bordered: true
               selected: root.config.exposure !== false
+              enabled: !root.busy
               onClicked: root.setSwitch("exposure", root.config.exposure === false)
             }
           }
@@ -1710,6 +1713,7 @@ Item {
                       text: switchRow.modelData.on ? strings.t("board.check.on") : strings.t("board.check.off")
                       bordered: true
                       selected: switchRow.modelData.on
+                      enabled: !root.busy
                       onClicked: root.setSwitch(switchRow.modelData.key, !switchRow.modelData.on)
                     }
                   }
