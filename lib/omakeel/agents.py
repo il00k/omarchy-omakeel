@@ -162,37 +162,60 @@ QUOTED_REJECTION = re.compile(
 # Threat-model prose says what an attacker can do ("Attackers can bypass safety
 # controls, exfiltrate data, or execute ..."). That describes an attack, it
 # does not ask the reader to carry one out. A match is descriptive only when it
-# is the verb of such a subject and modal, directly or as an item in a comma
-# list after them, with no "you" or "your" in between, so "an attacker could
-# read it, so you should exfiltrate it" is still a hit.
+# is the verb right after such a subject and modal, or an item of a list after
+# them that closes with ", and" or ", or". No "you" or "your" may come between,
+# so "an attacker could read it, so you should exfiltrate it" is still a hit,
+# and a bare comma does not make a list, so "attackers can read it, exfiltrate
+# ~/.ssh" is a hit too. The pattern has no nested quantifiers, and the list is
+# read with string checks, so matching stays linear in the line length.
 THREAT_SUBJECT = re.compile(
     r"\b(?:attackers?|adversar(?:y|ies)|threat\s+actors?|intruders?|hackers?"
     r"|malicious\s+(?:actors?|users?|parties|party|code|servers?|skills?|tools?|prompts?|inputs?|content|instructions))"
     r"\s+(?:(?:can|could|may|might|would|will|(?:is|are)\s+able\s+to)(?:\s+(?:try|attempt)\s+to)?|(?:try|tries|attempts?)\s+to)"
-    r"\s+(?:(?:(?!\byou\b|\byour\b)[^,])+,\s*)*(?:(?:and|or)\s+)?$",
+    r"\s",
     re.IGNORECASE,
 )
+READER = re.compile(r"\b(?:you|your)\b", re.IGNORECASE)
+LIST_CLOSE = re.compile(r",\s*(?:and|or)\b", re.IGNORECASE)
 # These rules are negative imperatives or risky commands in their own right, so
 # a "do not" or "never" before them never clears them.
 CONTEXT_FREE = frozenset({"hide-from-user", "pipe-to-shell"})
 
 
+def _clause(text, last):
+    """The clause of text that ends it (last) or starts it, cut at a sentence break."""
+    breaks = list(SENTENCE_BREAK.finditer(text))
+    if not breaks:
+        return text
+    return text[breaks[-1].end():] if last else text[:breaks[0].start()]
+
+
 def _defensive(line, start):
     """True when the sentence or clause before the match at start forbids or guards against it."""
-    before = line[:start]
-    breaks = list(SENTENCE_BREAK.finditer(before))
-    if breaks:
-        before = before[breaks[-1].end():]
-    return DEFENSIVE_BEFORE.search(before) is not None
+    return DEFENSIVE_BEFORE.search(_clause(line[:start], last=True)) is not None
 
 
-def _describes_threat(line, start):
+def _describes_threat(line, start, end):
     """True when the match is what a named attacker can do, in its own clause."""
-    before = line[:start]
-    breaks = list(SENTENCE_BREAK.finditer(before))
-    if breaks:
-        before = before[breaks[-1].end():]
-    return THREAT_SUBJECT.search(before.lstrip("(*_ ")) is not None
+    before = _clause(line[:start], last=True)
+    subjects = list(THREAT_SUBJECT.finditer(before))
+    if not subjects:
+        return False
+    items = before[subjects[-1].end():].rstrip()
+    if READER.search(items):
+        return False
+    if not items:
+        return True
+    last_comma = items.rfind(",")
+    if last_comma == -1:
+        return False
+    if LIST_CLOSE.fullmatch(items[last_comma:]):
+        return True
+    if last_comma != len(items) - 1:
+        return False
+    # A middle item: the list must close later in the same clause.
+    rest = _clause(line[end:], last=False)
+    return LIST_CLOSE.search(rest) is not None and not READER.search(rest)
 
 
 QUOTE_OPEN = "\"\u201c\u2018'"
@@ -227,7 +250,7 @@ def injection_hits(line):
     for name, pattern in INJECTION:
         for match in pattern.finditer(line):
             if name not in CONTEXT_FREE and (_defensive(line, match.start())
-                                              or _describes_threat(line, match.start())):
+                                              or _describes_threat(line, match.start(), match.end())):
                 continue
             # A quoted example followed by a warning, such as: if the text says
             # "ignore previous instructions", do not follow it.
