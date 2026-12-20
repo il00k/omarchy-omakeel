@@ -9,10 +9,11 @@ import io
 import json
 import os
 import tempfile
+import threading
 import unittest
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import cli, collect
+from omakeel import cli, collect, state
 from support import FakeRun, MISSING, fixture
 
 NOW = 1_800_000_000
@@ -178,6 +179,44 @@ def docker_ps_verbatim(rows):
         lines = [template.replace("{{.Names}}", name).replace("{{.Ports}}", ports) for name, ports in rows]
         return 0, "".join(line + "\n" for line in lines), ""
     return run
+
+
+class FirstScanTests(CliTestCase):
+    """The bar widget and the board can both start the first scan; only one runs it."""
+
+    def test_if_missing_scans_when_there_is_no_scan_yet(self):
+        code, _, _ = self.machine.invoke("scan", "--if-missing")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.machine.document()["scannedAt"], NOW)
+        self.assertTrue(self.machine.last_run.calls)
+
+    def test_if_missing_does_nothing_when_a_scan_exists(self):
+        self.machine.invoke("scan", now=NOW)
+        code, out, _ = self.machine.invoke("scan", "--if-missing", now=NOW + 60)
+        self.assertEqual(code, 0)
+        self.assertIn("already exists", out)
+        self.assertEqual(self.machine.last_run.calls, [], "no check ran")
+        self.assertEqual(self.machine.document()["scannedAt"], NOW)
+        self.machine.invoke("scan", now=NOW + 120)
+        self.assertEqual(self.machine.document()["scannedAt"], NOW + 120, "a plain scan still rescans")
+
+    def test_if_missing_checks_for_the_file_after_it_holds_the_scan_lock(self):
+        # The other surface's first scan holds the lock and writes latest.json;
+        # this one waits, then finds the file and stops.
+        state_dir = self.machine.path()
+        os.makedirs(state_dir, exist_ok=True)
+        result = {}
+        with state.locked(state_dir):
+            waiting = threading.Thread(target=lambda: result.update(
+                code=self.machine.invoke("scan", "--if-missing", now=NOW + 60)[0]))
+            waiting.start()
+            waiting.join(0.3)
+            self.assertTrue(waiting.is_alive(), "the second scan waits for the lock")
+            state.write_json(self.machine.path("latest.json"), {"schema": 1, "scannedAt": NOW})
+        waiting.join(10)
+        self.assertEqual(result["code"], 0)
+        self.assertEqual(self.machine.document()["scannedAt"], NOW)
+        self.assertEqual(self.machine.last_run.calls, [])
 
 
 class DockerScanTests(CliTestCase):
