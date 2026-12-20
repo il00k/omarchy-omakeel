@@ -487,6 +487,25 @@ function boardFindings(findings, filter, query) {
   return out
 }
 
+var VIEWS = ["findings", "mcp", "checks"]
+
+// The tab to show. The MCP tab needs servers, so a request for it, or a
+// rescan that removes the last server while it is open, lands on findings.
+function boardView(requested, mcp) {
+  if (VIEWS.indexOf(requested) < 0) return "findings"
+  return requested === "mcp" && !mcp ? "findings" : requested
+}
+
+// The list step for a key: j and Down move down, k and Up move up. Only the
+// findings tab has a list, and j and k are letters while the search box has
+// focus.
+function listStep(view, key, searchFocused) {
+  if (view !== "findings") return 0
+  if (key === "down" || (key === "j" && !searchFocused)) return 1
+  if (key === "up" || (key === "k" && !searchFocused)) return -1
+  return 0
+}
+
 // Urgent and warning titles for the bar popover. Quiet and snoozed findings
 // stay off this list so the card never grows into a long scroll. Urgent
 // titles come first: the scanner lists packages by name, so a warning can

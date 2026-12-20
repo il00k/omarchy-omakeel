@@ -199,10 +199,20 @@ Item {
   }
 
   // Switches between the findings, MCP and Checks tabs. MCP needs servers in
-  // the document, so the tab cannot open without them.
+  // the document, so the tab cannot open without them, and a rescan that
+  // removes them moves the board back to findings.
   function setView(next) {
-    if (next === "mcp" && root.mcp === null) return
-    root.view = next
+    root.view = Model.boardView(next, root.mcp)
+  }
+
+  onMcpChanged: root.view = Model.boardView(root.view, root.mcp)
+
+  function keyName(key) {
+    if (key === Qt.Key_J) return "j"
+    if (key === Qt.Key_K) return "k"
+    if (key === Qt.Key_Down) return "down"
+    if (key === Qt.Key_Up) return "up"
+    return ""
   }
 
   function selectDelta(delta) {
@@ -749,23 +759,19 @@ Item {
         focus: true
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
+          // List keys move the findings list only, so the MCP and Checks tabs
+          // keep their own scrolling and the search box keeps j and k.
+          var step = Model.listStep(root.view, root.keyName(event.key), searchField.activeFocus)
           if (event.key === Qt.Key_Escape) {
             root.close()
             event.accepted = true
-          } else if (event.key === Qt.Key_J || event.key === Qt.Key_Down) {
-            if (!searchField.activeFocus || event.key === Qt.Key_Down) {
-              root.selectDelta(1)
-              event.accepted = true
-            }
           } else if (event.key === Qt.Key_F11) {
             // F11 expands or restores the board, as in most desktop apps.
             root.toggleExpanded()
             event.accepted = true
-          } else if (event.key === Qt.Key_K || event.key === Qt.Key_Up) {
-            if (!searchField.activeFocus || event.key === Qt.Key_Up) {
-              root.selectDelta(-1)
-              event.accepted = true
-            }
+          } else if (step !== 0) {
+            root.selectDelta(step)
+            event.accepted = true
           }
         }
 

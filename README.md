@@ -74,7 +74,7 @@ omarchy-shell shell toggle io.github.il00k.omakeel '{}'
 omarchy-shell shell hide io.github.il00k.omakeel
 ```
 
-Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the board, `j`/`k` and the arrow keys move through findings, Escape or a click on the dimmed backdrop closes it.
+Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the **Findings** tab, `j`/`k` and the arrow keys move through findings (in the search box, only the arrows do), Escape or a click on the dimmed backdrop closes it.
 
 ### Board size
 
