@@ -103,7 +103,8 @@ function surfaces(p) {
     "popup background": { color: bg, roles: BOTH },
     "card (fg 0.04)": { color: card, roles: BOTH },
     "selected row (fg 0.12)": { color: over(fg, bg, 0.12), roles: BOTH },
-    "snippet in card (fg 0.07)": { color: over(fg, card, 0.07), roles: PRIMARY },
+    // The fix command box: the command in primary, "Click to copy" in a Caption.
+    "fix command box in card (fg 0.07)": { color: over(fg, card, 0.07), roles: BOTH },
     "count tile urgent (0.12)": { color: over(p.urgent, bg, 0.12), roles: BOTH },
     "count tile warning (0.12)": { color: over(p.warning, bg, 0.12), roles: BOTH },
     "count tile quiet (0.12)": { color: over(p.muted, bg, 0.12), roles: BOTH },
