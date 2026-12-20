@@ -10,7 +10,7 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 
 ### Fixed
 
-- **Intelligence requests check every redirect and keep one time budget.** The opt-in OSV and CIRCL client now checks every redirect destination the same way as the first URL (HTTPS, allowlisted host, no user name or password) and refuses more than 5 redirects. One 15 second wall-clock budget covers connecting, redirects, and reading the body, and a timer closes the connection when it runs out, so a slow-drip server cannot hold a scan past the budget. Environment proxies are not used. See `docs/intel.md`.
+- **Intelligence requests check every redirect and keep one time budget.** The opt-in OSV and CIRCL client now checks every redirect destination the same way as the first URL (HTTPS, allowlisted host, no user name or password) and refuses more than 5 redirects. One 15 second wall-clock budget covers the name lookup, connecting, the TLS handshake, the response headers, every redirect, and the body. Each socket is tracked from creation and a timer shuts it down when the budget runs out, so a slow-drip server cannot hold a scan past the budget. A redirect's body is read under the same 1 MiB cap as the final response. Environment proxies are not used. See `docs/intel.md`.
 - **Bounded `latest.json` reads.** The bar widget and the board no longer load `latest.json` through `FileView`. The `FileView` only watches the file, and each change runs the new `omakeel-scan read-latest`, which refuses a file over 4 MiB, a symlink, or anything that is not a regular file before reading it, and otherwise prints at most 4 MiB. An oversized state file can no longer fill the desktop shell's memory. See `docs/architecture.md`.
 
 ## 1.4.1

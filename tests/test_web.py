@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.server
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -33,13 +34,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path
         if path.startswith("/redir/"):
             target = path[len("/redir/"):]
+            if target == "big-body" or target == "endless-body":
+                self.send_response(302)
+                self.send_header("Location", f"https://localhost:{port}/ok")
+                if target == "big-body":
+                    body = b"r" * (web.MAX_BYTES + 10)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    while True:
+                        self.wfile.write(b"r" * 65536)
+                except OSError:
+                    pass
+                return
+            if target.startswith("slow"):
+                time.sleep(0.8)
             locations = {
+                "relative": "/ok",
                 "http": f"http://localhost:{port}/ok",
                 "other": "https://example.com/",
                 "userinfo": f"https://user:pass@localhost:{port}/ok",
                 "ok": f"https://localhost:{port}/ok",
                 "loop": f"https://localhost:{port}/redir/loop",
             }
+            if target.startswith("slow"):
+                locations[target] = f"https://localhost:{port}/redir/slow"
             if target.startswith("chain"):
                 step = int(target[len("chain"):])
                 locations[target] = (f"https://localhost:{port}/redir/chain{step + 1}" if step < 9
@@ -60,6 +83,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     time.sleep(0.25)
             except OSError:
                 pass
+            return
+        if path == "/drip-headers":
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+                for _ in range(1000):
+                    self.wfile.write(b"X-Drip: 1\r\n")
+                    self.wfile.flush()
+                    time.sleep(0.25)
+            except OSError:
+                pass
+            self.close_connection = True
             return
         if path == "/stall":
             time.sleep(20)
@@ -156,6 +190,108 @@ class WebTests(unittest.TestCase):
     def test_an_oversized_response_is_refused(self):
         with self.assertRaisesRegex(ValueError, "larger"):
             self.get("/big")
+
+    def test_a_relative_redirect_is_resolved_and_followed(self):
+        self.assertEqual(self.get("/redir/relative"), '{"ok": true}')
+
+    def test_an_environment_proxy_is_not_used(self):
+        proxy = {"HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "NO_PROXY": ""}
+        with mock.patch.dict(os.environ, proxy):
+            self.assertEqual(self.get("/ok"), '{"ok": true}')
+
+    def test_an_oversized_redirect_body_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "larger"):
+            self.get("/redir/big-body")
+
+    def test_an_endless_redirect_body_is_refused_at_the_cap(self):
+        start = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "larger"):
+            self.get("/redir/endless-body")
+        self.assertLess(time.monotonic() - start, 3)
+
+    def test_dripping_response_headers_stop_at_the_wall_clock_budget(self):
+        self.assert_times_out(lambda: self.get("/drip-headers", timeout=2))
+
+    def test_slow_redirects_stop_at_the_wall_clock_budget(self):
+        self.assert_times_out(lambda: self.get("/redir/slow", timeout=2))
+
+    def test_a_slow_name_lookup_stops_at_the_wall_clock_budget(self):
+        def slow_lookup(*args, **kwargs):
+            time.sleep(10)
+            return []
+
+        with mock.patch.object(web.socket, "getaddrinfo", slow_lookup):
+            self.assert_times_out(lambda: self.get("/ok", timeout=2))
+
+    def test_a_stalled_connect_stops_at_the_wall_clock_budget(self):
+        listener, held = self.full_backlog()
+        try:
+            port = listener.getsockname()[1]
+            self.assert_times_out(lambda: web.request_text(
+                f"https://localhost:{port}/", timeout=2, _context=self.client))
+        finally:
+            for sock in held + [listener]:
+                sock.close()
+
+    def test_a_dripping_tls_handshake_stops_at_the_wall_clock_budget(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+
+        def drip():
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                try:
+                    # A TLS handshake record header promising 16 KiB, then one
+                    # byte at a time: each read gets data well inside any
+                    # per-read socket timeout.
+                    conn.sendall(bytes([0x16, 0x03, 0x03, 0x40, 0x00]))
+                    for _ in range(1000):
+                        conn.sendall(b"\x00")
+                        time.sleep(0.25)
+                except OSError:
+                    pass
+
+        threading.Thread(target=drip, daemon=True).start()
+        port = listener.getsockname()[1]
+        with mock.patch.object(web.socket, "getaddrinfo", self.ipv4_only):
+            self.assert_times_out(lambda: web.request_text(
+                f"https://localhost:{port}/", timeout=2, _context=self.client))
+
+    @staticmethod
+    def ipv4_only(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    def assert_times_out(self, call):
+        start = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            call()
+        self.assertLess(time.monotonic() - start, 3.5)
+
+    def full_backlog(self):
+        """A listener whose accept queue is full, so the next connect() hangs."""
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(0)
+        port = listener.getsockname()[1]
+        held = []
+        for _ in range(8):
+            sock = socket.socket()
+            sock.settimeout(0.3)
+            try:
+                sock.connect(("127.0.0.1", port))
+            except OSError:
+                sock.close()
+                return listener, held
+            held.append(sock)
+        listener.close()
+        for sock in held:
+            sock.close()
+        self.skipTest("this kernel does not stall connect() on a full backlog")
 
 
 if __name__ == "__main__":

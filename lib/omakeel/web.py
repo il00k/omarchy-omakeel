@@ -2,8 +2,10 @@
 
 Only the fixed HTTPS hosts below are reachable. The first URL and every
 redirect are checked the same way: https, an allowlisted host, and no user
-name or password. Each request has one wall-clock budget
-for connecting, redirects and reading the body, and a response size cap. A
+name or password. Each request has one wall-clock budget that covers the
+name lookup, connecting, the TLS handshake, the response headers, every
+redirect and the body. Every response, a redirect's included, is read under
+the same size cap. A
 POST sends only the JSON its caller built, and nothing here adds a key, a
 token or a local path. Proxies from the environment are not used. Tests
 never reach this function: they inject a fake through collect.Deps.request.
@@ -50,8 +52,11 @@ def check_url(url):
 class _Budget:
     """One wall-clock deadline shared by every hop and read of a request.
 
-    A timer shuts down every socket the request opened when the deadline
-    passes, so a stalled connect, handshake, header or body read ends too.
+    Each socket is tracked from the moment it is created, before it connects,
+    through a duplicate of its descriptor. When the deadline passes a timer
+    shuts every tracked connection down, which ends a stalled or dripping
+    handshake, header read or body read. Shutting down the duplicate works
+    even after ssl has taken over the original socket object.
     """
 
     def __init__(self, timeout):
@@ -66,25 +71,17 @@ class _Budget:
     def _expire(self):
         with self._lock:
             self.expired = True
-            sockets, self._sockets = self._sockets, []
+            sockets = list(self._sockets)
         for sock in sockets:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            _shutdown(sock)
 
     def track(self, sock):
-        if sock is None:
-            return
+        dup = sock.dup()
         with self._lock:
+            self._sockets.append(dup)
             expired = self.expired
-            if not expired:
-                self._sockets.append(sock)
         if expired:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            _shutdown(dup)
 
     def remaining(self):
         """Seconds left. Raises TimeoutError once the budget is used up."""
@@ -96,7 +93,61 @@ class _Budget:
     def close(self):
         self._timer.cancel()
         with self._lock:
-            self._sockets = []
+            sockets, self._sockets = self._sockets, []
+        for sock in sockets:
+            sock.close()
+
+
+def _shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _resolve(host, port, budget):
+    """getaddrinfo, given up on when the budget runs out.
+
+    getaddrinfo has no timeout of its own, so it runs on a daemon thread and
+    this waits only for the time left. A lookup that outlives the budget
+    finishes in the background and its answer is dropped.
+    """
+    result = {}
+
+    def lookup():
+        try:
+            result["infos"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            result["error"] = exc
+
+    thread = threading.Thread(target=lookup, daemon=True)
+    thread.start()
+    thread.join(budget.remaining())
+    if thread.is_alive():
+        raise TimeoutError("request exceeded its time budget")
+    if "error" in result:
+        raise result["error"]
+    return result["infos"]
+
+
+def _connect(address, budget):
+    """A connected TCP socket, tracked by the budget before connect() starts."""
+    host, port = address
+    error = OSError(f"no address for {host}")
+    for family, kind, proto, _, addr in _resolve(host, port, budget):
+        sock = socket.socket(family, kind, proto)
+        try:
+            budget.track(sock)
+            sock.settimeout(budget.remaining())
+            sock.connect(addr)
+            return sock
+        except TimeoutError:
+            sock.close()
+            raise
+        except OSError as exc:
+            sock.close()
+            error = exc
+    raise error
 
 
 def _response_socket(response):
@@ -127,20 +178,30 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         if self.hops > MAX_REDIRECTS:
             raise ValueError("too many redirects")
         check_url(urllib.parse.urljoin(req.full_url, newurl))
-        self.budget.remaining()
+        # The stdlib handler drains the redirect body with an unbounded
+        # fp.read() after this returns, so drain it here under the cap; its
+        # read then finds the body already at its end.
+        try:
+            if len(_read_bounded(fp, self.budget, MAX_BYTES)) > MAX_BYTES:
+                raise ValueError("response is larger than expected")
+        except BaseException:
+            fp.close()
+            raise
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _https_handler(budget, context):
+    class Connection(http.client.HTTPSConnection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._create_connection = lambda address, *_: _connect(address, budget)
+
     class Handler(urllib.request.HTTPSHandler):
         def https_open(self, req):
-            left = budget.remaining()
-            req.timeout = left
-            response = self.do_open(http.client.HTTPSConnection, req, context=self._context)
-            sock = _response_socket(response)
-            budget.track(sock)
-            _set_timeout(sock, budget.remaining())
-            return response
+            # Every blocking step before the body (handshake, sending, the
+            # headers) uses this socket timeout, and the timer covers the rest.
+            req.timeout = budget.remaining()
+            return self.do_open(Connection, req, context=self._context)
 
     return Handler(context=context) if context is not None else Handler()
 
@@ -195,8 +256,12 @@ def request_text(url, body=None, timeout=TIMEOUT, _context=None):
             if 300 <= exc.code < 400:
                 raise ValueError("redirect was not followed") from None
             raise
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException) as exc:
             budget.remaining()
+            # Every socket timeout is the time left in the budget, so a
+            # timeout that urllib wrapped in URLError is the budget running out.
+            if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+                raise TimeoutError("request exceeded its time budget") from None
             raise
     finally:
         budget.close()
