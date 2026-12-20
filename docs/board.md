@@ -57,3 +57,12 @@ The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the
 ```
 python3 tools/render-preview.py
 ```
+
+## Board size
+
+The board draws its own fullscreen overlay and sizes its own card, so it can change size while it is open.
+
+- **Expand** in the header, or `F11`, grows the card to fill the screen with a margin of at least 24 px. The button then reads **Restore**, which returns to the size you had before.
+- The grip in the bottom-right corner drags the card to any size, from 640×420 up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
+- Double-click the grip to return to the default compact size.
+- The chosen size is kept on the board while the shell runs, so closing and reopening the board keeps it. A shell reload returns to the default.

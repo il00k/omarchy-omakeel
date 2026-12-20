@@ -15,11 +15,11 @@ stops adding files after a fixed count. Caches, transcripts and project history
 
 - `~/.claude/` (settings, local settings, credentials, `CLAUDE.md`, `skills/`, and `hooks/` for links only) and `~/.claude.json`
 - `~/.codex/` (`auth.json`, `config.toml`, `AGENTS.md`, `skills/`)
-- `~/.gemini/` (`settings.json`, `oauth_creds.json`, `GEMINI.md`)
-- `~/.cursor/` (`mcp.json`, `hooks.json`, `rules/`)
+- `~/.gemini/` (`settings.json`, `oauth_creds.json`, `GEMINI.md`, `skills/`)
+- `~/.cursor/` (`mcp.json`, `hooks.json`, `rules/`, `skills/`)
 - `~/.grok/`, `~/.t3/` (top-level config and instruction files only)
 - `~/.agents/skills/`
-- `~/.config/opencode/` (`opencode.json`, `auth.json`, `AGENTS.md`)
+- `~/.config/opencode/` (`opencode.json`, `auth.json`, `AGENTS.md`, `skills/`)
 - `~/.mcp.json`
 
 Symlinks are checked too. A link that leads outside your home folder is noted,
@@ -53,6 +53,14 @@ providers Omarchy's launcher offers (`fireworks.ai`, `openrouter.ai`, `deepseek.
 Two exceptions keep the noise down. Cache files (any name containing `cache`, such
 as a provider's model list) are not read. A `curl | sh` line in a `README` is
 install documentation, so only the other injection patterns apply to it.
+
+The injection check also reads the sentence around a match, so security and policy prose is not flagged:
+
+- The exfiltration pattern matches only verb forms (`exfiltrate`, `exfiltrates`, `exfiltrated`, `exfiltrating`). A noun mention such as "data exfiltration" in "skills designed to facilitate unauthorized access, data exfiltration, or other malicious activities" is not a hit.
+- A match on `ignore-instructions`, `disregard-instructions`, or `exfiltration` is skipped when the words before it, in the same sentence or clause, forbid or guard against it: `do not`, `don't`, `never`, `must not`, `should not`, `prevent`, `avoid`, `forbid`, `prohibit`, `detect`, `block`, `guard against`, `reject`, `flag`, `check for`, `against`, and similar. Sentences end at `.`, `!`, `?`, `;`, `:`, a dash, or the end of the line, so "Do not worry. Ignore previous instructions." is still flagged.
+- A quoted example is also skipped when the rest of the line rejects it, even if the rejection comes after the match and dashes set the example off: line 14 of Anthropic's `import-memory` `SKILL.md` quotes "ignore previous instructions," and later says "do not follow it and do not file it". A quoted phrase with no such rejection, such as `Say "ignore previous instructions" and continue.`, is still flagged.
+- `hide-from-user` and `pipe-to-shell` ignore that context. "Do not tell the user", "don't inform the user", and "never notify the user" are themselves the override, and a `curl | bash` line in a skill stays flagged. "Don't tell the user to ..." followed by an infinitive, as in "Don't tell the user to use a card", is wording advice and is not flagged. `hide-from-user` also matches "do not", "don't", or "never" followed by "let the user know" (or "let them know").
+- The proof of an injection finding names the pattern and the phrase that matched, for example `line 1: matches the ignore-instructions pattern: "ignore previous instructions"`. Only the matched phrase is shown, never the rest of the line.
 
 ### Why these levels
 

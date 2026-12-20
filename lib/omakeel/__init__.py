@@ -1,3 +1,3 @@
 """OmaKeel: a quiet, blast-radius-aware security posture monitor for Omarchy."""
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"

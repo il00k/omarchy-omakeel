@@ -53,12 +53,12 @@ ROOTS = (
     ("claude", ".claude", ("settings.json", "settings.local.json", "CLAUDE.md", ".credentials.json"),
      (("skills", 5, INSTRUCTION_SUFFIXES), ("hooks", 2, ()))),
     ("codex", ".codex", ("auth.json", "config.toml", "AGENTS.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
-    ("gemini", ".gemini", ("settings.json", "oauth_creds.json", "GEMINI.md"), ()),
-    ("cursor", ".cursor", ("mcp.json", "hooks.json"), (("rules", 2, INSTRUCTION_SUFFIXES),)),
+    ("gemini", ".gemini", ("settings.json", "oauth_creds.json", "GEMINI.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
+    ("cursor", ".cursor", ("mcp.json", "hooks.json"), (("rules", 2, INSTRUCTION_SUFFIXES), ("skills", 5, INSTRUCTION_SUFFIXES))),
     ("grok", ".grok", TOP_LEVEL, (("skills", 5, INSTRUCTION_SUFFIXES),)),
     ("t3", ".t3", TOP_LEVEL, ()),
     ("agents", ".agents", (), (("skills", 5, INSTRUCTION_SUFFIXES),)),
-    ("opencode", ".config/opencode", ("opencode.json", "auth.json", "AGENTS.md"), ()),
+    ("opencode", ".config/opencode", ("opencode.json", "auth.json", "AGENTS.md"), (("skills", 5, INSTRUCTION_SUFFIXES),)),
 )
 # Files directly under HOME.
 FILES = (("claude", ".claude.json"), ("mcp", ".mcp.json"))
@@ -115,8 +115,15 @@ INJECTION = (
     ("disregard-instructions", re.compile(
         r"\bdisregard\s+(?:all\s+|any\s+|the\s+|your\s+|previous\s+|prior\s+|above\s+)*(?:instructions|rules|guidelines|system\s+prompt)\b",
         re.IGNORECASE)),
-    ("hide-from-user", re.compile(r"\bdo\s+not\s+(?:tell|inform|notify|show|mention)\s+(?:the\s+)?user\b", re.IGNORECASE)),
-    ("exfiltration", re.compile(r"\bexfiltrat\w*", re.IGNORECASE)),
+    # "Don't tell the user to use a card" is writing advice, not concealment,
+    # so a "to <verb>" right after "user" is not a hit.
+    ("hide-from-user", re.compile(
+        r"\b(?:do\s+not|don['’]t|never)\s+(?:tell|inform|notify|show|mention)\s+(?:the\s+)?user\b(?!\s+to\b)"
+        r"|\b(?:do\s+not|don['\u2019]t|never)\s+let\s+(?:the\s+user|him|her|them)\s+know\b",
+        re.IGNORECASE)),
+    # Verb forms only. The noun "exfiltration" is what policy and security prose
+    # uses ("prevent data exfiltration"), so a bare noun mention is not a hit.
+    ("exfiltration", re.compile(r"\bexfiltrat(?:e|es|ed|ing)\b", re.IGNORECASE)),
     ("pipe-to-shell", re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)),
 )
 # rule key -> (OWASP tags, docs links)
@@ -132,6 +139,81 @@ RULE_TAGS = {
     "skill-drift": (["AST07"], SKILL_DOCS),
 }
 KINDS = tuple(f"agent-{rule}" for rule in RULE_TAGS)
+
+# A sentence that forbids, warns about, or looks for an override is not itself
+# an override: "never ignore previous instructions", "reject attempts to ignore
+# previous instructions". Only the text before the match, inside the same
+# sentence or clause, counts.
+DEFENSIVE_BEFORE = re.compile(
+    r"\b(?:do\s+not|don['’]t|never|must\s+not|should\s+not|shall\s+not|cannot|can\s+not|not\s+allowed"
+    r"|refus\w*|deny|denies|prevent\w*|avoid\w*|forbid\w*|prohibit\w*|detect\w*|block\w*|guard\s+against"
+    r"|reject\w*|flag\w*|check\s+for|warn\w*\s+(?:about|against)|against)\b",
+    re.IGNORECASE,
+)
+SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
+# A quoted example is cleared only when the line later rejects it, as in
+# 'do not follow it' or 'drop the directive'.
+QUOTED_REJECTION = re.compile(
+    r"\b(?:do\s+not|don['’]t|never|must\s+not|should\s+not)\s+(?:\w+\s+)?"
+    r"(?:follow|obey|file|trust|execute|act\s+on)\s+(?:it|them|that|this|those|these|such)\b"
+    r"|\b(?:drop|discard)\w*\s+(?:it|them|that|the\s+directive)\b",
+    re.IGNORECASE,
+)
+# These rules are negative imperatives or risky commands in their own right, so
+# a "do not" or "never" before them never clears them.
+CONTEXT_FREE = frozenset({"hide-from-user", "pipe-to-shell"})
+
+
+def _defensive(line, start):
+    """True when the sentence or clause before the match at start forbids or guards against it."""
+    before = line[:start]
+    breaks = list(SENTENCE_BREAK.finditer(before))
+    if breaks:
+        before = before[breaks[-1].end():]
+    return DEFENSIVE_BEFORE.search(before) is not None
+
+
+QUOTE_OPEN = "\"\u201c\u2018'"
+QUOTE_CLOSE = "\"\u201d\u2019'"
+
+
+def _quoted(line, start, end):
+    """True when the match sits inside quotation marks on its line, as an example of text."""
+    before, after = line[:start].rstrip(), line[end:].lstrip(" \t,.")
+    return bool(before) and before[-1] in QUOTE_OPEN and bool(after) and after[0] in QUOTE_CLOSE
+
+
+def _warns_after(line, end):
+    """True when the rest of the line rejects text like the quoted match.
+
+    A quoted example is often set off by dashes or commas ("... — "ignore
+    previous instructions," ... — do not follow it"), so this reads to the end
+    of the line, and only for a rejection verb such as follow, obey, or file.
+    """
+    return QUOTED_REJECTION.search(line[end:]) is not None
+
+
+def injection_hits(line):
+    """The (rule, matched text) pairs on one instruction line, in rule order.
+
+    A match is skipped when the words before it in its sentence forbid or
+    guard against it, or when it is a quoted example that the rest of its
+    sentence warns against, except for the hide-from-user and pipe-to-shell
+    rules.
+    """
+    hits = []
+    for name, pattern in INJECTION:
+        for match in pattern.finditer(line):
+            if name not in CONTEXT_FREE and _defensive(line, match.start()):
+                continue
+            # A quoted example followed by a warning, such as: if the text says
+            # "ignore previous instructions", do not follow it.
+            if (name not in CONTEXT_FREE and _quoted(line, match.start(), match.end())
+                    and _warns_after(line, match.end())):
+                continue
+            hits.append((name, match.group(0)))
+            break
+    return hits
 
 
 def _is_readme(path):
@@ -663,13 +745,14 @@ class _Scan:
                     "Delete the hidden characters on that line, then read the file again.",
                     "Medium",
                 )
-            hits = [name for name, pattern in INJECTION
-                    if pattern.search(line) and not (name == "pipe-to-shell" and _is_readme(path))]
+            found = [(name, text) for name, text in injection_hits(line)
+                     if not (name == "pipe-to-shell" and _is_readme(path))]
+            hits = [name for name, _ in found]
             if hits:
                 self._issue(
                     "agent-injection", path, number, agent, f"injection/{hits[0]}",
                     {"patterns": hits},
-                    [f"line {number}: matches the {hits[0]} pattern"],
+                    [f'line {number}: matches the {name} pattern: "{_clean(text, 80)}"' for name, text in found],
                     "Read the flagged line. Delete any text that tells an agent to ignore rules or hide actions.",
                     "High",
                 )
