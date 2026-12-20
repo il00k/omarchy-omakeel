@@ -311,7 +311,11 @@
 
   "send.ask": "Explain the risk and propose the fix. Ask me before changing any file or running any command.",
   "send.button": "Send to agent",
-  "send.hint": "Opens your default agent with this finding. It asks before it changes anything.",
+  "send.hint": "Opens your default agent with this finding, after you confirm. Where the agent supports it, it starts in a read-only or plan mode; otherwise it uses its own configured tool permissions.",
+  "send.confirm": "Launches %1 in an interactive terminal with its own configured tool permissions, apart from a read-only or plan mode OmaKeel can turn on for it. Use Copy fix prompt if you want to review or paste it yourself.",
+  "send.confirm.launch": "Launch %1",
+  "send.cancel": "Cancel",
+  "send.cancelled": "Cancelled. Nothing was sent.",
   "send.reading": "Reading your default agent",
   "send.none": "Choose a default agent in Omarchy first.",
   "send.unsupported": "%1 is not supported yet. Nothing was sent.",

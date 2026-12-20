@@ -37,6 +37,7 @@ Item {
   property bool scanFailed: false
   property string lastError: ""
   property bool scanAttempted: false
+  property bool latestReread: false
   property string copiedKey: ""
   property string filter: "all"
   property string query: ""
@@ -46,11 +47,14 @@ Item {
   // findings | mcp | checks: the tab the left and right panes show.
   property string view: "findings"
   property string promptTarget: Model.TARGETS[0].id
-  // Send to agent: "" | reading | sent | none | unsupported | failed. The
-  // finding is captured at the click, so a reply never lands on another card.
+  // Send to agent: "" | reading | confirm | sent | cancelled | none |
+  // unsupported | failed. The finding is captured at the click, so a reply
+  // never lands on another card. The launch waits in sendArgv until the user
+  // confirms it.
   property string sendState: ""
   property string sendAgent: ""
   property var sendFinding: null
+  property var sendArgv: []
 
   readonly property var summary: doc ? doc.summary : null
   readonly property var config: doc && doc.config ? doc.config : defaultConfig
@@ -79,6 +83,7 @@ Item {
   readonly property var prereqs: Model.prereqRows(doc, strings.t)
   readonly property string sendStatus: {
     if (root.sendState === "reading") return strings.t("send.reading")
+    if (root.sendState === "cancelled") return strings.t("send.cancelled")
     if (root.sendState === "none") return strings.t("send.none")
     if (root.sendState === "unsupported") return root.sendAgent !== ""
       ? strings.t("send.unsupported").arg(root.sendAgent) : strings.t("send.unsupported.bare")
@@ -144,7 +149,7 @@ Item {
     searchField.text = ""
     root.selectedIndex = 0
     root.selectedId = ""
-    latestFile.reload()
+    root.readLatest()
     root.rebuildRows()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
@@ -212,24 +217,59 @@ Item {
     root.rebuildRows()
   }
 
+  // latest.json is watched, never loaded, by this FileView: preload and every
+  // read are off, so an oversized file is never pulled into shell memory here.
+  // A change only triggers the bounded reader below.
   FileView {
     id: latestFile
     path: root.stateDir + "/latest.json"
     watchChanges: true
+    preload: false
+    blockAllReads: true
     printErrors: false
-    onLoaded: {
-      root.doc = Model.parseDocument(text())
-      root.rebuildRows()
+    onFileChanged: root.readLatest()
+    Component.onCompleted: root.readLatest()
+  }
+
+  // Reads latest.json through `omakeel-scan read-latest`, which refuses a file
+  // over 4 MiB (or anything that is not a regular file) before reading it and
+  // otherwise prints at most 4 MiB. Exit 3 means there is no scan yet.
+  Process {
+    id: latestReader
+    command: ["python3", root.scannerPath, "read-latest"]
+    stdout: StdioCollector {
+      id: latestText
+      waitForEnd: true
     }
-    onLoadFailed: {
+    // The exit comes after stdout has ended, so the collected text is complete.
+    onExited: function(code) {
+      root.applyLatest(code, latestText.text)
+    }
+  }
+
+  function readLatest() {
+    if (latestReader.running) {
+      root.latestReread = true
+      return
+    }
+    latestReader.running = true
+  }
+
+  function applyLatest(exitCode, text) {
+    if (exitCode === 0) {
+      root.doc = Model.parseDocument(text)
+    } else {
       root.doc = null
-      root.rebuildRows()
-      if (!root.scanAttempted) {
+      if (exitCode === 3 && !root.scanAttempted) {
         root.scanAttempted = true
         root.runScanner(["scan"])
       }
     }
-    onFileChanged: reload()
+    root.rebuildRows()
+    if (root.latestReread) {
+      root.latestReread = false
+      root.readLatest()
+    }
   }
 
   Process {
@@ -241,7 +281,7 @@ Item {
     onExited: function(exitCode) {
       root.busy = false
       root.scanFailed = exitCode !== 0
-      latestFile.reload()
+      root.readLatest()
       root.pumpQueue()
     }
   }
@@ -301,10 +341,12 @@ Item {
   }
 
   // Send to agent, on an explicit click only: read the default agent id, then
-  // launch the mapped harness with the ask-first prompt. Both steps are argv
-  // arrays. Nothing launches for "" (no default) or an unknown id.
+  // show the confirmation with the mapped harness. Only confirmSend launches
+  // it. Both steps are argv arrays. Nothing launches for "" (no default) or
+  // an unknown id.
   function startSend() {
     if (!root.selected || defaultAgentProcess.running) return
+    root.sendArgv = []
     root.sendFinding = root.selected
     root.sendAgent = ""
     root.sendState = "reading"
@@ -322,9 +364,23 @@ Item {
       root.sendState = "unsupported"
     } else {
       root.sendAgent = plan.label
-      root.sendState = "sent"
-      root.launchAgent(plan.argv)
+      root.sendArgv = plan.argv
+      root.sendState = "confirm"
     }
+  }
+
+  function confirmSend() {
+    if (root.sendState !== "confirm" || root.sendArgv.length === 0) return
+    var argv = root.sendArgv
+    root.sendArgv = []
+    root.sendState = "sent"
+    root.launchAgent(argv)
+  }
+
+  function cancelSend() {
+    if (root.sendState !== "confirm") return
+    root.sendArgv = []
+    root.sendState = "cancelled"
   }
 
   // A terminal lives as long as its window, so each launch gets a Process of
@@ -1464,18 +1520,38 @@ Item {
                       Model.fixPrompt(root.selected, Model.targetLabel(root.promptTarget), strings.t))
                   }
 
-                  // Send to agent: asks first, and never claims a fix. Verify with Rescan.
+                  // Send to agent: asks for a confirmation first, and never claims a fix. Verify with Rescan.
                   Caption {
                     width: parent.width
                     visible: root.selected !== null
                     text: strings.t("send.hint")
                   }
                   Button {
-                    visible: root.selected !== null
+                    visible: root.selected !== null && root.sendState !== "confirm"
                     text: strings.t("send.button")
                     bordered: true
                     enabled: root.sendState !== "reading"
                     onClicked: root.startSend()
+                  }
+                  Caption {
+                    width: parent.width
+                    visible: root.selected !== null && root.sendState === "confirm"
+                    wrapMode: Text.Wrap
+                    text: strings.t("send.confirm").arg(root.sendAgent)
+                  }
+                  Row {
+                    visible: root.selected !== null && root.sendState === "confirm"
+                    spacing: Style.space(8)
+                    Button {
+                      text: strings.t("send.confirm.launch").arg(root.sendAgent)
+                      bordered: true
+                      onClicked: root.confirmSend()
+                    }
+                    Button {
+                      text: strings.t("send.cancel")
+                      bordered: true
+                      onClicked: root.cancelSend()
+                    }
                   }
                   Caption {
                     width: parent.width

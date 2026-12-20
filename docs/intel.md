@@ -45,7 +45,8 @@ agents facts when the scanner has them.
   past that cap, or whose detail request failed, keeps an unknown fix and marks
   the lookup incomplete, so snoozes under `intel:osv:` are kept until a later
   scan reads every detail.
-- A response over 1 MiB, a bad shape, or a timeout counts as unavailable.
+- A response over 1 MiB, a bad shape, or a timeout counts as unavailable. The timeout is one 15 second budget for the whole request, including redirects and the body.
+- A redirect is followed only to an `https://` URL on the same allowlist, with no user name or password, and at most 5 times. Any other redirect counts as unavailable.
 - When the lookup fails, its findings are left out of that scan and their
   snoozes are kept, because a failed check proves nothing.
 

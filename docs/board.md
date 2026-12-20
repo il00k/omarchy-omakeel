@@ -1,6 +1,6 @@
 # The board
 
-The board is the OmaKeel card you open from the bar. It lists every finding, shows the one you pick in detail, and offers the fix in the ways below. It only reads `latest.json`; it runs nothing on its own.
+The board is the OmaKeel card you open from the bar. It lists every finding, shows the one you pick in detail, and offers the fix in the ways below. It only reads `latest.json`, through a bounded reader; it runs nothing on its own.
 
 ## Findings and kinds
 
@@ -17,16 +17,24 @@ OWASP tags (for example `MCP01`) are chips in the detail pane. Each chip links t
 
 ## Send to agent
 
-`Send to agent` opens your default agent with the finding. It is ask-first by design:
+`Send to agent` opens your default agent with the finding, after you confirm. OmaKeel cannot make an agent ask before it acts: the prompt asks, but the agent runs with whatever tool permissions it is configured with. What the board does instead:
 
-- The prompt starts with an instruction to explain the risk and propose the fix, and to ask before changing any file or running any command.
-- The board reads the id from `omarchy-default-agent`. An empty answer, an unknown id, or an id with no launch entry sends nothing and says so.
+- After you click **Send to agent**, the board reads the id from `omarchy-default-agent` and shows a confirmation: "Launches <agent> in an interactive terminal with its own configured tool permissions, apart from a read-only or plan mode OmaKeel can turn on for it. Use Copy fix prompt if you want to review or paste it yourself." Nothing launches until you click **Launch <agent>**. **Cancel** sends nothing.
+- An empty answer, an unknown id, or an id with no launch entry sends nothing and says so.
 - The command is an argument array, never a shell string. The prompt is one argument.
-- Claude Code, Codex, Grok, OpenCode, Antigravity, and Pi launch through `omarchy-launch-tui`. Oh My Pi does too. Local model goes through `omarchy-agent --prompt`, which pins the local model.
+- Where the harness has a flag that limits edits, checked against that harness's own `--help`, the launch passes it:
 
-The board does not add auto-approve or unattended flags, so each agent keeps its own default approval mode. The board also does not set the `omarchy-agent` account-home environment for the bare agent commands. Only the local model goes through `omarchy-agent`. This is a known limitation.
+| Agent | Flag | What it does |
+| --- | --- | --- |
+| Claude Code | `--permission-mode plan` | Starts in plan mode. |
+| Codex | `--sandbox read-only` | Model-run commands use the read-only sandbox. |
+| Grok | `--sandbox read-only` | Writes are limited to `~/.grok` and temp folders. |
+| Antigravity | `--mode plan` | Starts in plan mode. |
+| Pi | `--tools read,grep,find,ls --no-mcp --no-extensions` | Only read-only built-in tools, no MCP tools, no discovered extensions. |
+| OpenCode, Oh My Pi, local model | none | No verified flag. They start with their own configured permissions. The local model goes through `omarchy-agent --prompt`, which pins the local model and takes no extra flags. |
 
-Flag check: `omarchy-default-agent` has no suggest-only flag (`--help` prints usage only). The ask-first wording in the prompt is the only guard. A future Omarchy flag for suggest-only would be worth adding here.
+- The prompt starts with a request to explain the risk and propose the fix, and to ask before changing any file or running any command. That is a request to the agent, not a guard.
+- Claude Code, Codex, Grok, OpenCode, Antigravity, Pi, and Oh My Pi launch through `omarchy-launch-tui`. The board does not add auto-approve or unattended flags, and it does not set the `omarchy-agent` account-home environment for the bare agent commands.
 
 After sending, the board says "Verify by rescanning". Sending a prompt does not mark the finding fixed. Only a rescan clears it.
 

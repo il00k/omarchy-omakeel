@@ -18,8 +18,8 @@ import "Model.js" as Model
 // for this id routes to Panel.qml. This widget therefore keeps no ShellIpc
 // handler for those verbs, so the two surfaces cannot fight over the same id.
 //
-// It reads one file, latest.json, through a FileView watch (inotify, no
-// polling). The scanner runs on Rescan, on the optional user timer, or from the
+// It reads one file, latest.json, through a bounded `omakeel-scan read-latest`
+// run that a FileView watch (inotify, no polling) triggers on change. The scanner runs on Rescan, on the optional user timer, or from the
 // optional pacman hook, and writes that file when it finishes.
 BarWidget {
   id: root
@@ -43,6 +43,7 @@ BarWidget {
   property bool scanFailed: false
   property string lastError: ""
   property bool scanAttempted: false
+  property bool latestReread: false
   property bool popupOpen: false
 
   readonly property var summary: doc ? doc.summary : null
@@ -64,21 +65,59 @@ BarWidget {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
+  // latest.json is watched, never loaded, by this FileView: preload and every
+  // read are off, so an oversized file is never pulled into shell memory here.
+  // A change only triggers the bounded reader below.
   FileView {
     id: latestFile
     path: root.stateDir + "/latest.json"
     watchChanges: true
+    preload: false
+    blockAllReads: true
     printErrors: false
-    onLoaded: root.doc = Model.parseDocument(text())
-    onLoadFailed: {
+    onFileChanged: root.readLatest()
+    Component.onCompleted: root.readLatest()
+  }
+
+  // Reads latest.json through `omakeel-scan read-latest`, which refuses a file
+  // over 4 MiB (or anything that is not a regular file) before reading it and
+  // otherwise prints at most 4 MiB. Exit 3 means there is no scan yet.
+  Process {
+    id: latestReader
+    command: ["python3", root.scannerPath, "read-latest"]
+    stdout: StdioCollector {
+      id: latestText
+      waitForEnd: true
+    }
+    // The exit comes after stdout has ended, so the collected text is complete.
+    onExited: function(code) {
+      root.applyLatest(code, latestText.text)
+    }
+  }
+
+  function readLatest() {
+    if (latestReader.running) {
+      root.latestReread = true
+      return
+    }
+    latestReader.running = true
+  }
+
+  function applyLatest(exitCode, text) {
+    if (exitCode === 0) {
+      root.doc = Model.parseDocument(text)
+    } else {
       root.doc = null
       // First run on a machine with no scan yet: scan once, so the card has data.
-      if (!root.scanAttempted) {
+      if (exitCode === 3 && !root.scanAttempted) {
         root.scanAttempted = true
         root.runScanner(["scan"])
       }
     }
-    onFileChanged: reload()
+    if (root.latestReread) {
+      root.latestReread = false
+      root.readLatest()
+    }
   }
 
   // Scanner runs are queued and run one at a time, so quick clicks apply in order.
@@ -91,7 +130,7 @@ BarWidget {
     onExited: function(exitCode) {
       root.busy = false
       root.scanFailed = exitCode !== 0
-      latestFile.reload()
+      root.readLatest()
       root.pumpQueue()
     }
   }
@@ -131,7 +170,7 @@ BarWidget {
     return stamp > 0 ? new Date(stamp * 1000).toLocaleString(root.formatLocale, Locale.ShortFormat) : ""
   }
 
-  onPopupOpenChanged: if (popupOpen) latestFile.reload()
+  onPopupOpenChanged: if (popupOpen) root.readLatest()
 
   // ---- Bar
   WidgetButton {

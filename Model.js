@@ -920,17 +920,25 @@ function fixPrompt(f, harness, t) {
   return text.length > PROMPT_MAX ? text.slice(0, PROMPT_MAX) : text
 }
 
-// The command each known agent id runs with the prompt. Each is the harness
-// command omarchy-agent itself ends with, without its unattended flags, so the
-// agent asks before it changes a file or runs a command. local goes through
-// omarchy-agent, which pins the local model.
+// The command each known agent id runs with the prompt. The prompt only asks
+// the agent to ask before changing anything; it cannot enforce that. Where a
+// harness has a flag, checked against its own --help, that limits edits, the
+// launch passes it:
+//   claude  --permission-mode plan   plan mode
+//   codex   --sandbox read-only      model commands run in a read-only sandbox
+//   grok    --sandbox read-only      writes limited to ~/.grok and temp dirs
+//   agy     --mode plan              plan mode
+//   pi      --tools read,grep,find,ls --no-mcp --no-extensions   read-only tools
+// OpenCode, Oh My Pi and the local model (through omarchy-agent, which takes
+// no extra flags) have no such verified flag, so they start with their own
+// configured permissions. The board asks the user to confirm before any launch.
 var AGENT_LAUNCH = {
-  claude: function (prompt) { return ["omarchy-launch-tui", "claude", "--", prompt] },
-  codex: function (prompt) { return ["omarchy-launch-tui", "codex", "--", prompt] },
-  grok: function (prompt) { return ["omarchy-launch-tui", "grok", "--", prompt] },
+  claude: function (prompt) { return ["omarchy-launch-tui", "claude", "--permission-mode", "plan", "--", prompt] },
+  codex: function (prompt) { return ["omarchy-launch-tui", "codex", "--sandbox", "read-only", "--", prompt] },
+  grok: function (prompt) { return ["omarchy-launch-tui", "grok", "--sandbox", "read-only", "--", prompt] },
   opencode: function (prompt) { return ["omarchy-launch-tui", "opencode", "--prompt", prompt] },
-  agy: function (prompt) { return ["omarchy-launch-tui", "agy", "--prompt-interactive", prompt] },
-  pi: function (prompt) { return ["omarchy-launch-tui", "pi", prompt] },
+  agy: function (prompt) { return ["omarchy-launch-tui", "agy", "--mode", "plan", "--prompt-interactive", prompt] },
+  pi: function (prompt) { return ["omarchy-launch-tui", "pi", "--tools", "read,grep,find,ls", "--no-mcp", "--no-extensions", "--", prompt] },
   omp: function (prompt) { return ["omarchy-launch-tui", "omp", "--", prompt] },
   local: function (prompt) { return ["omarchy-agent", "--prompt", prompt] }
 }

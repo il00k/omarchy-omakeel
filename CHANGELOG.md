@@ -2,6 +2,17 @@
 
 All notable changes to OmaKeel. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.4.2
+
+### Changed
+
+- **Send to agent asks you first.** After you click **Send to agent**, the board shows what will happen: "Launches <agent> in an interactive terminal with its own configured tool permissions, apart from a read-only or plan mode OmaKeel can turn on for it. Use Copy fix prompt if you want to review or paste it yourself." Nothing launches until you click **Launch <agent>**. Where the harness has a flag that limits edits, checked against its own `--help`, the launch passes it: Claude Code `--permission-mode plan`, Codex `--sandbox read-only`, Grok `--sandbox read-only`, Antigravity `--mode plan`, and Pi `--tools read,grep,find,ls --no-mcp --no-extensions`. OpenCode, Oh My Pi, and the local model have no verified flag and start with their own configured permissions. The board and docs no longer say the agent asks before it changes anything. See `docs/board.md`.
+
+### Fixed
+
+- **Intelligence requests check every redirect and keep one time budget.** The opt-in OSV and CIRCL client now checks every redirect destination the same way as the first URL (HTTPS, allowlisted host, no user name or password) and refuses more than 5 redirects. One 15 second wall-clock budget covers connecting, redirects, and reading the body, and a timer closes the connection when it runs out, so a slow-drip server cannot hold a scan past the budget. Environment proxies are not used. See `docs/intel.md`.
+- **Bounded `latest.json` reads.** The bar widget and the board no longer load `latest.json` through `FileView`. The `FileView` only watches the file, and each change runs the new `omakeel-scan read-latest`, which refuses a file over 4 MiB, a symlink, or anything that is not a regular file before reading it, and otherwise prints at most 4 MiB. An oversized state file can no longer fill the desktop shell's memory. See `docs/architecture.md`.
+
 ## 1.4.1
 
 ### Added

@@ -261,14 +261,14 @@ test("sendPlan says nothing was sent when no default agent is chosen", () => {
   assert.deepEqual(M.sendPlan(undefined, scanned({}), t), { state: "none" })
 })
 
-test("sendPlan builds an argv array for every known agent, with the ask-first prompt", () => {
+test("sendPlan builds an argv array for every known agent, with the explain prompt", () => {
   const cases = {
-    claude: ["omarchy-launch-tui", "claude", "--"],
-    codex: ["omarchy-launch-tui", "codex", "--"],
-    grok: ["omarchy-launch-tui", "grok", "--"],
+    claude: ["omarchy-launch-tui", "claude", "--permission-mode", "plan", "--"],
+    codex: ["omarchy-launch-tui", "codex", "--sandbox", "read-only", "--"],
+    grok: ["omarchy-launch-tui", "grok", "--sandbox", "read-only", "--"],
     opencode: ["omarchy-launch-tui", "opencode", "--prompt"],
-    agy: ["omarchy-launch-tui", "agy", "--prompt-interactive"],
-    pi: ["omarchy-launch-tui", "pi"],
+    agy: ["omarchy-launch-tui", "agy", "--mode", "plan", "--prompt-interactive"],
+    pi: ["omarchy-launch-tui", "pi", "--tools", "read,grep,find,ls", "--no-mcp", "--no-extensions", "--"],
     omp: ["omarchy-launch-tui", "omp", "--"],
     local: ["omarchy-agent", "--prompt"],
   }
@@ -277,13 +277,46 @@ test("sendPlan builds an argv array for every known agent, with the ask-first pr
     assert.equal(plan.state, "ok", id)
     assert.equal(plan.agent, id)
     assert.ok(Array.isArray(plan.argv), id)
-    assert.deepEqual(plan.argv.slice(0, head.length), head, id)
+    assert.deepEqual(plan.argv.slice(0, -1), head, id)
     const prompt = plan.argv[plan.argv.length - 1]
     assert.ok(prompt.indexOf(en["send.ask"]) === 0, id)
     assert.ok(prompt.indexOf("# OmaKeel finding:") >= 0, id)
-    for (const flag of ["--yolo", "--auto", "--approve", "bypassPermissions", "--dangerously", "--permission-mode", "--allow-all", "--auto-approve"]) {
+    for (const flag of ["--yolo", "--auto", "--approve", "bypassPermissions", "--dangerously", "acceptEdits", "--allow-all", "--auto-approve", "danger-full-access", "workspace-write"]) {
       assert.equal(plan.argv.join(" ").indexOf(flag), -1, id + " must not auto-approve: " + flag)
     }
+    // --permission-mode is only ever "plan".
+    const mode = plan.argv.indexOf("--permission-mode")
+    if (mode >= 0) assert.equal(plan.argv[mode + 1], "plan", id)
+  }
+})
+
+test("sendPlan labels the harness, so the confirmation can name it", () => {
+  assert.equal(M.sendPlan("grok", scanned({}), t).label, "Grok")
+  assert.equal(M.sendPlan("local", scanned({}), t).label, "Local model")
+})
+
+test("the board launches Send to agent only from the confirmation", () => {
+  const panel = fs.readFileSync(path.join(root, "Panel.qml"), "utf8")
+  const onDefault = panel.slice(panel.indexOf("function onDefaultAgent"), panel.indexOf("function confirmSend"))
+  assert.ok(onDefault.length > 0)
+  assert.equal(onDefault.indexOf("launchAgent"), -1, "onDefaultAgent must not launch")
+  assert.ok(onDefault.indexOf('root.sendState = "confirm"') >= 0)
+  const confirm = panel.slice(panel.indexOf("function confirmSend"), panel.indexOf("function cancelSend"))
+  assert.ok(confirm.indexOf('root.sendState !== "confirm"') >= 0)
+  assert.ok(confirm.indexOf("root.launchAgent(argv)") >= 0)
+  assert.ok(panel.indexOf("onClicked: root.confirmSend()") >= 0)
+  assert.ok(panel.indexOf("onClicked: root.cancelSend()") >= 0)
+  assert.equal((panel.match(/root\.launchAgent\(/g) || []).length, 1)
+})
+
+test("Send to agent copy says the agent keeps its own tool permissions and never claims it asks first", () => {
+  assert.ok(en["send.confirm"].indexOf("Launches %1 in an interactive terminal with its own configured tool permissions") === 0)
+  assert.ok(en["send.confirm"].indexOf("Use Copy fix prompt if you want to review or paste it yourself.") > 0)
+  for (const key of ["send.confirm.launch", "send.cancel", "send.cancelled"]) assert.equal(typeof en[key], "string", key)
+  const files = ["Panel.qml", "Model.js", "i18n/en.json", "README.md", "docs/board.md"]
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, file), "utf8")
+    assert.equal(/asks before it changes|ask-first|It is ask-first/i.test(text), false, file + " claims ask-before-changing")
   }
 })
 
@@ -305,7 +338,7 @@ test("sendPlan refuses an unknown or malformed agent id and never launches it", 
   assert.equal(M.sendPlan("A".repeat(40), scanned({}), t).agent, "")
 })
 
-test("sendPlan's ask-first line is the catalog's, so a translation carries it too", () => {
+test("sendPlan's explain line is the catalog's, so a translation carries it too", () => {
   const plan = M.sendPlan("pi", scanned({}), bare)
   assert.ok(plan.argv[plan.argv.length - 1].indexOf("send.ask") === 0)
 })

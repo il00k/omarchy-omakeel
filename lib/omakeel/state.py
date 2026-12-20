@@ -9,9 +9,11 @@ writer ever rotates latest.json into previous.json.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
+import stat
 import tempfile
 
 APP = "omakeel"
@@ -67,6 +69,45 @@ def read_json(path, default):
             return json.load(handle)
     except (OSError, ValueError):
         return default
+
+
+# The board and the bar widget never hold more than this much of latest.json.
+# A real scan is tens of kilobytes. Model.js also rejects text over 16 MiB.
+MAX_LATEST_BYTES = 4 * 1024 * 1024
+READ_CHUNK = 256 * 1024
+
+
+def read_latest_bounded(path, limit=MAX_LATEST_BYTES):
+    """(status, data) for latest.json, reading at most limit + 1 bytes.
+
+    status is "ok", "missing" or "refused". A file over the limit, a symlink,
+    or anything that is not a regular file is refused without reading it.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return "missing", b""
+    except OSError as exc:
+        return ("missing" if exc.errno == errno.ENOENT else "refused"), b""
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return "refused", b""
+        chunks = []
+        total = 0
+        while total <= limit:
+            chunk = os.read(fd, min(READ_CHUNK, limit + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > limit:
+            return "refused", b""
+        return "ok", b"".join(chunks)
+    except OSError:
+        return "refused", b""
+    finally:
+        os.close(fd)
 
 
 def write_json(path, data):

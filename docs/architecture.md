@@ -22,7 +22,7 @@ OmaKeel has two halves that only share one file: a stdlib Python scanner that wr
                                  Model.js
 ```
 
-The widget and the board never poll. They only read `latest.json`, and they reload when the file changes or when they open. They start the scanner only on Rescan, on first run (when no scan exists), or after a config switch.
+The widget and the board never poll. They only read `latest.json`, and they reload when the file changes or when they open. They never load the file directly: a `FileView` with `preload: false` and `blockAllReads: true` only watches it, and each change runs `omakeel-scan read-latest`, which refuses a file over 4 MiB, a symlink, or anything that is not a regular file before reading it, and otherwise prints at most 4 MiB. So an oversized state file cannot fill the shell's memory. They start the scanner only on Rescan, on first run (when no scan exists), or after a config switch.
 
 The plugin is one Omarchy plugin (`io.github.il00k.omakeel`) with two kinds: `bar-widget` (`BarWidget.qml`) and `panel` (`Panel.qml`). Once `panel` is declared, `omarchy-shell shell summon|toggle|hide` for this id routes to `Panel.qml`. The bar widget therefore does not register IPC handlers for those verbs.
 
@@ -38,7 +38,7 @@ Layered so that the logic is testable without touching the real system.
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
 | `agents.py` | Static audit of the AI agent and MCP setup under your home folder: rules, redaction, symlink checks, shared-server view, and the pinned drift baseline. Reads text only and executes nothing (see [agent-audit.md](agent-audit.md)) | Reads the agent folders with `lstat`, writes the baseline through `state` |
 | `intel.py`, `osv.py`, `circl.py`, `notify.py`, `firmware.py`, `stale.py`, `prereq.py` | The opt-in checks and the prerequisite chooser (see [intel.md](intel.md)). Each one is off by default, takes injected run and fetch functions, and never installs or refreshes anything | Network only through `web.py`, and only when its switch is on |
-| `web.py` | The one HTTP path for the opt-in checks. HTTPS only, to a fixed host allowlist (`api.osv.dev`, `vulnerability.circl.lu`), with a timeout and a size cap | Network |
+| `web.py` | The one HTTP path for the opt-in checks. HTTPS only, to a fixed host allowlist (`api.osv.dev`, `vulnerability.circl.lu`), with no user name or password in the URL. Every redirect is checked the same way, and more than 5 redirects is refused. One wall-clock budget of 15 seconds covers connecting, redirects, and reading the body: a timer shuts the connection down when it runs out, so a slow-drip server cannot hold a scan open. Responses are capped at 1 MiB, and environment proxies are not used | Network |
 | `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, the agent folders, checks which evidence paths exist, and fetches KEV. The opt-in checks run only when their switch is on | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
 | `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `config`. Wires everything together | Writes state |
