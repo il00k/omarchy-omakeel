@@ -34,7 +34,7 @@ Fix the cause and press **Rescan**. To stop checking packages instead, switch **
 
 ## "The scan failed" in the card or board
 
-The card and the board show the first line of the scanner's error output. Run the scan in a terminal to see the full message:
+The card and the board show the first non-empty line of the scanner's error output, cut at 200 characters. Run the scan in a terminal to see the full message:
 
 ```bash
 python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan

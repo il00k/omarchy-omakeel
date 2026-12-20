@@ -129,7 +129,7 @@ BarWidget {
     id: runner
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.lastError = text.trim()
+      onStreamFinished: root.lastError = Model.errorLine(text)
     }
     onExited: function(exitCode) {
       root.busy = false

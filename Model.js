@@ -199,6 +199,19 @@ function clip(value, max) {
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, max)
 }
 
+var ERROR_LINE_MAX = 200
+
+// The first non-empty line of the scanner's error output, clipped, for the
+// scan failed notice. The full text is in a terminal run.
+function errorLine(text) {
+  var lines = String(text || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var line = clip(lines[i], ERROR_LINE_MAX).trim()
+    if (line !== "") return line
+  }
+  return ""
+}
+
 function baseName(path) {
   var text = typeof path === "string" ? path : ""
   return text.slice(text.lastIndexOf("/") + 1)
