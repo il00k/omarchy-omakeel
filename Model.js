@@ -443,9 +443,9 @@ function haystack(finding) {
   var parts = [
     finding && finding.id, p.package, p.proto, p.port, p.last,
     finding && finding.installed, finding && finding.fixed, finding && finding.severity,
-    p.agent, p.rule, p.name, p.device
+    p.agent, p.rule, p.name, p.device, p.server, p.host
   ]
-  var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves]
+  var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves, finding && finding.owasp, p.owasp]
   var text = []
   for (var i = 0; i < parts.length; i++) {
     if (parts[i] !== undefined && parts[i] !== null && parts[i] !== "") text.push(String(parts[i]))
@@ -458,7 +458,8 @@ function haystack(finding) {
 }
 
 // True when the query is empty or appears in the package, a CVE id, a port,
-// a process, a container, or the finding id.
+// a process, a container, an OWASP tag, an MCP server name, a base URL host,
+// or the finding id.
 function matchesQuery(finding, query) {
   var needle = String(query || "").trim().toLowerCase()
   if (needle === "") return true

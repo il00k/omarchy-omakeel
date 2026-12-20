@@ -32,7 +32,7 @@
   "section.quiet": "Quiet",
   "section.snoozed": "Snoozed",
   "filter.all": "All",
-  "board.search": "Search package, CVE, port, or process",
+  "board.search": "Search package, CVE, port, process, OWASP tag, or server",
   "board.empty": "No findings match this filter.",
   "board.select": "Select a finding to review it.",
   "board.close": "Close",
