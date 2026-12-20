@@ -94,11 +94,13 @@ the enabled checks rely on:
 
 ```json
 {"tool": "fwupdmgr", "feature": "firmware", "label": "firmware", "present": false,
- "package": "fwupd", "command": "sudo pacman -Syu --needed fwupd"}
+ "needed": true, "package": "fwupd", "command": "sudo pacman -Syu --needed fwupd"}
 ```
 
 `feature` is the switch key the board matches on, and `label` is the words it
-shows. The command is text to copy. OmaKeel never runs it.
+shows after "Needed for". `needed` is false when the tool, or a tool that does
+the same job, is present: `notify-send` and `omarchy-notification-send` both
+send the desktop alert, so either one on `PATH` keeps the other off the board. The command is text to copy. OmaKeel never runs it.
 
 | Tool | Package | Relevant when |
 | --- | --- | --- |

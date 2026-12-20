@@ -171,7 +171,7 @@ class PrereqTests(HarnessCase):
         self.machine.invoke("scan")
         self.assertEqual(self.rows()["checkupdates"], {
             "tool": "checkupdates", "feature": "host_cves", "label": "verified fixes", "present": False,
-            "package": "pacman-contrib", "command": "sudo pacman -Syu --needed pacman-contrib",
+            "needed": True, "package": "pacman-contrib", "command": "sudo pacman -Syu --needed pacman-contrib",
         })
 
     def test_the_firmware_and_notification_tools_appear_only_when_their_switch_is_on(self):
@@ -185,6 +185,24 @@ class PrereqTests(HarnessCase):
             {row["tool"]: row["package"] for row in self.machine.document()["prereqs"] if row["feature"] == "kev_notify"},
             {"notify-send": "libnotify", "omarchy-notification-send": "omarchy"},
         )
+
+    def test_either_notification_tool_covers_the_other(self):
+        self.set_switches("kev_notify")
+        self.machine.invoke("scan")
+        self.assertTrue(self.rows()["notify-send"]["needed"])
+        self.assertTrue(self.rows()["omarchy-notification-send"]["needed"])
+        for tool, other in (("omarchy-notification-send", "notify-send"), ("notify-send", "omarchy-notification-send")):
+            self.machine.tools = {tool: f"/usr/bin/{tool}"}
+            self.machine.invoke("scan")
+            self.assertTrue(self.rows()[tool]["present"])
+            self.assertFalse(self.rows()[other]["present"])
+            self.assertFalse(self.rows()[other]["needed"], f"{tool} covers {other}")
+
+    def test_a_tool_with_no_alternative_is_needed_whenever_it_is_missing(self):
+        self.machine.tools = {"ss": "/usr/bin/ss"}
+        self.machine.invoke("scan")
+        self.assertTrue(self.rows()["docker"]["needed"])
+        self.assertFalse(self.rows()["ss"]["needed"])
 
     def test_presence_comes_from_the_path_lookup_and_nothing_is_executed(self):
         self.machine.invoke("scan")

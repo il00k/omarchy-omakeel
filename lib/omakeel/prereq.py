@@ -1,11 +1,14 @@
 """The optional tools behind each feature, and the command that would install one.
 
 Presence is a PATH lookup only. The command is text for the board to show and
-copy; OmaKeel never runs it. A tool is listed only while the switch for its
+copy; OmaKeel never runs it. `needed` is false when the tool, or a tool that
+does the same job, is present. A tool is listed only while the switch for its
 feature is on, or while an always-on check needs it.
 """
 
 from __future__ import annotations
+
+from . import notify
 
 # (tool, package, feature, the switch that makes the feature relevant)
 TOOLS = (
@@ -17,6 +20,17 @@ TOOLS = (
     ("ss", "iproute2", "ports", "exposure"),
     ("docker", "docker", "Docker publishing", "exposure"),
 )
+
+# Tools that do the same job. notify.py sends through whichever notification
+# command it finds, so one of them on PATH means neither is needed.
+ALTERNATIVES = (frozenset(notify.TOOLS),)
+
+
+def _covered(tool, present):
+    """True when tool, or a tool that does the same job, is on PATH."""
+    if present.get(tool):
+        return True
+    return any(tool in group and any(present.get(other) for other in group) for group in ALTERNATIVES)
 
 
 def presence(which):
@@ -37,6 +51,7 @@ def chooser(config, present):
             "feature": switch,
             "label": feature,
             "present": bool(present.get(tool)),
+            "needed": not _covered(tool, present),
             "package": package,
             "command": f"sudo pacman -Syu --needed {package}",
         })

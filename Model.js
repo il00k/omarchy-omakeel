@@ -1042,7 +1042,9 @@ function prereqRows(doc, t) {
   var out = []
   for (var i = 0; i < list.length && out.length < 20; i++) {
     var item = list[i]
-    if (!item || !isText(item.tool) || item.present !== false) continue
+    // needed is false when another tool already does this job; a document
+    // from before the field existed falls back to present alone.
+    if (!item || !isText(item.tool) || item.present !== false || item.needed === false) continue
     var spec = switchSpec(item.feature)
     if (!spec || !switchOn(config, spec.key)) continue
     var command = isText(item.command) && item.command.length <= 300 && !/[\u0000-\u001f\u007f]/.test(item.command)
@@ -1051,7 +1053,9 @@ function prereqRows(doc, t) {
       tool: clip(item.tool, 40),
       package: isText(item.package) ? clip(item.package, 80) : "",
       feature: spec.key,
-      featureLabel: tr(spec.label),
+      // The scanner's label names the part of the check the tool serves
+      // ("verified fixes", "Docker publishing"); the switch label is the fallback.
+      featureLabel: isText(item.label) ? clip(item.label, 60) : tr(spec.label),
       command: command
     })
   }
