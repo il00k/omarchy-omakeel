@@ -45,6 +45,21 @@ class ReadLatestTests(unittest.TestCase):
         self.assertEqual(code, cli.EXIT_NO_SCAN)
         self.assertEqual(out, b"")
 
+    def test_without_xdg_state_home_it_reads_the_home_state_folder(self):
+        # The bar widget and the board fall back to ~/.local/state the same way.
+        fallback = os.path.join(self.dir.name, ".local", "state", "omakeel", "latest.json")
+        os.makedirs(os.path.dirname(fallback))
+        with open(fallback, "wb") as handle:
+            handle.write(b'{"schema": 1}')
+        env = {k: v for k, v in os.environ.items() if k != "XDG_STATE_HOME"}
+        env["HOME"] = self.dir.name
+        result = subprocess.run(
+            [sys.executable, os.path.join(support.TESTS, "..", "bin", "omakeel-scan"), "read-latest"],
+            capture_output=True, env=env, timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, cli.EXIT_OK)
+        self.assertEqual(result.stdout, b'{"schema": 1}')
+
     def test_a_ten_megabyte_file_is_refused_without_being_read(self):
         self.write(b"x" * (10 * 1024 * 1024))
         code, out, err = self.run_read()
