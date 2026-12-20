@@ -528,3 +528,26 @@ test("describe maps intel tool notices to intel.tool.* and AppImage stale apps t
   assert.equal(appimage.title, "AppImage Old has not changed in over a year")
   assert.match(appimage.why, /400 days ago/)
 })
+
+// ---- the catalog has no dead keys
+
+// A key is live when the board or the bar names it literally, or when it is
+// in a family Model.js builds a key for at run time.
+test("every catalog key is read by the board, the bar widget, or a key family Model.js builds", () => {
+  const sources = ["Model.js", "Panel.qml", "BarWidget.qml"].map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("\n")
+  // The intel keys describe and fixPlan ask for, across every intel kind and
+  // each OSV advisory fix state.
+  const asked = new Set()
+  const recording = (key) => { asked.add(key); return t(key) }
+  const advisories = [{ fixed: "" }, { fixed: null }].map((o) => Object.assign({}, INTEL_SAMPLES[1], o))
+  for (const f of INTEL_SAMPLES.concat(advisories)) { M.describe(f, recording); M.fixPlan(f, recording) }
+  const families = [
+    (key) => /^reach\.[a-z]+$/.test(key) && M.reachText({ reach: key.slice("reach.".length) }, t) === en[key],
+    (key) => /^woke\./.test(key) && M.wakeText({ id: "x", reason: key.slice("woke.".length) }, t).includes(en[key]),
+    (key) => /^cve\.type\./.test(key) && M.typeText(key.slice("cve.type.".length), t) === en[key],
+    (key) => M.AGENT_KINDS.some((kind) => key.startsWith(M.kindKeyBase(kind) + ".")),
+    (key) => asked.has(key),
+  ]
+  const dead = Object.keys(en).filter((key) => !sources.includes('"' + key + '"') && !families.some((live) => live(key)))
+  assert.deepEqual(dead, [])
+})
