@@ -94,8 +94,44 @@ Item {
   // Secondary text: the foreground at SECONDARY_ALPHA, readable on every theme.
   readonly property color secondaryText: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, Model.SECONDARY_ALPHA)
   readonly property int cornerRadius: Style.cornerRadius
-  property int cardWidth: Math.min(Style.space(980), overlay.width - Style.gapsOut * 2)
-  property int cardHeight: Math.min(Style.space(680), overlay.height - Style.gapsOut * 2)
+  // Board size. The board draws its own fullscreen overlay, so it sizes its
+  // own card: the default compact card, an expanded card that fills the
+  // screen with a comfortable margin, or a size the user dragged out with the
+  // bottom-right grip. The choice stays on this item, so it survives closing
+  // and reopening the board until the shell reloads. Every size is clamped to
+  // the screen, less the outer gaps, so the card never runs off an edge.
+  readonly property int sizeMargin: Math.max(Style.space(24), Style.gapsOut * 2)
+  readonly property int maxCardWidth: Math.max(1, overlay.width - Style.gapsOut * 2)
+  readonly property int maxCardHeight: Math.max(1, overlay.height - Style.gapsOut * 2)
+  readonly property int minCardWidth: Math.min(Style.space(640), maxCardWidth)
+  readonly property int minCardHeight: Math.min(Style.space(420), maxCardHeight)
+  readonly property int compactWidth: Math.min(Style.space(980), maxCardWidth)
+  readonly property int compactHeight: Math.min(Style.space(680), maxCardHeight)
+  property bool expanded: false
+  // A dragged size, or 0 for the default compact size.
+  property int drawnWidth: 0
+  property int drawnHeight: 0
+
+  function clampWidth(value) {
+    return Math.round(Math.max(minCardWidth, Math.min(value, maxCardWidth)))
+  }
+
+  function clampHeight(value) {
+    return Math.round(Math.max(minCardHeight, Math.min(value, maxCardHeight)))
+  }
+
+  // Expand fills the screen. Restore goes back to the dragged size, or to the
+  // default when the board was never dragged.
+  function toggleExpanded() {
+    root.expanded = !root.expanded
+  }
+
+  readonly property int cardWidth: expanded
+    ? Math.max(compactWidth, overlay.width - sizeMargin * 2)
+    : clampWidth(drawnWidth > 0 ? drawnWidth : compactWidth)
+  readonly property int cardHeight: expanded
+    ? Math.max(compactHeight, overlay.height - sizeMargin * 2)
+    : clampHeight(drawnHeight > 0 ? drawnHeight : compactHeight)
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -559,6 +595,95 @@ Item {
 
       MouseArea { anchors.fill: parent; onClicked: {} }
 
+      // Bottom-right grip: drag to draw the board out to any size that fits
+      // the screen. The card is centered, so each pixel dragged moves the
+      // edge by one pixel when the size grows by two.
+      Item {
+        id: resizeGrip
+        width: Style.space(22)
+        height: Style.space(22)
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: Style.space(4)
+        anchors.bottomMargin: Style.space(4)
+        z: 2
+        readonly property bool hovered: gripMouse.containsMouse
+        readonly property bool held: gripMouse.pressed
+
+        // Three short diagonal strokes, drawn as rotated thin rectangles in
+        // the popup foreground so the grip follows every theme.
+        Rectangle {
+          id: gripStroke0
+          readonly property real len: Style.space(6)
+          width: gripStroke0.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke0.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke0.len * 0.15 - 0 * Style.space(4)
+        }
+
+        Rectangle {
+          id: gripStroke1
+          readonly property real len: Style.space(11)
+          width: gripStroke1.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke1.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke1.len * 0.15 - 1 * Style.space(4)
+        }
+
+        Rectangle {
+          id: gripStroke2
+          readonly property real len: Style.space(16)
+          width: gripStroke2.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke2.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke2.len * 0.15 - 2 * Style.space(4)
+        }
+
+        MouseArea {
+          id: gripMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.SizeFDiagCursor
+          preventStealing: true
+          property real startX: 0
+          property real startY: 0
+          property real startWidth: 0
+          property real startHeight: 0
+          onPressed: function(mouse) {
+            var p = mapToItem(overlay, mouse.x, mouse.y)
+            startX = p.x
+            startY = p.y
+            startWidth = card.width
+            startHeight = card.height
+          }
+          onPositionChanged: function(mouse) {
+            if (!pressed) return
+            var p = mapToItem(overlay, mouse.x, mouse.y)
+            root.expanded = false
+            root.drawnWidth = root.clampWidth(startWidth + 2 * (p.x - startX))
+            root.drawnHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
+          }
+          onDoubleClicked: {
+            // Double-click the grip to go back to the default size.
+            root.expanded = false
+            root.drawnWidth = 0
+            root.drawnHeight = 0
+          }
+        }
+      }
+
       Item {
         id: keyCatcher
         anchors.fill: parent
@@ -573,6 +698,10 @@ Item {
               root.selectDelta(1)
               event.accepted = true
             }
+          } else if (event.key === Qt.Key_F11) {
+            // F11 expands or restores the board, as in most desktop apps.
+            root.toggleExpanded()
+            event.accepted = true
           } else if (event.key === Qt.Key_K || event.key === Qt.Key_Up) {
             if (!searchField.activeFocus || event.key === Qt.Key_Up) {
               root.selectDelta(-1)
@@ -595,7 +724,7 @@ Item {
             spacing: Style.space(10)
 
             Column {
-              width: parent.width - closeButton.width - parent.spacing
+              width: parent.width - headerButtons.width - parent.spacing
               spacing: Style.space(4)
 
               Label {
@@ -616,12 +745,28 @@ Item {
               }
             }
 
-            Button {
-              id: closeButton
-              text: strings.t("board.close")
-              bordered: true
+            Row {
+              id: headerButtons
+              spacing: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
-              onClicked: root.close()
+
+              Button {
+                id: expandButton
+                text: root.expanded ? strings.t("board.restore") : strings.t("board.expand")
+                tooltipText: (root.expanded ? strings.t("board.restore.tip") : strings.t("board.expand.tip"))
+                bordered: true
+                anchors.verticalCenter: parent.verticalCenter
+                Accessible.name: text
+                onClicked: root.toggleExpanded()
+              }
+
+              Button {
+                id: closeButton
+                text: strings.t("board.close")
+                bordered: true
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: root.close()
+              }
             }
           }
 

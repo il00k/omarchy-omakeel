@@ -4,7 +4,7 @@ A quiet security posture monitor for the Omarchy bar. It stays hidden while your
 
 OmaKeel ranks findings by their real blast radius on this machine: whether an exploited CVE is loaded by a running program, whether a service is reachable past the firewall, and whether a kernel fix is waiting for a reboot.
 
-![OmaKeel v1.4.0 preview](preview.png)
+![OmaKeel preview](preview.png)
 
 It also audits the AI agent setup in your home folder (Claude Code, Codex, Gemini, Cursor, Grok, T3, the shared `.agents` skills, OpenCode, and `.mcp.json`). That check is offline and static. It never runs an agent or an MCP server.
 
@@ -75,6 +75,10 @@ omarchy-shell shell hide io.github.il00k.omakeel
 ```
 
 Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the board, `j`/`k` and the arrow keys move through findings, Escape or a click on the dimmed backdrop closes it.
+
+### Board size
+
+The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill the screen with a comfortable margin, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom-right corner to draw the board out to any size that fits your screen, between 640×420 and the screen edges. Double-click the grip to return to the default size. The board remembers its size when you close and reopen it, until the shell reloads.
 
 ## Requirements
 

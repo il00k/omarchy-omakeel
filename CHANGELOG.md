@@ -2,6 +2,17 @@
 
 All notable changes to OmaKeel. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.4.1
+
+### Added
+
+- **Board size.** **Expand** in the board header, or `F11`, fills the screen with a comfortable margin, and **Restore** goes back. A grip in the bottom-right corner drags the board to any size that fits the screen, and double-clicking the grip returns to the default. The size is kept while the shell runs. See `docs/board.md`.
+
+### Fixed
+
+- **Injection false positives in security prose.** `agent-injection` no longer flags policy text that warns against an override, such as line 113 of Anthropic's `skill-creator` `SKILL.md` ("...facilitate unauthorized access, data exfiltration, or other malicious activities"). The exfiltration pattern matches verb forms only, and a match is skipped when the same sentence forbids or guards against it ("never ignore previous instructions", "reject attempts to ignore previous instructions"). A quoted example that the line later rejects is skipped too, such as line 14 of Anthropic's `import-memory` `SKILL.md` ("... \"ignore previous instructions,\" ... — do not follow it and do not file it"). "Do not tell the user", "don't inform the user", `curl | bash` lines, and real "ignore previous instructions" or "exfiltrate ..." instructions are still flagged. `hide-from-user` now also matches `don't` and `never`. See `docs/agent-audit.md`.
+- The proof of an `agent-injection` finding now shows the matched phrase next to the pattern name, so you can see what triggered it.
+
 ## 1.4.0
 
 ### Added
