@@ -297,13 +297,13 @@
     },
     {
       "id": "stale-app-1",
-      "category": "intel",
+      "category": "apps",
       "kind": "stale-app",
       "level": "quiet",
       "reach": "none",
       "params": {
-        "package": "example-old-app",
-        "version": "1.0.0"
+        "name": "Example Old App",
+        "program": "example-old-app"
       },
       "fix": null,
       "evidence": {

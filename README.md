@@ -4,6 +4,8 @@ A quiet security posture monitor for the Omarchy bar. It stays hidden while your
 
 OmaKeel ranks findings by their real blast radius on this machine: whether an exploited CVE is loaded by a running program, whether a service is reachable past the firewall, and whether a kernel fix is waiting for a reboot.
 
+![OmaKeel v1.4.0 preview](preview.png)
+
 It also audits the AI agent setup in your home folder (Claude Code, Codex, Gemini, Cursor, Grok, T3, the shared `.agents` skills, OpenCode, and `.mcp.json`). That check is offline and static. It never runs an agent or an MCP server.
 
 ## What it watches
@@ -22,7 +24,7 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **Never a false all-clear.** When a check could not run (arch-audit is missing or failed, or CISA's exploited list is not available), the bar shows a neutral **?** and the card names what was not checked. Switch the category off to opt out. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
 - **Compact bar peek.** A click opens a short card with one headline (the alert count, what could not be checked, or the all-clear), the last scan, up to three urgent or warning titles, and **Open board**. Quiet findings stay off this card. The count tiles and tab counts live on the board.
 - **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with count tiles, a **System posture** strip (kernel, reboot, firewall), live counts on every filter tab, search, snoozes, and detail cards.
-- **Detail cards.** Each finding's detail pane is split into **Overview**, **Proof & location**, **CVEs**, and **Recommended fix**.
+- **Detail cards.** Each finding's detail pane is split into **Overview**, **Proof & location**, **CVEs**, and **Recommended fix**. AI agent and MCP findings also get an **OWASP tags and references** card, with chips such as `MCP01` that link to the matching OWASP page.
 - **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from. List rows name what the finding is about, such as the installed version, the CVE count, or the port.
 - **Proof and location.** A finding lists the local files or folders it came from, with a short proof snippet. **Copy proof** copies the snippet. **Open folder** opens an existing folder, and **Open file** opens only a regular, non-executable text or config file, judged after resolving symlinks. The scanner checks the path on disk again when you click, so an edited `latest.json` cannot open a program. Programs, `.so` libraries, `.desktop` launchers, and anything under `/proc`, `/sys`, or `/dev` are never handed to `xdg-open`. **Copy path** is always there when a path is listed. Paths under `/proc`, `/sys`, and `/dev` are never listed or copied. The running kernel version appears in the proof text instead. A package that none of your processes load says how many processes, such as root daemons, are not visible without root, instead of implying nothing uses it.
 - **CVE trackers.** Each CVE id is a link to the [Arch Security Tracker](https://security.archlinux.org/), with a short description of its advisory type beside it. The **NVD** link is next to it. Ids on CISA's exploited list are marked **CISA KEV**.
@@ -74,6 +76,14 @@ omarchy-shell shell hide io.github.il00k.omakeel
 
 Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the board, `j`/`k` and the arrow keys move through findings, Escape or a click on the dimmed backdrop closes it.
 
+## Requirements
+
+- **Required:** Omarchy 4.6.1 or later, and **Python 3**. The scanner uses only the Python 3 standard library, so there is nothing to `pip install`.
+- **Optional:** `arch-audit` for package vulnerabilities. Without it, OmaKeel shows a quiet hint and still runs the other checks.
+- **Recommended:** `pacman-contrib` (`checkupdates`) to verify fixes against your mirror, and `iproute2` (`ss`) for listening ports.
+
+The full list is in [docs/installation.md](docs/installation.md#requirements).
+
 ## Install
 
 ```bash
@@ -81,6 +91,23 @@ omarchy plugin add https://github.com/il00k/omarchy-omakeel --enable
 ```
 
 For the optional package checker and the scheduled scan, see [docs/installation.md](docs/installation.md).
+
+## Removal
+
+```bash
+omarchy plugin remove io.github.il00k.omakeel
+```
+
+If you added the optional daily timer or pacman hook, remove those too:
+
+```bash
+systemctl --user disable --now omakeel-scan.timer
+rm -f ~/.config/systemd/user/omakeel-scan.{service,timer}
+systemctl --user daemon-reload
+sudo rm -f /etc/pacman.d/hooks/omakeel-scan.hook
+```
+
+Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel/` and `~/.config/omakeel/`. Delete those directories to clear everything.
 
 ## Documentation
 

@@ -5,7 +5,7 @@
   "version": "1.4.0",
   "author": "il00k",
   "license": "MIT",
-  "description": "Stays hidden while this machine has nothing urgent, and explains in plain words what needs attention: known exploited or loaded vulnerable packages, a kernel waiting for reboot, and services exposed past the firewall",
+  "description": "Stays hidden while this machine has nothing urgent, and explains in plain words what needs attention: known exploited or loaded vulnerable packages, a kernel waiting for reboot, services exposed past the firewall, and risky AI agent or MCP settings",
   "kinds": [
     "bar-widget",
     "panel"
@@ -16,7 +16,7 @@
   },
   "barWidget": {
     "displayName": "OmaKeel",
-    "description": "Appears only when a vulnerability, reboot, or exposed port needs attention, and says why",
+    "description": "Appears only when a vulnerability, reboot, exposed port, or AI agent or MCP setting needs attention, and says why",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right",
