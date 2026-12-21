@@ -228,6 +228,13 @@ class WebTests(unittest.TestCase):
                 gc.collect()
             self.assertEqual([str(w.message) for w in caught if issubclass(w.category, ResourceWarning)], [], path)
 
+    def test_a_broken_response_is_an_os_error(self):
+        # http.client raises BadStatusLine, which is not an OSError, so every
+        # caller had to catch it separately.
+        with self.assertRaises(OSError) as raised:
+            self.get("/garbage")
+        self.assertIn("BadStatusLine", str(raised.exception))
+
     def test_a_redirect_to_another_port_is_refused(self):
         with self.assertRaisesRegex(ValueError, "port"):
             self.get("/redir/port")

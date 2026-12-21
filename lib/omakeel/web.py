@@ -284,6 +284,10 @@ def request_text(url, body=None, timeout=TIMEOUT, *, hosts=None, limit=MAX_BYTES
             # timeout that urllib wrapped in URLError is the budget running out.
             if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
                 raise TimeoutError("request exceeded its time budget") from None
+            # A broken response (a bad status line, a cut-off body) is not an
+            # OSError, so it becomes one here and callers catch one family.
+            if isinstance(exc, http.client.HTTPException):
+                raise OSError(f"HTTP response could not be read: {type(exc).__name__}") from None
             raise
     finally:
         budget.close()

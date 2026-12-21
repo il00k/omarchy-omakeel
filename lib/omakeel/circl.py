@@ -8,7 +8,6 @@ any other field, so it never wakes a snooze.
 
 from __future__ import annotations
 
-import http.client
 import json
 import re
 
@@ -137,7 +136,7 @@ def gather(cves, cache_path, now, request):
             data[cve] = parse_cve(request(URL + cve, None))
         except web.NotFound:
             data[cve] = None
-        except (OSError, ValueError, http.client.HTTPException) as exc:
+        except (OSError, ValueError) as exc:
             error = (str(exc) or type(exc).__name__)[:200]
             break
         entries[cve] = {"fetched_at": now, "data": data[cve]}

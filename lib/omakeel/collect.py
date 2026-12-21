@@ -7,7 +7,6 @@ commands become facts that say so, so the rest of the scan still runs.
 
 from __future__ import annotations
 
-import http.client
 import os
 import shutil
 import stat
@@ -63,14 +62,10 @@ def fetch_kev(url, _context=None):
     """The KEV feed text, through web.py on its own host list. Raises OSError or ValueError on failure.
 
     The feed is about 2 MB, so it gets its own 8 MiB cap rather than the 1 MiB
-    intelligence cap. A broken HTTP response becomes OSError so kev.load falls
-    back to the cache instead of failing the scan.
+    intelligence cap.
     """
-    try:
-        return web.request_text(url, timeout=KEV_FETCH_TIMEOUT, hosts=web.KEV_HOSTS, limit=MAX_KEV_BYTES,
-                                _context=_context)
-    except http.client.HTTPException as exc:
-        raise OSError(f"KEV fetch failed: {type(exc).__name__}") from None
+    return web.request_text(url, timeout=KEV_FETCH_TIMEOUT, hosts=web.KEV_HOSTS, limit=MAX_KEV_BYTES,
+                            _context=_context)
 
 
 @dataclass(frozen=True)
