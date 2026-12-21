@@ -1066,6 +1066,11 @@ var AGENT_LABELS = {
 }
 var AGENT_ID = /^[a-z][a-z0-9-]{0,31}$/
 
+function sendPrompt(f, label, t) {
+  var tr = typeof t === "function" ? t : identity
+  return tr("send.ask") + "\n\n" + fixPrompt(f, label, tr)
+}
+
 // What Send to agent does with omarchy-default-agent's output. The output is
 // the id alone, or "" when no default is chosen. Nothing launches unless
 // state is "ok", and the argv is an array, never a shell string.
@@ -1077,15 +1082,28 @@ function sendPlan(output, f, t) {
     return { state: "unsupported", agent: AGENT_ID.test(id) ? id : "" }
   }
   var label = AGENT_LABELS[id]
-  var prompt = tr("send.ask") + "\n\n" + fixPrompt(f, label, tr)
-  return { state: "ok", agent: id, label: label, argv: AGENT_LAUNCH[id](prompt) }
+  var prompt = sendPrompt(f, label, tr)
+  return { state: "ok", agent: id, label: label, prompt: prompt, argv: AGENT_LAUNCH[id](prompt) }
+}
+
+// Fallback translator used only when a caller omits t on a rows event: keeps
+// placeholder substitutions (CVE ids, mirror versions, etc.) in the comparison.
+function promptFallback(key) { return key + ":%1:%2:%3" }
+
+function sameSendPrompt(send, next, t) {
+  if (typeof t === "function") {
+    if (send.state === "confirm") return send.prompt === sendPrompt(next, send.agent, t)
+    return sendPrompt(send.finding, send.agent, t) === sendPrompt(next, send.agent, t)
+  }
+  return sendPrompt(send.finding, send.agent, promptFallback) === sendPrompt(next, send.agent, promptFallback)
 }
 
 // Send to agent is one state machine. state is "" | reading | confirm | sent
 // | cancelled | none | unsupported | failed. finding is the card the click
-// came from, argv the launch waiting for Confirm, and serial counts sends so
-// a late reply or exit from an earlier one is ignored.
-var SEND_IDLE = { state: "", agent: "", argv: [], finding: null, serial: 0 }
+// came from, argv the launch waiting for Confirm, prompt the exact rendered
+// prompt built for argv, and serial counts sends so a late reply or exit from
+// an earlier one is ignored.
+var SEND_IDLE = { state: "", agent: "", argv: [], prompt: "", finding: null, serial: 0 }
 
 function sendWith(send, changes) {
   var out = {}
@@ -1099,7 +1117,7 @@ function sendWith(send, changes) {
 //   agent {serial, exitCode, output, t}  omarchy-default-agent exited
 //   confirm, cancel        the confirmation buttons
 //   launched {serial, exitCode}  a launched terminal exited
-//   rows {finding}         the board rebuilt its list; finding is the selected row
+//   rows {finding, t}      the board rebuilt its list; finding is the selected row
 //   reset                  the board opened, closed, or moved to another card
 function sendReduce(send, event) {
   var s = send && typeof send === "object" ? send : SEND_IDLE
@@ -1115,24 +1133,25 @@ function sendReduce(send, event) {
       var plan = sendPlan(event.output, s.finding, event.t)
       if (plan.state === "none") return sendWith(s, { state: "none" })
       if (plan.state === "unsupported") return sendWith(s, { state: "unsupported", agent: plan.agent })
-      return sendWith(s, { state: "confirm", agent: plan.label, argv: plan.argv })
+      return sendWith(s, { state: "confirm", agent: plan.label, argv: plan.argv, prompt: plan.prompt })
     case "confirm":
       if (s.state !== "confirm" || s.argv.length === 0) return s
-      return sendWith(s, { state: "sent", argv: [] })
+      return sendWith(s, { state: "sent", argv: [], prompt: "" })
     case "cancel":
       if (s.state !== "confirm") return s
-      return sendWith(s, { state: "cancelled", argv: [] })
+      return sendWith(s, { state: "cancelled", argv: [], prompt: "" })
     case "launched":
       if (event.serial !== s.serial || s.state !== "sent" || event.exitCode === 0) return s
       return sendWith(s, { state: "failed" })
     case "rows":
       // A rebuilt list keeps a send on its own card. A send still reading or
       // waiting for Confirm launches what was built from s.finding, so it is
-      // kept only while that finding's prompt is unchanged.
+      // kept only while the rendered prompt (including translated substitutions)
+      // is unchanged.
       var next = event.finding
       var same = !!(s.finding && next && s.finding.id === next.id)
       var waiting = s.state === "reading" || s.state === "confirm"
-      if (s.state === "" || (same && (!waiting || fixPrompt(s.finding) === fixPrompt(next)))) return s
+      if (s.state === "" || (same && (!waiting || sameSendPrompt(s, next, event.t)))) return s
       return sendWith(SEND_IDLE, { serial: s.serial + 1 })
     case "reset":
       return sendWith(SEND_IDLE, { serial: s.serial + 1 })

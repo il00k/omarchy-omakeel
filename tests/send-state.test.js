@@ -76,13 +76,48 @@ test("a rebuilt list keeps a waiting send when the same finding with the same pr
   // started before that read finishes must survive it.
   const sameA = JSON.parse(JSON.stringify(A))
   const reading = run([{ type: "start", finding: A }])
-  const kept = M.sendReduce(reading, { type: "rows", finding: sameA })
+  const kept = M.sendReduce(reading, { type: "rows", finding: sameA, t })
   assert.equal(kept, reading)
   const waiting = run([{ type: "agent", exitCode: 0, output: "claude", t }], kept)
   assert.equal(waiting.state, "confirm")
-  const stillWaiting = M.sendReduce(waiting, { type: "rows", finding: sameA })
+  const stillWaiting = M.sendReduce(waiting, { type: "rows", finding: sameA, t })
   assert.equal(stillWaiting, waiting)
   assert.equal(M.sendReduce(stillWaiting, { type: "confirm" }).state, "sent")
+})
+
+test("a rescan that changes a CVE id or mirror version drops a waiting send even with the same finding id", () => {
+  // CVE ids and mirror versions enter the prompt through translated templates
+  // (cve.title, fix.cve.available), so comparing raw catalog keys missed them.
+  const before = {
+    id: "pkg:openssl", kind: "cve-package", level: "warning", fixable: true,
+    cves: ["CVE-2024-1111"], kev: [], params: { package: "openssl" },
+    fixCheck: { state: "available", mirrorVersion: "3.4.1-1", fixedVersion: "3.4.1-1" },
+    evidence: { paths: ["/usr/bin/openssl"] },
+  }
+  const newCve = Object.assign({}, before, { cves: ["CVE-2024-9999"] })
+  const newMirror = Object.assign({}, before, {
+    fixCheck: { state: "available", mirrorVersion: "3.4.9-1", fixedVersion: "3.4.9-1" },
+  })
+  const reading = run([{ type: "start", finding: before }])
+  const waiting = run([{ type: "agent", exitCode: 0, output: "grok", t }], reading)
+  assert.equal(waiting.state, "confirm")
+  assert.equal(M.sendReduce(waiting, { type: "rows", finding: JSON.parse(JSON.stringify(before)), t }), waiting)
+
+  for (const pending of [reading, waiting]) {
+    for (const next of [newCve, newMirror]) {
+      // Dropped both with the real en.json translator and if a caller omits t.
+      for (const ev of [{ type: "rows", finding: next, t }, { type: "rows", finding: next }]) {
+        const after = M.sendReduce(pending, ev)
+        assert.equal(after.state, "", pending.state + " " + JSON.stringify(next.cves))
+        assert.deepEqual(after.argv, [])
+        assert.equal(after.finding, null)
+      }
+    }
+  }
+
+  // A live language switch while confirm is open also drops the stale-language prompt.
+  const otherLang = (key) => (key === "send.ask" ? "Erklaere das Risiko." : t(key))
+  assert.equal(M.sendReduce(waiting, { type: "rows", finding: before, t: otherLang }).state, "")
 })
 
 test("a finished send keeps its note on its own card through a rebuild, and clears on another card", () => {
@@ -113,5 +148,5 @@ test("the board resolves the default agent on exit only, and destroys each looku
   assert.match(panel, /id: agentLookupComponent[\s\S]*?onExited: function\(exitCode\) \{\s*root\.sendEvent\(\{ type: "agent", serial: serial, exitCode: exitCode, output: agentText\.text, t: strings\.t \}\)\s*destroy\(\)/)
   assert.doesNotMatch(panel, /defaultAgentProcess/, "no shared lookup Process can block the next send")
   assert.match(panel, /id: launchComponent[\s\S]*?destroy\(\)/)
-  assert.match(panel, /root\.sendEvent\(\{ type: "rows", finding: root\.selected \}\)/)
+  assert.match(panel, /root\.sendEvent\(\{ type: "rows", finding: root\.selected, t: strings\.t \}\)/)
 })

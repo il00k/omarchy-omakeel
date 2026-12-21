@@ -180,7 +180,7 @@ Item {
     else if (found >= 0) root.selectedIndex = found
     else root.selectedIndex = 0
     root.rememberSelection()
-    root.sendEvent({ type: "rows", finding: root.selected })
+    root.sendEvent({ type: "rows", finding: root.selected, t: strings.t })
     if (root.selectedId !== keepId) detailFlick.contentY = 0
     Qt.callLater(function() {
       if (root.rows.length > 0) findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
