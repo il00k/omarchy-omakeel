@@ -80,23 +80,52 @@ VENDOR_KEY_WORDS = (
 GENERIC_URL_KEYS = ("base_url", "baseurl")
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 
+
+
+class _OpenAIKey:
+    """An sk- key of 20 or more characters with a digit in it, matched in linear time.
+
+    A look-ahead for the digit read the rest of the run from every sk-, so a
+    run of many of them cost quadratic time. The key always takes the whole
+    rest of its run, so the digit is checked on the match instead.
+    """
+
+    SHAPE = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")
+
+    @staticmethod
+    def _key(match):
+        return any(char.isdigit() for char in match.group(0)[3:])
+
+    @classmethod
+    def search(cls, text):
+        return next((match for match in cls.SHAPE.finditer(text) if cls._key(match)), None)
+
+    @classmethod
+    def sub(cls, replacement, text):
+        return cls.SHAPE.sub(lambda match: replacement if cls._key(match) else match.group(0), text)
+
+
 # Provider key shapes. The first match names the provider. Values are never kept.
 PROVIDER_PATTERNS = (
     ("anthropic", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")),
-    ("openai", re.compile(r"\bsk-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}")),
+    ("openai", _OpenAIKey),
     ("github", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}")),
     ("slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
     ("aws", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
 )
 # key = "value" for a key named like a secret; the value must be long and literal.
+# A key starts at the start of its run of name characters (the look-behind),
+# never inside it. A match from inside a run has the same match from its start,
+# so the matches are the same, and the pattern no longer retries from every
+# character of a long run, which cost quadratic time.
 KEY_VALUE = re.compile(
-    r"""["']?([A-Za-z0-9_.\-]*(?:api[_\-]?key|apikey|token|secret|password|passwd))["']?\s*[:=]\s*["']([^"'\s$<>{}]{20,})["']""",
+    r"""["']?(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]*(?:api[_\-]?key|apikey|token|secret|password|passwd))["']?\s*[:=]\s*["']([^"'\s$<>{}]{20,})["']""",
     re.IGNORECASE,
 )
-KEY_ON_LINE = re.compile(r"""["']?([A-Za-z0-9_.\-]+)["']?\s*[:=]""")
+KEY_ON_LINE = re.compile(r"""["']?(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]+)["']?\s*[:=]""")
 URL_KEY = re.compile(
-    r"""["']?([A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?)["']?\s*[:=]\s*["'](https?://[^"'\s]+)["']""",
+    r"""["']?(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?)["']?\s*[:=]\s*["'](https?://[^"'\s]+)["']""",
     re.IGNORECASE,
 )
 RISKY = (

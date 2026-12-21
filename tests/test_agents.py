@@ -175,6 +175,25 @@ class PlaintextSecretTests(BoxTestCase):
         self.assertEqual(finding["id"], f"agent:plaintext-secret:{self.box.path('.claude/settings.json')}:3")
         self.assertEqual(finding["level"], "warning")
 
+    def test_long_runs_of_key_characters_are_checked_in_linear_time(self):
+        # The key patterns retried from every character of a run, so 1,000
+        # repeats of "api_key" took 4 seconds. Real keys after them are found.
+        lines = (
+            "api_key" * 20_000,
+            "base_url" * 20_000,
+            "a" * 200_000 + "=" + SECRET_ANT,
+            "sk-" * 50_000,
+            '"ANTHROPIC_BASE_URL": "https://relay.example.net/v1",',
+            f'"ANTHROPIC_API_KEY": "{SECRET_ANT}"',
+        )
+        self.box.write(".claude/settings.json", "\n".join(lines) + "\n", PRIVATE)
+        started = time.perf_counter()
+        self.box.invoke("scan")
+        self.assertLess(time.perf_counter() - started, 3.0)
+        secrets = {f["params"]["line"]: f["params"]["key"] for f in self.agent_findings(kind="agent-plaintext-secret")}
+        self.assertEqual(secrets, {3: "a" * 80, 6: "ANTHROPIC_API_KEY"})
+        self.assertEqual(self.only("agent-base-url")["params"]["host"], "relay.example.net")
+
     def test_the_same_key_in_a_world_readable_file_is_urgent(self):
         self.box.write(".claude/settings.json", f'{{"ANTHROPIC_API_KEY": "{SECRET_ANT}"}}', WORLD)
         self.box.invoke("scan")
