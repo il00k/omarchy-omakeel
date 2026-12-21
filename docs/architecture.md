@@ -66,6 +66,8 @@ The scanner and finding fingerprints are unchanged by the review board. CVE link
 
 Tests run through the public `main()` entry point and pure functions, with fake commands and temporary XDG directories. No test needs root, a real firewall, or network access.
 
+`tests/live-board.test.js` runs `Panel.qml` offscreen in Quickshell with Omarchy's own QML. It is skipped where either is not installed, which includes CI, so run the Node tests on an Omarchy machine before you change the board.
+
 ```bash
 python3 -m unittest discover -s tests -t tests
 node --test tests/*.test.js
