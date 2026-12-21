@@ -143,6 +143,11 @@ Item {
     ? Math.max(compactHeight, overlay.height - sizeMargin * 2)
     : clampHeight(boardSize.height > 0 ? boardSize.height : compactHeight)
 
+  // On a short card the count tiles and the posture strip would leave the
+  // findings list no height at all, so they give way to it. The filter tabs
+  // still show the counts, and a bad posture is a finding in the list.
+  readonly property bool shortCard: cardHeight < Style.space(600)
+
   // The reader's exit normally shows the card. This is for a reader that never
   // exits, so it waits longer than a read takes on a busy machine.
   Timer {
@@ -908,7 +913,7 @@ Item {
             id: headerTiles
             width: parent.width
             spacing: Style.space(8)
-            visible: root.summary !== null
+            visible: root.summary !== null && !root.shortCard
 
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 3) / 4
@@ -940,7 +945,7 @@ Item {
           Column {
             width: parent.width
             spacing: Style.space(4)
-            visible: root.doc !== null
+            visible: root.doc !== null && !root.shortCard
 
             Caption {
               width: parent.width
