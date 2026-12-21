@@ -48,7 +48,7 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 | --- | --- | --- |
 | **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. |
 
-The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. `host_cves`, `kernel`, `exposure` and `agents` are on by default. `osv`, `circl`, `kev_notify`, `firmware` and `stale_apps` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
+The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. The size you drag the board to is saved in the same file, as `board_width` and `board_height`. `host_cves`, `kernel`, `exposure` and `agents` are on by default. `osv`, `circl`, `kev_notify`, `firmware` and `stale_apps` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
 
 With the default (off), OmaKeel stays hidden while the machine is clean. To look at the icon on a clean machine, turn the setting on, then off again when you are done:
 
@@ -79,7 +79,7 @@ Because the plugin declares both `bar-widget` and `panel`, those shell commands 
 
 ### Board size
 
-The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill the screen with a comfortable margin, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom-right corner to draw the board out to any size that fits your screen, between 640×420 and the screen edges. Double-click the grip to return to the default size. The board remembers its size when you close and reopen it, until the shell reloads.
+The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill the screen with a comfortable margin, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom-right corner to draw the board out to any size that fits your screen, between 640×420 and the screen edges. The board remembers the size you drag it to, also after a shell reload. Double-click the grip to return to the default size and forget the saved one.
 
 ## Requirements
 
@@ -135,11 +135,14 @@ omakeel-scan status [--json]                   # show the last scan
 omakeel-scan snooze <finding-id> --days 7|30   # hide one finding
 omakeel-scan unsnooze <finding-id>             # show it again
 omakeel-scan config --set kernel=off           # switch a category on or off
+omakeel-scan config --set board_width=default  # forget the saved board width
 omakeel-scan agents-pin                        # accept the current agent and MCP baseline
 omakeel-scan open-check -- <path>              # print the safe folder or text file to open
 ```
 
 Switches: `host_cves`, `kernel`, `exposure`, `agents` (on by default), and `osv`, `circl`, `kev_notify`, `firmware`, `stale_apps` (off by default).
+
+Board size: `board_width` and `board_height`, in pixels, or `default` to clear one.
 
 ## Development
 

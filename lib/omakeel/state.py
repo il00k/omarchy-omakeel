@@ -3,7 +3,9 @@
 Writes go to a temporary file in the same directory and are renamed into
 place, so a reader never sees half a file. A crash leaves either the old file
 or the new one. One lock serializes the scan and snooze commands, so only one
-writer ever rotates latest.json into previous.json.
+writer ever rotates latest.json into previous.json. A scan holds it for up to
+two minutes, so a second, short lock covers each write to latest.json and
+config.json. A config change takes only that one and never waits for a scan.
 """
 
 from __future__ import annotations
@@ -126,11 +128,16 @@ def write_json(path, data):
         raise
 
 
+SCAN_LOCK = ".lock"
+# Taken inside the scan lock or on its own, never the other way round.
+PUBLISH_LOCK = ".publish.lock"
+
+
 @contextlib.contextmanager
-def locked(state_dir):
+def locked(state_dir, name=SCAN_LOCK):
     """Hold an exclusive lock on the state directory for the duration of the block."""
     os.makedirs(state_dir, exist_ok=True)
-    with open(os.path.join(state_dir, ".lock"), "a+", encoding="utf-8") as handle:
+    with open(os.path.join(state_dir, name), "a+", encoding="utf-8") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
             yield

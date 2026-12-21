@@ -235,6 +235,22 @@ class SummaryTests(unittest.TestCase):
             {**model.DEFAULT_CONFIG, "host_cves": False, "kernel": True, "exposure": True},
         )
 
+    def test_normalize_config_keeps_a_board_size_in_range(self):
+        for size in (1, 640, model.MAX_BOARD_SIZE):
+            self.assertEqual(
+                model.normalize_config({"board_width": size, "board_height": 700}),
+                {**model.DEFAULT_CONFIG, "board_width": size, "board_height": 700},
+            )
+
+    def test_normalize_config_drops_a_board_size_that_is_not_a_whole_number_in_range(self):
+        for bad in ("900", 0, -1, 900.0, 900.5, True, False, None, float("nan"), float("inf"),
+                    model.MAX_BOARD_SIZE + 1, 10 ** 400, [900], {}):
+            with self.subTest(value=bad):
+                self.assertEqual(
+                    model.normalize_config({"board_width": bad, "board_height": 700}),
+                    {**model.DEFAULT_CONFIG, "board_height": 700},
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

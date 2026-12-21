@@ -18,7 +18,8 @@ omakeel-scan config --set firmware=off
 ```
 
 Settings live in `~/.config/omakeel/config.json`, and `omakeel-scan config`
-prints them all.
+prints them all. The same file holds the saved board size (see
+[board.md](board.md#board-size)).
 
 ## The switches
 

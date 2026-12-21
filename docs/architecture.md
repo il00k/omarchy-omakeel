@@ -22,7 +22,7 @@ OmaKeel has two halves that only share one file: a stdlib Python scanner that wr
                                  Model.js
 ```
 
-The widget and the board never poll. They only read `latest.json`, and they reload when the file changes or when they open. They never load the file directly: a `FileView` with `preload: false` and `blockAllReads: true` only watches it, and each change runs `omakeel-scan read-latest`, which refuses a file over 4 MiB, a symlink, or anything that is not a regular file before reading it, and otherwise prints at most 4 MiB. So an oversized state file cannot fill the shell's memory. They start the scanner only on Rescan, on first run (when no scan exists), or after a config switch. On first run both may start it, so they run `omakeel-scan scan --if-missing`: it checks for `latest.json` after it takes the scan lock, so the second run waits for the first and then stops.
+The widget and the board never poll. They only read `latest.json`, and they reload when the file changes or when they open. They never load the file directly: a `FileView` with `preload: false` and `blockAllReads: true` only watches it, and each change runs `omakeel-scan read-latest`, which refuses a file over 4 MiB, a symlink, or anything that is not a regular file before reading it, and otherwise prints at most 4 MiB. So an oversized state file cannot fill the shell's memory. They start the scanner only on Rescan, on first run (when no scan exists), or after a config switch. Saving the board size runs `omakeel-scan config --set`, which starts no scan. On first run both may start it, so they run `omakeel-scan scan --if-missing`: it checks for `latest.json` after it takes the scan lock, so the second run waits for the first and then stops.
 
 The plugin is one Omarchy plugin (`io.github.il00k.omakeel`) with two kinds: `bar-widget` (`BarWidget.qml`) and `panel` (`Panel.qml`). Once `panel` is declared, `omarchy-shell shell summon|toggle|hide` for this id routes to `Panel.qml`. The bar widget therefore does not register IPC handlers for those verbs.
 
@@ -48,9 +48,9 @@ Each scan follows the same steps:
 1. Read config and snoozes.
 2. Collect facts. Each source has its own timeout and failure notice (`ARCH_AUDIT_TIMEOUT`, `SS_TIMEOUT`, and so on), and a failure only adds a quiet notice.
 3. Build findings and levels (`model.evaluate`), mark drift against the previous scan, and apply snoozes.
-4. Save the old document as `previous.json`, update snoozes if they changed, then write the new `latest.json` atomically. All of this happens under the lock.
+4. Save the old document as `previous.json`, update snoozes if they changed, then write the new `latest.json` atomically. All of this happens under the scan lock.
 
-A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, the hook, and a Rescan cannot interleave. A scan can take up to two minutes if `arch-audit` is slow, so a second run waits for it to finish. Atomic writes (temp file, then `os.replace`) mean the widget never reads a half-written file.
+A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, the hook, and a Rescan cannot interleave. A scan can take up to two minutes if `arch-audit` is slow, so a second run waits for it to finish. A second, short lock (`<state>/.publish.lock`) covers each write to `latest.json` and `config.json`. `config --set` takes only that one, so a saved board size reaches `latest.json` at once even during a scan, and the scan reads the size again just before it writes. Atomic writes (temp file, then `os.replace`) mean the widget never reads a half-written file.
 
 The scanner and finding fingerprints are unchanged by the review board. CVE links are built in `Model.js` from the full top-level `finding.cves` list. `params.cves` stays capped at 20 for the scanner's own use.
 
@@ -95,7 +95,7 @@ node --test tests/*.test.js
 
 ## Model (`Model.js`)
 
-Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size, and summary counts, which must be whole numbers from 0 up or read as 0), writes the plain-English text, builds the bar preview and headline, filters the board, allowlists CVE URLs, and provides the board helpers: `filterCounts`, `postureRows`, `typeText`, `openTarget`, `evidencePaths`, `proofLines`, `copyablePath`, `fixPlan`, `rowContext`, `rowSubtitle`, `versionLine`, and `mirrorLine`. It also holds the state the QML only drives: `readLatestResult` and `surfaceState` for the read and the first scan, `errorLine` for the scan failed notice, `boardView` and `listStep` for tabs and keys, and `sendReduce` for Send to agent. A large scan always loads. The board lists every finding that matches the current filter and search. Its tests are the `tests/*.test.js` files, which `node --test tests/` runs; `tests/load-model.js` exports every top-level name in `Model.js` to them.
+Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, size, and summary counts, which must be whole numbers from 0 up or read as 0), writes the plain-English text, builds the bar preview and headline, filters the board, allowlists CVE URLs, and provides the board helpers: `filterCounts`, `postureRows`, `typeText`, `openTarget`, `evidencePaths`, `proofLines`, `copyablePath`, `fixPlan`, `rowContext`, `rowSubtitle`, `versionLine`, and `mirrorLine`. It also holds the state the QML only drives: `readLatestResult` and `surfaceState` for the read and the first scan, `errorLine` for the scan failed notice, `sizeReduce` for the board size and its save, `boardView` and `listStep` for tabs and keys, and `sendReduce` for Send to agent. A large scan always loads. The board lists every finding that matches the current filter and search. Its tests are the `tests/*.test.js` files, which `node --test tests/` runs; `tests/load-model.js` exports every top-level name in `Model.js` to them.
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
@@ -108,7 +108,7 @@ Scanner runs go through one queue on each surface. Rapid clicks apply in order, 
 | `~/.local/state/omakeel/latest.json` | scanner | widget, board, `status` | Current findings and summary |
 | `~/.local/state/omakeel/previous.json` | scanner | scanner | Drift baseline |
 | `~/.local/state/omakeel/snoozes.json` | scanner | scanner | Snooze records |
-| `~/.config/omakeel/config.json` | scanner (`config`) | scanner | Category switches (the UI reads them from `latest.json`) |
+| `~/.config/omakeel/config.json` | scanner (`config`) | scanner | Category switches and the saved board size (the UI reads them from `latest.json`) |
 | `~/.cache/omakeel/kev.json` | scanner | scanner | CISA KEV cache (24 hours) |
 | `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin` | scanner | Pinned hashes of MCP servers and skills, for drift |
 | `~/.local/state/omakeel/notified.json` | scanner (`kev_notify`) | scanner | CVE ids already sent as desktop alerts |

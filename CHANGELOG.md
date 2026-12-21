@@ -4,6 +4,10 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 
 ## Unreleased
 
+### Added
+
+- **The board remembers its size.** The size you drag the board to is saved when you let go of the grip, and the board opens at it next time, also after a shell reload. A saved size larger than the screen is fitted to it. Double-clicking the grip returns to the default size and clears the saved one. The size is `board_width` and `board_height` in `~/.config/omakeel/config.json`, set through `omakeel-scan config --set`, and saving it starts no scan. See `docs/board.md`.
+
 ### Fixed
 
 - **Dragging the grip resizes the board.** Dragging the bottom-right grip did nothing, because the pointer position was mapped against the overlay window, which Qt rejects, instead of the window's content item. The corner now follows the pointer, and a small pointer move during a double-click does not undo the reset to the default size. See `docs/board.md`.

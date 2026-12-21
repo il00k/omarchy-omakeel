@@ -74,5 +74,7 @@ The board draws its own fullscreen overlay and sizes its own card, so it can cha
 
 - **Expand** in the header, or `F11`, grows the card to fill the screen with a margin of at least 24 px. The button then reads **Restore**, which returns to the size you had before.
 - The grip in the bottom-right corner drags the card to any size, from 640×420 up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
-- Double-click the grip to return to the default compact size.
-- The chosen size is kept on the board while the shell runs, so closing and reopening the board keeps it. A shell reload returns to the default.
+- The board remembers the size you drag it to, after you close it and after a shell reload. It saves the size once, when you let go of the grip, and opens at it next time, fitted to the screen it opens on. **Expand** is not remembered.
+- Double-click the grip to return to the default compact size. This also clears the saved size.
+- The size is `board_width` and `board_height` in `~/.config/omakeel/config.json`. The board saves it with `omakeel-scan config --set board_width=<pixels> --set board_height=<pixels>`, which also copies it into `latest.json`, where the board reads it. A save starts no scan and does not wait for one that is running.
+- A saved side that is missing, or is not a whole number from 1 to 16384, counts as the default. To clear the size from a terminal, run `omakeel-scan config --set board_width=default --set board_height=default`.

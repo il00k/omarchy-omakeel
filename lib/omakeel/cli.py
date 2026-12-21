@@ -1,4 +1,4 @@
-"""omakeel-scan: scan the machine, and manage snoozes and category switches.
+"""omakeel-scan: scan the machine, and manage snoozes, category switches and the board size.
 
 Every command is stdlib only and read-only toward the system. The only files
 it writes are its own, under XDG state and config directories.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -21,6 +22,7 @@ EXIT_REFUSED = 4
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
+DEFAULT_SIZE_VALUES = {"default", "auto", "0"}
 
 
 def _valid_document(raw):
@@ -74,7 +76,10 @@ def _scan(paths, now, deps, if_missing=False):
         agent_facts = facts.get("agents")
         if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
             state.write_json(paths.agents_baseline, agent_facts["baseline_next"])
-        state.write_json(paths.latest, document)
+        with state.locked(paths.state_dir, state.PUBLISH_LOCK):
+            # The board size may have changed since the scan read the config.
+            document = model.with_board_size(document, state.read_json(paths.config, {}))
+            state.write_json(paths.latest, document)
         notify.kev_alerts(document, os.path.join(paths.state_dir, notify.STATE_FILE), now, config, deps.which, deps.run)
     return document
 
@@ -93,7 +98,7 @@ def _change_snooze(paths, now, finding_id, days):
 
     Returns (document, exit_code, message). The document is None on failure.
     """
-    with state.locked(paths.state_dir):
+    with state.locked(paths.state_dir), state.locked(paths.state_dir, state.PUBLISH_LOCK):
         document = _load_document(paths)
         if document is None:
             return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
@@ -111,21 +116,55 @@ def _change_snooze(paths, now, finding_id, days):
     return refreshed, EXIT_OK, ""
 
 
+def _set_board_size(config, key, text):
+    """Set or clear one board size key in config. False when text is not a size."""
+    if text.lower() in DEFAULT_SIZE_VALUES:
+        config.pop(key, None)
+        return True
+    if not re.fullmatch(r"[0-9]{1,5}", text):
+        return False
+    size = model.board_size({key: int(text)})
+    config.update(size)
+    return bool(size)
+
+
 def _config_set(paths, assignments):
-    current = model.normalize_config(state.read_json(paths.config, {}))
+    """Change config.json, and copy the board size into latest.json.
+
+    Only the size is copied: the switches in latest.json say what its scan
+    checked, so they change with the next scan. Returns (config, error).
+    """
+    with state.locked(paths.state_dir, state.PUBLISH_LOCK):
+        current = model.normalize_config(state.read_json(paths.config, {}))
+        error = _apply_assignments(current, assignments)
+        if error is not None:
+            return None, error
+        state.write_json(paths.config, current)
+        document = _load_document(paths)
+        if document is not None:
+            resized = model.with_board_size(document, current)
+            if resized != document:
+                state.write_json(paths.latest, resized)
+    return current, None
+
+
+def _apply_assignments(current, assignments):
+    """Apply KEY=VALUE changes to the config in place. Returns an error message or None."""
     for assignment in assignments:
         key, _, value = assignment.partition("=")
+        if key in model.BOARD_SIZE_KEYS:
+            if not _set_board_size(current, key, value):
+                return f"Value for {key} must be a whole number of pixels from 1 to {model.MAX_BOARD_SIZE}, or default."
+            continue
         if key not in model.DEFAULT_CONFIG:
-            return None, f"Unknown switch {key!r}. Use one of: {', '.join(sorted(model.DEFAULT_CONFIG))}."
+            return f"Unknown switch {key!r}. Use one of: {', '.join(sorted(model.DEFAULT_CONFIG))}."
         if value.lower() in ON_VALUES:
             current[key] = True
         elif value.lower() in OFF_VALUES:
             current[key] = False
         else:
-            return None, f"Value for {key} must be on or off."
-    with state.locked(paths.state_dir):
-        state.write_json(paths.config, current)
-    return current, None
+            return f"Value for {key} must be on or off."
+    return None
 
 
 def build_parser():
@@ -150,9 +189,10 @@ def build_parser():
     unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed finding again")
     unsnooze_cmd.add_argument("finding")
 
-    config_cmd = commands.add_parser("config", help="show or change the category switches")
-    config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
-                            help="switches: " + ", ".join(sorted(model.DEFAULT_CONFIG)))
+    config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
+    config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                            help="switches (on or off): " + ", ".join(sorted(model.DEFAULT_CONFIG))
+                            + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS))
 
     commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")

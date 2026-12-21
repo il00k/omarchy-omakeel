@@ -11,6 +11,7 @@ import os
 import tempfile
 import threading
 import unittest
+import unittest.mock
 
 import support  # noqa: F401  (sets the import path)
 from omakeel import cli, collect, state
@@ -415,6 +416,100 @@ class ConfigSwitchTests(CliTestCase):
         code, _, err = self.machine.invoke("config", "--set", "kernel=maybe")
         self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
         self.assertIn("on or off", err)
+
+
+class BoardSizeTests(CliTestCase):
+    """The size the user dragged the board to: saved in config.json, read by the board from latest.json."""
+
+    def set(self, *assignments):
+        return self.machine.invoke("config", *(part for item in assignments for part in ("--set", item)))
+
+    def stored(self):
+        with open(state.Paths(self.machine.env).config, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def size(self, config):
+        return config.get("board_width"), config.get("board_height")
+
+    def test_a_saved_size_reaches_the_board_without_a_scan(self):
+        self.machine.invoke("scan", now=NOW)
+        before = self.machine.document()
+        code, out, _ = self.set("board_width=1200", "board_height=800")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.size(json.loads(out)), (1200, 800))
+        self.assertEqual(self.size(self.stored()), (1200, 800))
+        self.assertEqual(self.machine.document(),
+                         {**before, "config": {**before["config"], "board_width": 1200, "board_height": 800}})
+        self.assertEqual(self.machine.last_run.calls, [])
+
+    def test_saving_before_the_first_scan_writes_no_document_and_the_scan_picks_it_up(self):
+        self.assertEqual(self.set("board_width=1200", "board_height=800")[0], 0)
+        self.assertFalse(os.path.exists(state.Paths(self.machine.env).latest))
+        self.machine.invoke("scan", now=NOW)
+        self.assertEqual(self.size(self.machine.document()["config"]), (1200, 800))
+
+    def test_a_later_scan_and_a_snooze_keep_the_size(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan", now=NOW)
+        self.set("board_width=1200", "board_height=800")
+        self.machine.invoke("snooze", "firewall:ufw", "--days", "7", now=NOW + 1)
+        self.assertEqual(self.size(self.machine.document()["config"]), (1200, 800))
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertEqual(self.size(self.machine.document()["config"]), (1200, 800))
+
+    def test_a_reset_clears_both_files(self):
+        self.machine.invoke("scan", now=NOW)
+        for reset in ("0", "auto", "default", "DEFAULT"):
+            with self.subTest(value=reset):
+                self.set("board_width=1200", "board_height=800")
+                self.assertEqual(self.set(f"board_width={reset}", f"board_height={reset}")[0], 0)
+                self.assertEqual(self.size(self.stored()), (None, None))
+                self.assertEqual(self.size(self.machine.document()["config"]), (None, None))
+
+    def test_an_invalid_size_is_refused_and_changes_nothing(self):
+        self.machine.invoke("scan", now=NOW)
+        self.set("board_width=1200", "board_height=800")
+        before = self.stored(), self.machine.document()
+        for bad in ("", "wide", "-5", "+900", "900.5", "9e2", "0x10", " 900", "900\n", "1_000", "\u0669\u0660\u0660",
+                    "true", "on", "nan", "inf", "16385", "9" * 5000):
+            with self.subTest(value=bad[:12]):
+                code, _, err = self.set("board_height=900", f"board_width={bad}")
+                self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+                self.assertIn("board_width must be a whole number", err)
+                self.assertEqual((self.stored(), self.machine.document()), before)
+
+    def test_a_switch_and_a_size_do_not_drop_each_other(self):
+        self.set("board_width=1200", "board_height=800")
+        self.set("exposure=off")
+        self.assertEqual(self.size(self.stored()), (1200, 800))
+        self.set("board_width=1300")
+        self.assertEqual(self.size(self.stored()), (1300, 800))
+        self.assertFalse(self.stored()["exposure"])
+
+    def test_a_switch_reaches_latest_json_only_with_its_scan(self):
+        self.machine.invoke("scan", now=NOW)
+        self.set("exposure=off", "board_width=1200")
+        config = self.machine.document()["config"]
+        self.assertTrue(config["exposure"])
+        self.assertEqual(config["board_width"], 1200)
+
+    def test_a_size_saved_while_a_scan_runs_does_not_wait_and_is_not_lost(self):
+        self.machine.invoke("scan", now=NOW)
+        saved = []
+
+        def during(_config, now, paths, deps, collect_facts=collect.collect_facts):
+            facts = collect_facts(_config, now, paths, deps)
+            worker = threading.Thread(target=cli._config_set, args=(paths, ["board_width=1200", "board_height=800"]), daemon=True)
+            worker.start()
+            worker.join(10)
+            saved.append((worker.is_alive(), self.size(self.machine.document()["config"])))
+            return facts
+
+        with unittest.mock.patch.object(collect, "collect_facts", during):
+            self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(saved, [(False, (1200, 800))])
+        self.assertEqual(self.machine.document()["scannedAt"], NOW + 60)
+        self.assertEqual(self.size(self.machine.document()["config"]), (1200, 800))
 
 
 class StatusTests(CliTestCase):

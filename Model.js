@@ -1159,6 +1159,91 @@ function sendReduce(send, event) {
   return s
 }
 
+// ---- Board size
+
+// The scanner's limit for a saved board side (model.MAX_BOARD_SIZE).
+var MAX_BOARD_SIZE = 16384
+
+// One saved side of the board, in pixels, or 0 for the default size when the
+// config has none or holds anything but a whole number in range.
+function savedSide(config, key) {
+  var value = config && typeof config === "object" ? config[key] : 0
+  return isWholeCount(value) && value <= MAX_BOARD_SIZE ? value : 0
+}
+
+// The board size is one state machine. width and height are what the board
+// draws, 0 for the default. owned turns true once the user resizes this board:
+// from then on latest.json never changes its size, so a read that started
+// before the save finished cannot snap it back. saved is the size known to be
+// in the config (null until a document or a save says so), and saving is the
+// size a running save carries, so only one save runs at a time.
+var SIZE_START = { width: 0, height: 0, owned: false, dragging: false, saved: null, saving: null }
+
+function sizeWith(size, changes) {
+  var out = {}
+  for (var key in SIZE_START) out[key] = size[key]
+  for (var change in changes) out[change] = changes[change]
+  return out
+}
+
+function sameSize(a, b) {
+  return !!(a && b && a.width === b.width && a.height === b.height)
+}
+
+// True while the size the user chose is not known to be in the config.
+function sizeUnsaved(size) {
+  return size.owned && !sameSize(size, size.saved)
+}
+
+function sizeSaved(size) {
+  if (size.saving || !sizeUnsaved(size)) return size
+  return sizeWith(size, { saving: { width: size.width, height: size.height } })
+}
+
+// The next size state for an event:
+//   document {config}      latest.json was read
+//   press, release         the grip was pressed, or let go
+//   move {width, height}   the drag drew the board at a new size
+//   reset                  the grip was double-clicked
+//   saved {exitCode}       the save in size.saving ended
+// A new saving object in the result is a save for the board to start.
+function sizeReduce(size, event) {
+  switch (event.type) {
+    case "document":
+      if (size.owned) return size
+      var saved = { width: savedSide(event.config, "board_width"), height: savedSide(event.config, "board_height") }
+      // A held grip keeps the size it was pressed at; release catches up.
+      return sizeWith(size, size.dragging ? { saved: saved } : { saved: saved, width: saved.width, height: saved.height })
+    case "press":
+      return sizeWith(size, { dragging: true })
+    case "move":
+      if (!size.dragging) return size
+      return sizeWith(size, { width: event.width, height: event.height, owned: true })
+    case "release":
+      if (!size.dragging) return size
+      if (!size.owned && size.saved)
+        return sizeWith(size, { dragging: false, width: size.saved.width, height: size.saved.height })
+      return sizeSaved(sizeWith(size, { dragging: false }))
+    case "reset":
+      // The button is still down here, so this ends the drag too, or a small
+      // move before the release would undo the reset.
+      return sizeSaved(sizeWith(size, { width: 0, height: 0, owned: true, dragging: false }))
+    case "saved":
+      var done = sizeWith(size, { saving: null, saved: event.exitCode === 0 ? size.saving : size.saved })
+      // A failed save is not repeated for the same size. A drag in progress
+      // saves on its own release.
+      if (size.dragging || sameSize(size, size.saving)) return done
+      return sizeSaved(done)
+  }
+  return size
+}
+
+// The scanner arguments that save the board size. 0 clears a side, which
+// brings back the default.
+function sizeArgs(size) {
+  return ["config", "--set", "board_width=" + size.width, "--set", "board_height=" + size.height]
+}
+
 // ---- MCP posture and prerequisites
 
 var MCP_MAX = 60
