@@ -185,14 +185,16 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         self.hops = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self.hops += 1
-        if self.hops > MAX_REDIRECTS:
-            raise ValueError("too many redirects")
-        check_url(urllib.parse.urljoin(req.full_url, newurl), self.hosts)
-        # The stdlib handler drains the redirect body with an unbounded
-        # fp.read() after this returns, so drain it here under the cap; its
-        # read then finds the body already at its end.
+        # A refused redirect raises before the stdlib handler would close the
+        # response, so every error here closes it, or its socket stays open.
         try:
+            self.hops += 1
+            if self.hops > MAX_REDIRECTS:
+                raise ValueError("too many redirects")
+            check_url(urllib.parse.urljoin(req.full_url, newurl), self.hosts)
+            # The stdlib handler drains the redirect body with an unbounded
+            # fp.read() after this returns, so drain it here under the cap; its
+            # read then finds the body already at its end.
             if len(_read_bounded(fp, self.budget, self.limit)) > self.limit:
                 raise ValueError("response is larger than expected")
         except BaseException:

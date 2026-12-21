@@ -7,6 +7,7 @@ certificate through the private _context argument.
 
 from __future__ import annotations
 
+import gc
 import http.server
 import os
 import shutil
@@ -17,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 from unittest import mock
 
 import support  # noqa: F401  (sets the import path)
@@ -205,6 +207,17 @@ class WebTests(unittest.TestCase):
     def test_a_redirect_to_a_host_off_the_allowlist_is_refused(self):
         with self.assertRaisesRegex(ValueError, "allowlist"):
             self.get("/redir/other")
+
+    def test_a_refused_redirect_closes_its_response(self):
+        # A refused redirect raised before the response was closed, so its
+        # socket stayed open until garbage collection.
+        for path in ("/redir/other", "/redir/port", "/redir/http", "/redir/userinfo", "/redir/loop"):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ResourceWarning)
+                with self.assertRaises(ValueError, msg=path):
+                    self.get(path)
+                gc.collect()
+            self.assertEqual([str(w.message) for w in caught if issubclass(w.category, ResourceWarning)], [], path)
 
     def test_a_redirect_to_another_port_is_refused(self):
         with self.assertRaisesRegex(ValueError, "port"):
