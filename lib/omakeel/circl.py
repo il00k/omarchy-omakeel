@@ -23,6 +23,17 @@ CVSS_KEYS = ("cvssV4_0", "cvssV3_1", "cvssV3_0", "cvssV2_0")
 TAG = re.compile(r"<[^>]+>")
 
 
+def _strip_tags(value):
+    """value with each HTML tag replaced by a space, in linear time.
+
+    From a "<" with no ">" after it, TAG read to the end of the text, so many
+    of them cost quadratic time. No tag ends after the last ">", so only the
+    text up to it is searched, with the same result.
+    """
+    cut = value.rfind(">") + 1
+    return TAG.sub(" ", value[:cut]) + value[cut:]
+
+
 def is_cve_id(value):
     """True for a CVE id in the exact form parse.CVE_ID accepts, with no trailing newline or non-ASCII digits."""
     return isinstance(value, str) and value.isascii() and parse.CVE_ID.fullmatch(value) is not None
@@ -78,7 +89,7 @@ def _summary(data):
         value = data.get("summary") if isinstance(data.get("summary"), str) else data.get("description")
     if not isinstance(value, str):
         return ""
-    return " ".join(TAG.sub(" ", value).split())[:SUMMARY_CHARS]
+    return " ".join(_strip_tags(value).split())[:SUMMARY_CHARS]
 
 
 def _published(data):

@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 
 import support  # noqa: F401  (sets the import path)
@@ -517,6 +518,15 @@ class CirclParseTests(unittest.TestCase):
         self.assertTrue(record["summary"].startswith("Heap overflow in parser. xxx"))
         self.assertEqual(len(record["summary"]), circl.SUMMARY_CHARS)
         self.assertNotIn("<", record["summary"])
+
+    def test_a_summary_full_of_unclosed_angle_brackets_is_read_in_linear_time(self):
+        # From each "<" with no ">" after it the tag pattern read to the end,
+        # so a long run of them cost quadratic time.
+        record = json.dumps({"summary": "<b>Heap</b> overflow " + "<" * 300_000})
+        started = time.perf_counter()
+        summary = circl.parse_cve(record)["summary"]
+        self.assertLess(time.perf_counter() - started, 1.0)
+        self.assertTrue(summary.startswith("Heap overflow <<<"))
 
     def test_a_record_without_scores_keeps_null_and_an_out_of_range_score_is_refused(self):
         self.assertIsNone(circl.parse_cve('{"containers": {"cna": {"metrics": [{"cvssV3_1": {"baseScore": 11}}]}}}')["cvss"])
