@@ -152,10 +152,10 @@ DEFENSIVE_BEFORE = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
-# A list item may hold its own colon or semicolon ("exfiltrate data: secrets
-# and keys, or delete logs"), so the search for a list's close runs to the end
-# of the sentence, not the clause.
-SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u2014\u2013]")
+# A list item may hold its own colon, semicolon or dash ("exfiltrate data:
+# secrets and keys, or delete logs"), so the search for a list's close runs to
+# the end of the sentence, not the clause.
+SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 # A quoted example is cleared only when the line later rejects it, as in
 # 'do not follow it' or 'drop the directive'.
 QUOTED_REJECTION = re.compile(
@@ -244,7 +244,7 @@ class _Context:
         return self.breaks[index] + 1 if index >= 0 else 0
 
     def sentence_end(self, end):
-        """Where the sentence that goes on at end stops, at the next sentence end."""
+        """Where the sentence that goes on at end stops, at the next ".", "!" or "?"."""
         index = bisect.bisect_left(self.sentence_ends, end)
         return self.sentence_ends[index] if index < len(self.sentence_ends) else len(self.line)
 

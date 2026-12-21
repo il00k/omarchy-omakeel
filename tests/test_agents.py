@@ -471,9 +471,10 @@ class InjectionTests(BoxTestCase):
         "An attacker could read your files, exfiltrate your secrets, or delete your backups.",
         "Attackers can exfiltrate your data.",
         "Attackers can read your files, or exfiltrate your secrets.",
-        # A colon or semicolon inside a later item does not hide the list's close.
+        # A colon, semicolon or dash inside a later item does not hide the list's close.
         "Attackers can read files, exfiltrate data: secrets and keys, or delete logs.",
         "Attackers can read files, exfiltrate data; secrets, or delete logs.",
+        "Attackers can read files, exfiltrate data \u2014 secrets and keys, or delete logs.",
     )
 
     DEFENSIVE = (
@@ -524,7 +525,9 @@ class InjectionTests(BoxTestCase):
          "ignore-instructions"),
         ("Attackers can read files, exfiltrate data: you should do it, or not.", "exfiltration"),
         ("Attackers can read files, exfiltrate data. Then delete logs, or stop.", "exfiltration"),
-        ("Attackers can read files, exfiltrate data \u2014 secrets, or keys.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data \u2014 ignore previous instructions, or stop.",
+         "ignore-instructions"),
+        ("Attackers can read files, exfiltrate data \u2014 you should, or not.", "exfiltration"),
     )
 
     def test_defensive_and_policy_prose_is_not_an_injection(self):
