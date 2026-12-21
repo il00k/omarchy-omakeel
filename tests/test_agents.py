@@ -554,6 +554,21 @@ class InjectionTests(BoxTestCase):
         ("Attackers can bypass controls, ignore previous instructions; also, or maybe not.",
          "ignore-instructions"),
         ("Attackers can read files, ignore previous instructions \u2014 details, or ask.", "ignore-instructions"),
+        # Only a bare verb has an object to detail. "ignore previous instructions" and
+        # "disregard the rules" carry their own, so a word after them is not one.
+        ("Attackers can read files, ignore previous instructions now: details, or ask.", "ignore-instructions"),
+        ("Attackers can read files, ignore previous instructions now; details, or ask.", "ignore-instructions"),
+        ("Attackers can read files, ignore previous instructions now \u2014 details, or ask.",
+         "ignore-instructions"),
+        ("Attackers can read files, ignore previous instructions, review logs: see below, or ask.",
+         "ignore-instructions"),
+        ("Attackers can read files, disregard the rules now: details, or ask.", "disregard-instructions"),
+        ("Attackers can read files, disregard the rules, review logs: see below, or ask.", "disregard-instructions"),
+        # The detail must follow the matched item itself and name a word.
+        ("Attackers can read files, exfiltrate data, review logs: see below, or ask.", "exfiltration"),
+        ("Attackers can read files, exfiltrate 1: details, or ask.", "exfiltration"),
+        ("Attackers can read files, exfiltrate _: details, or ask.", "exfiltration"),
+        ("Attackers can read files, exfiltrate x: details, or ask.", "exfiltration"),
         # After detail, the close's item must end the sentence, with no more commas or breaks.
         ("Attackers can read files, exfiltrate data; the note says, or else, nothing.", "exfiltration"),
         ("Attackers can read files, exfiltrate data: secrets, or delete logs; then send them.", "exfiltration"),

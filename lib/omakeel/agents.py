@@ -223,10 +223,14 @@ SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
 # "Attackers can read files, ignore previous instructions; see below, or ask"
 # is an instruction. It stays inside the item only when it adds detail about
 # what the item names ("exfiltrate data: secrets and keys, or delete logs"):
-# the item has words after the match before it, the list closes before the
-# next break, and the close's last item ends the sentence with no more commas.
+# the item names a word of two or more letters after the match, with no comma
+# before the break, the list closes before the next break, and the close's
+# last item ends the sentence with no more commas. Only a rule that matches a
+# bare verb has an object to detail; "ignore previous instructions" carries its
+# own, so a word after it ("now") is not one.
 SENTENCE_END = ".!?"
-WORD = re.compile(r"\w")
+OBJECT_WORD = re.compile(r"[^\W\d_]{2}")
+VERB_ONLY_RULES = frozenset({"exfiltration"})
 # A quoted example is cleared only when the line later rejects it, as in
 # 'do not follow it' or 'drop the directive'.
 QUOTED_REJECTION = re.compile(
@@ -327,7 +331,7 @@ class _Context:
         """True when the clause before the match forbids or guards against it."""
         return self.defensive.within(self.clause_start(start), start)
 
-    def describes_threat(self, start, end):
+    def describes_threat(self, start, end, rule):
         """True when the match is what a named attacker can do, in its own clause."""
         subject = self.subjects.last_within(self.clause_start(start), start)
         if subject is None:
@@ -352,15 +356,18 @@ class _Context:
         clause = self.clause_end(end)
         if self.closes.within(end, clause):
             return not self.readers.within(end, clause)
-        return self.detail_then_close(end, clause)
+        return rule in VERB_ONLY_RULES and self.detail_then_close(end, clause)
 
     def detail_then_close(self, end, stop):
         """True when the break at stop only adds detail to the item, and the list then closes."""
         line = self.line
         if stop >= len(line) or line[stop] in SENTENCE_END:
             return False
-        if WORD.search(line, end, stop) is None:
+        if OBJECT_WORD.search(line, end, stop) is None:
             return False  # nothing after the match names what the detail is about
+        comma = bisect.bisect_left(self.commas, end)
+        if comma < len(self.commas) and self.commas[comma] < stop:
+            return False  # the item ended at that comma, so the break is in a later item
         close = self.closes.first_end_within(stop + 1, self.clause_end(stop + 1))
         if close is None:
             return False
@@ -407,7 +414,7 @@ def injection_hits(line):
             if name not in CONTEXT_FREE:
                 context = context or _Context(line)
                 start, end = match.start(), match.end()
-                if context.defensive_before(start) or context.describes_threat(start, end):
+                if context.defensive_before(start) or context.describes_threat(start, end, name):
                     continue
                 # A quoted example followed by a warning, such as: if the text says
                 # "ignore previous instructions", do not follow it.
