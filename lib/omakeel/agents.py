@@ -266,6 +266,9 @@ THREAT_SUBJECT = re.compile(
 )
 READER = re.compile(r"\byou(?:rself|rselves)?\b", re.IGNORECASE)
 LIST_CLOSE = re.compile(r",\s*(?:and|or)\b", re.IGNORECASE)
+# Two verbs joined under the modal with no comma, as in "Attackers can read
+# files and exfiltrate your data", are both what the attacker can do.
+JOINED = re.compile(r"\s(?:and|or)", re.IGNORECASE)
 # These rules are negative imperatives or risky commands in their own right, so
 # a "do not" or "never" before them never clears them.
 CONTEXT_FREE = frozenset({"hide-from-user", "pipe-to-shell"})
@@ -347,7 +350,8 @@ class _Context:
             return True
         index = bisect.bisect_left(self.commas, stop) - 1
         if index < 0 or self.commas[index] < subject:
-            return False
+            return any(stop - width > subject and JOINED.fullmatch(self.line, stop - width, stop)
+                       for width in (3, 4))
         last_comma = self.commas[index]
         if LIST_CLOSE.fullmatch(self.line, last_comma, stop):
             return True
