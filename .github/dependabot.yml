@@ -12,18 +12,16 @@ updates:
     labels:
       - dependencies
       - github_actions
-    # Other major updates match no group, so each one gets its own PR.
     groups:
+      # Dependabot tracks init and analyze as separate dependencies, and they
+      # must stay on the same SHA. First match wins, so keep this group first.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
+      # Other major updates match no group, so each one gets its own PR.
       github-actions-non-major:
         patterns:
           - "*"
         update-types:
           - minor
           - patch
-      # Dependabot tracks init and analyze as separate dependencies. They must
-      # stay on the same SHA, so their major updates share one PR too.
-      codeql-action-major:
-        patterns:
-          - "github/codeql-action/*"
-        update-types:
-          - major
