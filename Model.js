@@ -1203,7 +1203,7 @@ function sizeSave(size) {
 
 // The next size state for an event:
 //   document {config}      latest.json was read
-//   press {width, height}  the grip was pressed, with the card shown at that size
+//   press {width, height, expanded}  the grip was pressed, with the card shown that way
 //   release                the grip was let go
 //   move {width, height}   the drag drew the board at a new size
 //   reset                  the grip was double-clicked
@@ -1218,7 +1218,7 @@ function sizeReduce(size, event) {
     case "press":
       return sizeWith(size, { pressed: {
         width: size.width, height: size.height, owned: size.owned, unsaved: size.unsaved,
-        shown: { width: event.width, height: event.height }
+        shown: { width: event.width, height: event.height }, expanded: event.expanded === true
       } })
     case "move":
       if (!size.pressed) return size
@@ -1226,10 +1226,17 @@ function sizeReduce(size, event) {
     case "release":
       if (!size.pressed) return size
       var from = size.pressed
-      if (!sameSize(size, from) && !sameSize(size, from.shown)) return sizeSave(sizeWith(size, { pressed: null }))
-      // Not moved, or dragged out and back: the size from before the press
-      // stays. That may be larger than this screen shows, or the default.
+      // The size from before the press. It may be larger than this screen
+      // shows, or the default.
       var kept = !from.owned && size.loaded ? size.loaded : from
+      // A side the drag left alone keeps it. Not from the expanded board,
+      // whose sides are not the ones it stands for.
+      if (!sameSize(size, from) && !sameSize(size, from.shown)) return sizeSave(sizeWith(size, {
+        pressed: null,
+        width: !from.expanded && size.width === from.shown.width ? kept.width : size.width,
+        height: !from.expanded && size.height === from.shown.height ? kept.height : size.height
+      }))
+      // Not moved, or dragged out and back: both sides stay.
       return sizeSave(sizeWith(size, {
         pressed: null, width: kept.width, height: kept.height, owned: from.owned, unsaved: size.unsaved && from.unsaved
       }))

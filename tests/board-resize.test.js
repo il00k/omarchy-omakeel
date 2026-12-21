@@ -40,7 +40,7 @@ const doc = (width, height) => ({ type: "document", config: { kernel: true, boar
 const move = (width, height) => ({ type: "move", width, height })
 // The card is shown at the size it is pressed at, unless a test says otherwise.
 const press = { type: "press", width: 980, height: 680 }
-const pressAt = (width, height) => ({ type: "press", width, height })
+const pressAt = (width, height, expanded = false) => ({ type: "press", width, height, expanded })
 const release = { type: "release" }
 const reset = { type: "reset" }
 const saved = { type: "saved", exitCode: 0 }
@@ -85,6 +85,21 @@ test("dragging out and back at the default size does not pin it", () => {
   assert.deepEqual(drawn, [0, 0])
   // The user has still not resized this board, so it follows a new document.
   assert.deepEqual(play([doc(1200, 800)], size).drawn, [1200, 800])
+})
+
+test("a drag along one side keeps the saved size of the other, not what this screen shows of it", () => {
+  const clamped = [doc(1800, 1000), pressAt(1430, 890)]
+  assert.deepEqual(play([...clamped, move(1400, 890), release]).saves, [[1400, 1000]])
+  assert.deepEqual(play([...clamped, move(1430, 800), release]).saves, [[1800, 800]])
+  assert.deepEqual(play([...clamped, move(1400, 800), release]).saves, [[1400, 800]])
+  // At the default size, the other side stays the default.
+  assert.deepEqual(play([doc(undefined, undefined), pressAt(980, 680), move(1100, 680), release]).saves, [[1100, 0]])
+})
+
+test("a drag along one side of the expanded board saves both sides as drawn", () => {
+  const { drawn, saves } = play([doc(1200, 800), pressAt(1864, 1024, true), move(1500, 1024), release])
+  assert.deepEqual(saves, [[1500, 1024]])
+  assert.deepEqual(drawn, [1500, 1024])
 })
 
 test("a document that arrives during a drag out and back applies once the grip is let go", () => {

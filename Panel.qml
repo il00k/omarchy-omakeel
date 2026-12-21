@@ -799,7 +799,6 @@ Item {
           property real startY: 0
           property real startWidth: 0
           property real startHeight: 0
-          property bool startExpanded: false
           // Map to the overlay's content item: the overlay is a window, which
           // mapToItem rejects, and the grip itself moves as the card grows.
           onPressed: function(mouse) {
@@ -808,8 +807,7 @@ Item {
             startY = p.y
             startWidth = card.width
             startHeight = card.height
-            startExpanded = root.expanded
-            root.sizeEvent({ type: "press", width: card.width, height: card.height })
+            root.sizeEvent({ type: "press", width: card.width, height: card.height, expanded: root.expanded })
           }
           onPositionChanged: function(mouse) {
             if (!pressed || !root.boardSize.pressed) return
@@ -827,7 +825,7 @@ Item {
           function endDrag() {
             // Back at the size it was pressed at, an expanded board stays expanded.
             if (root.boardSize.pressed && card.width === startWidth && card.height === startHeight)
-              root.expanded = startExpanded
+              root.expanded = root.boardSize.pressed.expanded
             root.sizeEvent({ type: "release" })
           }
           onDoubleClicked: {
