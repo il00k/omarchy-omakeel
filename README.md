@@ -116,6 +116,8 @@ Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel
 
 ## Documentation
 
+- [Quick Start](docs/quickstart.md): install, read the first scan, and open the board in five minutes
+- [Help](docs/help.md): every view, button, key, and command
 - [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
 - [Scoring rules](docs/scoring.md): what each level means and why
 - [AI agent and MCP audit](docs/agent-audit.md): what is read, the OWASP mapping, levels, and the pinned baseline
@@ -124,6 +126,7 @@ Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel
 - [Snoozes](docs/snoozes.md): acknowledging, un-snoozing, and when a snooze wakes early
 - [Architecture](docs/architecture.md): scanner layers, bar widget, review board, data files, and design choices
 - [Troubleshooting](docs/troubleshooting.md): what the card and board messages mean and how to fix them
+- [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki): the same topics as wiki pages
 
 ## Command line
 
