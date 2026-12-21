@@ -136,7 +136,7 @@ def _parse_assignments(assignments):
             if changes[key] is None:
                 return None, (f"Value for {key} must be a whole number of pixels "
                               f"from 1 to {model.MAX_BOARD_SIZE}, or default.")
-        elif key not in model.DEFAULT_CONFIG:
+        elif key not in model.DEFAULT_CONFIG and key not in model.BOARD_KEYS:
             return None, f"Unknown switch {key!r}. Use one of: {', '.join(sorted(model.DEFAULT_CONFIG))}."
         elif value.lower() in ON_VALUES:
             changes[key] = True
@@ -188,7 +188,7 @@ def _config_set(paths, assignments):
     changes, error = _parse_assignments(assignments)
     if error is not None:
         return None, error
-    size_only = all(key in model.BOARD_SIZE_KEYS for key in changes)
+    size_only = all(key in model.BOARD_KEYS for key in changes)
     scan_lock = contextlib.nullcontext() if size_only else state.locked(paths.state_dir)
     with scan_lock, state.locked(paths.state_dir, state.PUBLISH_LOCK):
         raw = state.read_config(paths.config)
@@ -197,7 +197,7 @@ def _config_set(paths, assignments):
             return None, f"{paths.config} is not valid JSON, so the board size was not saved. Fix or remove the file."
         # A size leaves every other key as it was written.
         merged = {**(raw if size_only else model.normalize_config(raw)), **changes}
-        current = {key: value for key, value in merged.items() if key not in model.BOARD_SIZE_KEYS}
+        current = {key: value for key, value in merged.items() if key not in model.BOARD_KEYS}
         current.update(model.board_size(merged))
         state.write_json(paths.config, current)
         current = model.normalize_config(current)
@@ -230,7 +230,8 @@ def build_parser():
     config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                             help="switches (on or off): " + ", ".join(sorted(model.DEFAULT_CONFIG))
-                            + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS))
+                            + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS)
+                            + "; board_expanded (on or off)")
 
     commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")

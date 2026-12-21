@@ -37,12 +37,15 @@ function play(events, start = Model.SIZE_START) {
 }
 
 const doc = (width, height) => ({ type: "document", config: { kernel: true, board_width: width, board_height: height } })
+const expandedDoc = (width, height) => ({ type: "document", config: { ...doc(width, height).config, board_expanded: true } })
+const CLEARED = { width: 0, height: 0, expanded: false }
 const move = (width, height) => ({ type: "move", width, height })
 // The card is shown at the size it is pressed at, unless a test says otherwise.
 const press = { type: "press", width: 980, height: 680 }
-const pressAt = (width, height, expanded = false) => ({ type: "press", width, height, expanded })
+const pressAt = (width, height) => ({ type: "press", width, height })
 const release = { type: "release" }
 const reset = { type: "reset" }
+const toggle = { type: "toggle" }
 const saved = { type: "saved", exitCode: 0 }
 const failed = { type: "saved", exitCode: 1 }
 
@@ -124,8 +127,8 @@ test("a save cannot confirm a side that a reset changed since, in either order",
     pressAt(640, 590), reset, pressAt(980, 590), move(640, 590),
   ]
   for (const [name, rest, corrective] of [
-    ["the save ends before the release", [saved, release], { width: 640, height: 0 }],
-    ["the save ends after the release", [release, saved], { height: 0 }],
+    ["the save ends before the release", [saved, release], { width: 640, height: 0, expanded: false }],
+    ["the save ends after the release", [release, saved], { height: 0, expanded: false }],
   ]) {
     const { size, drawn, saves } = play([...start, ...rest])
     assert.deepEqual(saves, [{ width: 640, height: 590 }, corrective], name)
@@ -136,20 +139,20 @@ test("a save cannot confirm a side that a reset changed since, in either order",
 })
 
 test("a drag along one side of the expanded board saves both sides as drawn", () => {
-  const { drawn, saves } = play([doc(1200, 800), pressAt(1864, 1024, true), move(1500, 1024), release])
-  assert.deepEqual(saves, [{ width: 1500, height: 1024 }])
+  const { drawn, saves } = play([expandedDoc(1200, 800), pressAt(1864, 1024), move(1500, 1024), release])
+  assert.deepEqual(saves, [{ expanded: false, width: 1500, height: 1024 }])
   assert.deepEqual(drawn, [1500, 1024])
 })
 
 test("a drag from the expanded board that ends at the old size is still a resize", () => {
   // Saved at 1000x852, shown expanded at 1392x852, then dragged back to 1000 wide.
-  const dragged = [doc(1000, 852), pressAt(1392, 852, true), move(1200, 852), move(1000, 852)]
-  const wanted = { width: 1000, height: 852 }
+  const dragged = [expandedDoc(1000, 852), pressAt(1392, 852), move(1200, 852), move(1000, 852)]
+  const wanted = { expanded: false, width: 1000, height: 852 }
   for (const [name, events] of [
     ["no document", [...dragged, release]],
     ["a document during the drag", [...dragged, doc(1000, 800), release]],
     ["a document before the drag, on a board the user had resized", [
-      doc(undefined, undefined), press, move(1000, 852), release, saved, doc(1000, 800), ...dragged.slice(1), release]],
+      doc(undefined, undefined), press, move(1000, 852), release, saved, toggle, saved, doc(1000, 800), ...dragged.slice(1), release]],
   ]) {
     const { size, drawn, saves } = play(events)
     assert.deepEqual(drawn, [1000, 852], name)
@@ -160,8 +163,9 @@ test("a drag from the expanded board that ends at the old size is still a resize
 
 test("a click on the grip of the expanded board, or a drag out and back, saves nothing", () => {
   for (const moves of [[], [move(1200, 800), move(1392, 852)]]) {
-    const { drawn, saves } = play([doc(1000, 700), pressAt(1392, 852, true), ...moves, release])
+    const { size, drawn, saves } = play([expandedDoc(1000, 700), pressAt(1392, 852), ...moves, release])
     assert.deepEqual(saves, [])
+    assert.equal(size.expanded, true)
     assert.deepEqual(drawn, [1000, 700])
   }
 })
@@ -209,16 +213,16 @@ test("a save that ends during a drag does not save the half-drawn size", () => {
 test("a double-click goes back to the default, clears the saved size, and ends the drag", () => {
   const { drawn, saves } = play([doc(1200, 800), press, reset, move(1210, 805), release, saved])
   assert.deepEqual(drawn, [0, 0])
-  assert.deepEqual(saves, [{ width: 0, height: 0 }])
+  assert.deepEqual(saves, [CLEARED])
 })
 
 test("a reset is always saved, even when the board already has the default size", () => {
-  assert.deepEqual(play([doc(undefined, undefined), press, reset, release]).saves, [{ width: 0, height: 0 }])
+  assert.deepEqual(play([doc(undefined, undefined), press, reset, release]).saves, [CLEARED])
   // A size set from a terminal after the first reset: the board keeps drawing
   // the default, and the second reset still clears it.
   const { drawn, saves } = play([doc(1200, 800), press, reset, release, saved, doc(1300, 900), press, reset, release, saved])
   assert.deepEqual(drawn, [0, 0])
-  assert.deepEqual(saves, [{ width: 0, height: 0 }, { width: 0, height: 0 }])
+  assert.deepEqual(saves, [CLEARED, CLEARED])
 })
 
 test("a drag saves even when a document already named that size", () => {
@@ -239,7 +243,7 @@ test("a reset during a running save stays unsaved until the reset itself is save
   assert.deepEqual(during.drawn, [0, 0])
   for (const end of [saved, failed]) {
     const after = play([end], during.size)
-    assert.deepEqual(after.saves, [{ width: 0, height: 0 }], "the reset is saved next, whether the first save worked or not")
+    assert.deepEqual(after.saves, [CLEARED], "the reset is saved next, whether the first save worked or not")
     assert.notDeepEqual(Model.sizeUnsaved(after.size), null)
     assert.deepEqual(Model.sizeUnsaved(play([saved], after.size).size), null)
   }
@@ -261,10 +265,62 @@ test("closing the board at any point hands over exactly what is not saved yet", 
   assert.deepEqual(Model.sizeUnsaved(play([doc(1800, 1000), pressAt(1430, 890), move(1400, 890)]).size), { width: 1400 })
 })
 
+test("the board opens expanded when latest.json says so, and only for a real true", () => {
+  assert.equal(play([expandedDoc(1200, 800)]).size.expanded, true)
+  for (const bad of [undefined, null, false, "on", "true", 1, {}])
+    assert.equal(play([{ type: "document", config: { board_expanded: bad } }]).size.expanded, false, String(bad))
+})
+
+test("Expand and Restore save only the expanded flag, and keep the dragged size", () => {
+  const on = play([doc(1200, 800), toggle])
+  assert.deepEqual(on.saves, [{ expanded: true }])
+  assert.deepEqual([on.size.expanded, ...on.drawn], [true, 1200, 800])
+  const off = play([saved, toggle, saved], on.size)
+  assert.deepEqual(off.saves, [{ expanded: false }])
+  assert.deepEqual([off.size.expanded, ...off.drawn], [false, 1200, 800])
+})
+
+test("an older latest.json does not undo Expand while its save runs", () => {
+  assert.equal(play([doc(1200, 800), toggle, doc(1200, 800)]).size.expanded, true)
+})
+
+test("a reset on the expanded board leaves it and clears everything", () => {
+  const { size, saves } = play([expandedDoc(1200, 800), pressAt(1392, 852), reset, release])
+  assert.deepEqual(saves, [CLEARED])
+  assert.equal(size.expanded, false)
+})
+
+test("every end of a drag after the first does nothing, so it is saved once", () => {
+  const { saves } = play([doc(1000, 700), pressAt(1000, 700), move(1100, 750), release, release, release, saved, release])
+  assert.deepEqual(saves, [{ width: 1100, height: 750 }])
+})
+
+test("a drag whose end never arrived is saved by whatever comes next", () => {
+  const lost = play([doc(1000, 700), pressAt(1000, 700), move(1100, 750)]).size
+  const size = { width: 1100, height: 750 }
+  assert.deepEqual(Model.sizeUnsaved(lost), size, "closing")
+  assert.deepEqual(play([toggle], lost).size.pending, { ...size, expanded: true }, "F11")
+  assert.deepEqual(play([pressAt(1100, 750), release], lost).saves, [size], "the next press")
+})
+
+test("once a closing board has handed its size over, nothing saves it again", () => {
+  const start = [doc(1000, 700), pressAt(1000, 700), move(1100, 750)]
+  for (const [name, events] of [["held", start], ["saving", [...start, release]]]) {
+    const { size, drawn, saves } = play([{ type: "handoff" }], play(events).size)
+    assert.deepEqual(saves, [], name)
+    assert.deepEqual(drawn, [1100, 750], name)
+    assert.equal(Model.sizeUnsaved(size), null, name)
+    // The save that close() stopped ends with an error and starts nothing.
+    if (size.saving) assert.deepEqual(play([failed], size).saves, [], name)
+  }
+})
+
 test("a save is one config run for the sides it is given, never a scan, and shares the scanner's limit", () => {
   assert.deepEqual(Model.sizeArgs({ width: 1100, height: 750 }), ["config", "--set", "board_width=1100", "--set", "board_height=750"])
   assert.deepEqual(Model.sizeArgs({ width: 0, height: 0 }), ["config", "--set", "board_width=0", "--set", "board_height=0"])
   assert.deepEqual(Model.sizeArgs({ height: 750 }), ["config", "--set", "board_height=750"])
+  assert.deepEqual(Model.sizeArgs({ expanded: true }), ["config", "--set", "board_expanded=on"])
+  assert.deepEqual(Model.sizeArgs(CLEARED), ["config", "--set", "board_width=0", "--set", "board_height=0", "--set", "board_expanded=off"])
   const limit = read("lib/omakeel/model.py").match(/^MAX_BOARD_SIZE = (\d+)$/m)
   assert.equal(Number(limit[1]), Model.MAX_BOARD_SIZE)
 })

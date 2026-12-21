@@ -1171,70 +1171,78 @@ function savedSide(config, key) {
   return isWholeCount(value) && value <= MAX_BOARD_SIZE ? value : 0
 }
 
-// The board size is one state machine. width and height are what the board
-// draws, 0 for the default. owned turns true once the user resizes this board:
-// from then on latest.json never changes what it draws, so a read that started
+// The board size is one state machine. width and height are the size the user
+// dragged out, 0 for the default, and expanded is whether the board fills the
+// screen instead. owned turns true once the user changes one of them: from then
+// on latest.json never changes what this board draws, so a read that started
 // before the save finished cannot snap it back.
 //
-// pending holds the sides the user changed and the scanner has not confirmed,
-// such as { width: 1100 }. A side enters it only when the user lets go or
-// resets, never in the middle of a drag, and leaves it only when a save of
-// that same value succeeds. A side that is not in it is not written, so a
-// change from a terminal stays. saving is the pending a running save carries,
-// so only one save runs at a time.
+// pending holds what the user changed and the scanner has not confirmed, such
+// as { width: 1100 }. A side enters it only when a drag ends or resets, never
+// in the middle of one, and leaves it only when a save of that same value
+// succeeds. What is not in it is not written, so a change from a terminal
+// stays. saving is the pending a running save carries, so only one save runs
+// at a time.
 //
 // loaded is the size in the last document. pressed is the state when the grip
 // was pressed, how the card was shown then, and whether it has moved since, or
 // null when it is not held.
-var SIZE_START = { width: 0, height: 0, owned: false, pending: {}, loaded: null, pressed: null, saving: null }
+var SIZE_START = {
+  width: 0, height: 0, expanded: false, owned: false, pending: {}, loaded: null, pressed: null, saving: null
+}
 var SIDES = ["width", "height"]
+var SIZE_KEYS = ["width", "height", "expanded"]
 
-function sizeWith(size, changes) {
+function copyWith(from, changes) {
   var out = {}
-  for (var key in SIZE_START) out[key] = size[key]
+  for (var key in from) out[key] = from[key]
   for (var change in changes) out[change] = changes[change]
   return out
 }
 
-// True when both have the same sides at the same values.
 function sameSize(a, b) {
   return a.width === b.width && a.height === b.height
 }
 
-// Starts a save of the pending sides, unless there are none, a save is
+// Starts a save of what is pending, unless there is nothing, a save is
 // running, or the grip is held. The end of either starts the next.
 function sizeSave(size) {
   if (size.saving || size.pressed || Object.keys(size.pending).length === 0) return size
-  return sizeWith(size, { saving: size.pending })
+  return copyWith(size, { saving: size.pending })
 }
 
 // The next size state for an event:
 //   document {config}      latest.json was read
-//   press {width, height, expanded}  the grip was pressed, with the card shown that way
-//   release                the grip was let go
+//   press {width, height}  the grip was pressed, with the card shown at that size
+//   release                the drag ended; again, or without a press, it does nothing
 //   move {width, height}   the drag drew the board at a new size
 //   reset                  the grip was double-clicked
+//   toggle                 Expand or Restore
 //   saved {exitCode}       the save in size.saving ended
+//   handoff                a detached run now carries sizeUnsaved(size)
 // A new saving object in the result is a save for the board to start.
 function sizeReduce(size, event) {
-  var pending = {}
-  for (var key in size.pending) pending[key] = size.pending[key]
   switch (event.type) {
     case "document":
-      var loaded = { width: savedSide(event.config, "board_width"), height: savedSide(event.config, "board_height") }
+      var loaded = {
+        width: savedSide(event.config, "board_width"), height: savedSide(event.config, "board_height"),
+        expanded: !!event.config && event.config.board_expanded === true
+      }
       // A held grip keeps the size it was pressed at; release catches up.
-      return sizeWith(size, size.owned || size.pressed ? { loaded: loaded } : { loaded: loaded, width: loaded.width, height: loaded.height })
+      return copyWith(size, size.owned || size.pressed ? { loaded: loaded } : copyWith(loaded, { loaded: loaded }))
     case "press":
-      return sizeWith(size, { pressed: {
-        width: size.width, height: size.height, owned: size.owned, moved: false,
-        shown: { width: event.width, height: event.height }, expanded: event.expanded === true
+      // A drag whose end never arrived ends here, so it is not lost.
+      if (size.pressed) return sizeReduce(sizeReduce(size, { type: "release" }), event)
+      return copyWith(size, { pressed: {
+        width: size.width, height: size.height, expanded: size.expanded, owned: size.owned, moved: false,
+        shown: { width: event.width, height: event.height }
       } })
     case "move":
       if (!size.pressed) return size
-      var held = {}
-      for (var field in size.pressed) held[field] = size.pressed[field]
-      held.moved = true
-      return sizeWith(size, { width: event.width, height: event.height, owned: true, pressed: held })
+      return copyWith(size, {
+        width: event.width, height: event.height, expanded: false, owned: true,
+        pressed: copyWith(size.pressed, { moved: true })
+      })
     case "release":
       if (!size.pressed) return size
       var from = size.pressed
@@ -1244,44 +1252,59 @@ function sizeReduce(size, event) {
       // Not moved, or dragged out and back to how it was shown. Ending at the
       // size from before the press is not enough: from the expanded board that
       // is a resize like any other.
-      var back = !from.moved || sameSize(size, from.shown)
-      var next = { pressed: null, owned: !back || from.owned, pending: pending }
+      if (!from.moved || sameSize(size, from.shown)) return sizeSave(copyWith(size, {
+        pressed: null, owned: from.owned, width: kept.width, height: kept.height, expanded: kept.expanded
+      }))
+      var next = { pressed: null, pending: copyWith(size.pending, from.expanded ? { expanded: false } : {}) }
       SIDES.forEach(function (side) {
         // A side the drag left alone keeps its size and is not saved. Not from
         // the expanded board, whose sides are not the ones it stands for.
-        if (back || (!from.expanded && size[side] === from.shown[side])) next[side] = kept[side]
-        else pending[side] = size[side]
+        if (!from.expanded && size[side] === from.shown[side]) next[side] = kept[side]
+        else next.pending[side] = size[side]
       })
-      return sizeSave(sizeWith(size, next))
+      return sizeSave(copyWith(size, next))
     case "reset":
       // The button is still down here, so this ends the drag too, or a small
       // move before the release would undo the reset. A reset is always saved.
-      return sizeSave(sizeWith(size, { width: 0, height: 0, owned: true, pending: { width: 0, height: 0 }, pressed: null }))
+      var fresh = { width: 0, height: 0, expanded: false }
+      return sizeSave(copyWith(size, copyWith(fresh, { owned: true, pending: fresh, pressed: null })))
+    case "toggle":
+      // F11 during a drag ends the drag first.
+      if (size.pressed) return sizeReduce(sizeReduce(size, { type: "release" }), event)
+      return sizeSave(copyWith(size, {
+        expanded: !size.expanded, owned: true, pending: copyWith(size.pending, { expanded: !size.expanded })
+      }))
     case "saved":
-      // A failed save is not repeated for the same sides until the next release.
-      if (event.exitCode !== 0 && sameSize(size.pending, size.saving)) return sizeWith(size, { saving: null })
-      if (event.exitCode === 0) SIDES.forEach(function (side) {
-        if (pending[side] === size.saving[side]) delete pending[side]
+      var saving = size.saving
+      var left = {}
+      SIZE_KEYS.forEach(function (key) {
+        if (key in size.pending && !(event.exitCode === 0 && size.pending[key] === saving[key])) left[key] = size.pending[key]
       })
-      return sizeSave(sizeWith(size, { saving: null, pending: pending }))
+      var done = copyWith(size, { saving: null, pending: left })
+      // A failed save is not repeated for the same values until the next change.
+      var same = SIZE_KEYS.every(function (key) { return size.pending[key] === saving[key] })
+      return event.exitCode !== 0 && same ? done : sizeSave(done)
+    case "handoff":
+      return copyWith(sizeReduce(copyWith(size, { saving: null }), { type: "release" }), { pending: {}, saving: size.saving })
   }
   return size
 }
 
-// The sides still to be saved if the board closed now, or null. A drag that
-// was never let go counts as let go.
+// What is still to be saved if the board closed now, or null. A drag that was
+// never let go counts as let go.
 function sizeUnsaved(size) {
   var pending = sizeReduce(size, { type: "release" }).pending
   return Object.keys(pending).length > 0 ? pending : null
 }
 
-// The scanner arguments that save these sides. 0 clears a side, which brings
-// back the default.
-function sizeArgs(sides) {
+// The scanner arguments that save these values. 0 clears a side and off clears
+// expanded, which brings back the default.
+function sizeArgs(values) {
   var args = ["config"]
   SIDES.forEach(function (side) {
-    if (side in sides) args.push("--set", "board_" + side + "=" + sides[side])
+    if (side in values) args.push("--set", "board_" + side + "=" + values[side])
   })
+  if ("expanded" in values) args.push("--set", "board_expanded=" + (values.expanded ? "on" : "off"))
   return args
 }
 

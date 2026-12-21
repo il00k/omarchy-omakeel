@@ -1,12 +1,19 @@
 import QtQuick
+import QtTest
 import Quickshell
 
-// Opens the real Panel.qml, scrolls its notices to the end, rescans with a
-// scanner that fails, and prints where the failure message ended up.
+// Opens the real Panel.qml, plays the scenario named in OMAKEEL_SCENARIO, and
+// prints one RESULT line. Closing the board unloads it, as Omarchy does.
+//   failed-scan    scroll the notices down, then rescan with a scanner that fails
+//   show           print how the board opened
+//   drag-close     drag the grip and close with the button still down
+//   expand-close   press Expand and close at once
+//   drag-expanded  drag the expanded board and let go, then close
 ShellRoot {
   id: harness
+  readonly property string scenario: Quickshell.env("OMAKEEL_SCENARIO")
   property var notices: null
-  property var stage: waitForNotices
+  property var stage: scenario === "failed-scan" ? waitForNotices : waitForCard
 
   function find(item, test) {
     if (test(item)) return item
@@ -66,10 +73,46 @@ ShellRoot {
 
   property bool settled: false
 
+  function content() {
+    for (var i = 0; i < board.item.data.length; i++)
+      if (board.item.data[i].contentItem) return board.item.data[i].contentItem
+    return null
+  }
+
+  function shown() {
+    return { expanded: board.item.expanded, width: board.item.cardWidth, height: board.item.cardHeight,
+      compactWidth: board.item.compactWidth }
+  }
+
+  function drag(dx, dy) {
+    var grip = find(content(), function(o) { return o.startWidth !== undefined })
+    mouse.mousePress(grip, 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
+    var from = grip.mapToItem(content(), 8, 8)
+    for (var i = 1; i <= 4; i++) {
+      var to = grip.mapFromItem(content(), from.x + dx * i / 4, from.y + dy * i / 4)
+      mouse.mouseMove(grip, to.x, to.y, 0, Qt.LeftButton, Qt.NoModifier)
+    }
+    return grip
+  }
+
+  function waitForCard() {
+    if (board.item.load !== "ok" || !board.item.sizeReady) return
+    if (harness.scenario === "drag-close") drag(-60, -30)
+    if (harness.scenario === "expand-close") board.item.toggleExpanded()
+    if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
+    var result = shown()
+    if (harness.scenario !== "show") board.item.close()
+    result.unloaded = board.item === null
+    report(result)
+  }
+
+  TestEvent { id: mouse }
+  QtObject { id: omarchy; function hide(id) { board.active = false } }
+
   Loader {
     id: board
     source: "file://" + Quickshell.env("OMAKEEL_PLUGIN") + "/Panel.qml"
-    onLoaded: item.open("{}")
+    onLoaded: { item.shell = omarchy; item.open("{}") }
   }
 
   Timer {
@@ -84,7 +127,7 @@ ShellRoot {
     interval: 20000
     running: true
     onTriggered: harness.report({
-      stuck: harness.stage === waitForNotices ? "waiting for the notices" : "waiting for the failure",
+      stuck: harness.stage === waitForNotices ? "waiting for the notices" : harness.stage === waitForCard ? "waiting for the card" : "waiting for the failure",
       load: board.item ? board.item.load : "not loaded",
       ended: board.item && board.item.summary ? board.item.summary.woke.length : 0,
       card: board.item ? board.item.cardWidth + "x" + board.item.cardHeight : "",

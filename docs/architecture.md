@@ -101,7 +101,7 @@ Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, 
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
-Scans, snoozes, and switch changes go through one queue on each surface. Rapid clicks apply in order, and Rescan is disabled while a run is in progress. The board saves its size outside that queue, in a process of its own (`sizeSaver`), one save at a time. If the board closes before a save ends, a detached run saves the last size.
+Scans, snoozes, and switch changes go through one queue on each surface. Rapid clicks apply in order, and Rescan is disabled while a run is in progress. The board saves its size outside that queue, in a process of its own (`sizeSaver`), one save at a time. `close()` hands whatever is not saved to a detached run before the shell unloads the board, and counts a drag that is still held as let go.
 
 ## Data
 

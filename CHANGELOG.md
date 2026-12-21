@@ -6,7 +6,7 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 
 ### Added
 
-- **The board remembers its size.** The size you drag the board to is saved when you let go of the grip, and the board opens at it next time, also after a shell reload. A saved size larger than the screen is fitted to it. Double-clicking the grip returns to the default size and clears the saved one. The size is `board_width` and `board_height` in `~/.config/omakeel/config.json`, set through `omakeel-scan config --set`, and saving it starts no scan. See `docs/board.md`.
+- **The board remembers its size.** The size you drag the board to is saved when the drag ends, and the board opens at it next time, also after the shell restarts. A board left expanded opens expanded, until you press **Restore**, drag the grip, or double-click it. Closing the board in the middle of a drag or a save still saves. A saved size larger than the screen is fitted to it. Double-clicking the grip returns to the default size and clears what was saved. The keys are `board_width`, `board_height`, and `board_expanded` in `~/.config/omakeel/config.json`, set through `omakeel-scan config --set`, and saving them starts no scan. See `docs/board.md`.
 
 ### Fixed
 

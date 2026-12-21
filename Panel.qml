@@ -114,9 +114,10 @@ Item {
   readonly property int minCardHeight: Math.min(Style.space(420), maxCardHeight)
   readonly property int compactWidth: Math.min(Style.space(980), maxCardWidth)
   readonly property int compactHeight: Math.min(Style.space(680), maxCardHeight)
-  property bool expanded: false
-  // The dragged size and its save, as the Model.sizeReduce state machine. A
-  // width or height of 0 is the default compact size.
+  readonly property bool expanded: boardSize.expanded
+  // The dragged size, whether the board is expanded, and their save, as the
+  // Model.sizeReduce state machine. A width or height of 0 is the default
+  // compact size.
   property var boardSize: Model.SIZE_START
   // The first read of latest.json brings the saved size. The card waits for it
   // before it shows, or every open would jump from the default size.
@@ -133,7 +134,8 @@ Item {
   // Expand fills the screen. Restore goes back to the dragged size, or to the
   // default when the board was never dragged.
   function toggleExpanded() {
-    root.expanded = !root.expanded
+    // Before the saved size is known, a toggle would start from the wrong one.
+    if (root.sizeReady) root.sizeEvent({ type: "toggle" })
   }
 
   readonly property int cardWidth: expanded
@@ -175,20 +177,26 @@ Item {
     id: sizeSaver
     stderr: StdioCollector { id: sizeSaverError; waitForEnd: true }
     onExited: function(exitCode) {
-      if (exitCode !== 0) console.warn("omakeel: the board size was not saved:", Model.errorLine(sizeSaverError.text))
+      // A save that close() stopped has nothing pending and is no failure.
+      if (exitCode !== 0 && Model.sizeUnsaved(root.boardSize)) console.warn("omakeel: the board size was not saved:", Model.errorLine(sizeSaverError.text))
       root.sizeEvent({ type: "saved", exitCode: exitCode })
     }
   }
 
   // Closing the board unloads this item, which kills a save still running.
-  // Hand an unfinished one to a detached run so the size is not lost, and stop
-  // the running one first so an older size cannot land after it.
-  Component.onDestruction: {
-    var sides = Model.sizeUnsaved(root.boardSize)
-    if (!sides) return
+  // Hand what is not saved to a detached run so it is not lost, and stop the
+  // running one first so an older size cannot land after it. A drag still held
+  // counts as let go. close() does this while the board is whole.
+  function handOffSize() {
+    var values = Model.sizeUnsaved(root.boardSize)
+    if (!values) return
     if (sizeSaver.running) sizeSaver.signal(9)
-    Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(sides)))
+    Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(values)))
+    root.sizeEvent({ type: "handoff" })
   }
+
+  // For an unload that did not go through close().
+  Component.onDestruction: root.handOffSize()
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -207,6 +215,7 @@ Item {
   }
 
   function close() {
+    root.handOffSize()
     root.opened = false
     root.sendEvent({ type: "reset" })
     if (root.hiding) return
@@ -808,7 +817,7 @@ Item {
             startY = p.y
             startWidth = card.width
             startHeight = card.height
-            root.sizeEvent({ type: "press", width: card.width, height: card.height, expanded: root.expanded })
+            root.sizeEvent({ type: "press", width: card.width, height: card.height })
           }
           onPositionChanged: function(mouse) {
             if (!pressed || !root.boardSize.pressed) return
@@ -818,20 +827,15 @@ Item {
             var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
             // A press that never moves must not pin the default or expanded size.
             if (nextWidth === card.width && nextHeight === card.height) return
-            root.expanded = false
             root.sizeEvent({ type: "move", width: nextWidth, height: nextHeight })
           }
-          onReleased: endDrag()
-          onCanceled: endDrag()
-          function endDrag() {
-            // Back at the size it was pressed at, an expanded board stays expanded.
-            if (root.boardSize.pressed && card.width === startWidth && card.height === startHeight)
-              root.expanded = root.boardSize.pressed.expanded
-            root.sizeEvent({ type: "release" })
-          }
+          // Any of these ends the drag, whichever comes first. The rest find it
+          // ended and do nothing, so a drag is saved once.
+          onReleased: root.sizeEvent({ type: "release" })
+          onCanceled: root.sizeEvent({ type: "release" })
+          onPressedChanged: if (!pressed) root.sizeEvent({ type: "release" })
           onDoubleClicked: {
             // Double-click the grip to go back to the default size.
-            root.expanded = false
             root.sizeEvent({ type: "reset" })
           }
         }

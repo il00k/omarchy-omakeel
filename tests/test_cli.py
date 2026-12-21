@@ -478,6 +478,45 @@ class BoardSizeTests(CliTestCase):
                 self.assertIn("board_width must be a whole number", err)
                 self.assertEqual((self.stored(), self.machine.document()), before)
 
+    def test_expanded_reaches_the_board_without_a_scan_and_a_later_scan_keeps_it(self):
+        self.machine.invoke("scan", now=NOW)
+        self.set("board_width=1200", "board_height=800")
+        self.assertEqual(self.set("board_expanded=on")[0], 0)
+        self.assertEqual(self.machine.last_run.calls, [])
+        self.assertIs(self.stored()["board_expanded"], True)
+        self.assertIs(self.machine.document()["config"]["board_expanded"], True)
+        self.machine.invoke("scan", now=NOW + 1)
+        config = self.machine.document()["config"]
+        self.assertIs(config["board_expanded"], True)
+        self.assertEqual(self.size(config), (1200, 800))
+
+    def test_restore_clears_expanded_and_keeps_the_size(self):
+        self.machine.invoke("scan", now=NOW)
+        self.set("board_width=1200", "board_expanded=on")
+        self.assertEqual(self.set("board_expanded=off")[0], 0)
+        self.assertNotIn("board_expanded", self.stored())
+        self.assertNotIn("board_expanded", self.machine.document()["config"])
+        self.assertEqual(self.stored()["board_width"], 1200)
+
+    def test_a_bad_expanded_value_is_refused_and_changes_nothing(self):
+        self.config_text('{"agents": false, "osv": true, "board_width": 1200}')
+        before = self.stored()
+        for bad in ("", "maybe", "2", "null", "1200"):
+            with self.subTest(value=bad):
+                code, _, err = self.set(f"board_expanded={bad}")
+                self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+                self.assertIn("on or off", err)
+                self.assertEqual(self.stored(), before)
+
+    def test_expanded_never_resets_the_switches(self):
+        self.config_text('{"agents": false, "osv": true, "board_expanded": "yes", "later": 1}')
+        self.set("board_expanded=on")
+        self.assertEqual(self.stored(), {"agents": False, "osv": True, "board_expanded": True, "later": 1})
+        path = self.config_text('{"agents": false, ')
+        self.assertNotEqual(self.set("board_expanded=on")[0], 0)
+        with open(path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), '{"agents": false, ')
+
     def test_a_switch_and_a_size_do_not_drop_each_other(self):
         self.set("board_width=1200", "board_height=800")
         self.set("exposure=off")

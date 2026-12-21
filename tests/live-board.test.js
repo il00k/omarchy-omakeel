@@ -22,7 +22,9 @@ function linkAll(from, to, except) {
     if (!except.includes(name)) fs.symlinkSync(path.join(from, name), path.join(to, name))
 }
 
-function runBoard(document) {
+// Sets up a throwaway home with this document as its last scan. play(scenario)
+// runs one fresh shell in it, and config() reads what the scanner has saved.
+function withBoard(document, use) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omakeel-board-"))
   const at = (...parts) => path.join(dir, ...parts)
   try {
@@ -41,36 +43,85 @@ function runBoard(document) {
     // Only the scan itself fails, so nothing on this machine is scanned.
     fs.writeFileSync(at("bin", "python3"),
       '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
-    const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
-      encoding: "utf8",
-      timeout: 30000,
-      env: {
-        PATH: at("bin") + ":/usr/bin",
-        HOME: dir,
-        XDG_RUNTIME_DIR: at("run"),
-        XDG_CONFIG_HOME: at("config"),
-        XDG_STATE_HOME: at("state"),
-        XDG_CACHE_HOME: at("cache"),
-        OMARCHY_PATH: path.dirname(SHELL),
-        OMAKEEL_PLUGIN: at("plugin"),
-        PYTHONDONTWRITEBYTECODE: "1",
-        QT_QPA_PLATFORM: "offscreen",
-        QT_QUICK_BACKEND: "software",
-      },
-    })
-    const output = String(run.stdout) + String(run.stderr)
-    const line = output.match(/RESULT (\{.*\})/)
-    assert.ok(line, "the board reported nothing:\n" + output.slice(-3000))
-    return JSON.parse(line[1])
+    const play = (scenario) => {
+      const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
+        encoding: "utf8",
+        timeout: 30000,
+        env: {
+          PATH: at("bin") + ":/usr/bin",
+          HOME: dir,
+          XDG_RUNTIME_DIR: at("run"),
+          XDG_CONFIG_HOME: at("config"),
+          XDG_STATE_HOME: at("state"),
+          XDG_CACHE_HOME: at("cache"),
+          OMARCHY_PATH: path.dirname(SHELL),
+          OMAKEEL_PLUGIN: at("plugin"),
+          OMAKEEL_SCENARIO: scenario,
+          PYTHONDONTWRITEBYTECODE: "1",
+          QT_QPA_PLATFORM: "offscreen",
+          QT_QUICK_BACKEND: "software",
+        },
+      })
+      const output = String(run.stdout) + String(run.stderr)
+      const line = output.match(/RESULT (\{.*\})/)
+      assert.ok(line, "the board reported nothing:\n" + output.slice(-3000))
+      return JSON.parse(line[1])
+    }
+    const config = () => {
+      try { return JSON.parse(fs.readFileSync(at("config", "omakeel", "config.json"), "utf8")) } catch { return null }
+    }
+    use({ play, config })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
+const lastScan = () => JSON.parse(fs.readFileSync(path.join(root, "tools", "fixtures", "preview-document.json"), "utf8"))
+
+// The save outlives the board and the shell that started it, so wait for it.
+function waitFor(config, ready) {
+  for (let tries = 0; tries < 100; tries++) {
+    const now = config()
+    if (now && ready(now)) return now
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+  }
+  return config()
+}
+
+test("closing the board in the middle of a drag saves the size, and the next shell opens at it", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const before = play("show")
+    assert.equal(config(), null, "opening the board saves nothing")
+    const closed = play("drag-close")
+    assert.equal(closed.width, before.width - 120)
+    assert.equal(closed.height, before.height - 60)
+    const saved = waitFor(config, (now) => "board_width" in now)
+    assert.deepEqual(saved, { board_width: closed.width, board_height: closed.height })
+    const { width, height, expanded } = play("show")
+    assert.deepEqual([width, height, expanded], [closed.width, closed.height, false])
+  })
+})
+
+test("an expanded board opens expanded in the next shell, and a drag leaves it", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const expanded = play("expand-close")
+    assert.deepEqual(waitFor(config, (now) => now.board_expanded), { board_expanded: true })
+    const reopened = play("show")
+    assert.deepEqual([reopened.expanded, reopened.width], [true, expanded.width])
+    const dragged = play("drag-expanded")
+    assert.equal(dragged.expanded, false)
+    const saved = waitFor(config, (now) => "board_width" in now)
+    assert.deepEqual(saved, { board_width: dragged.width, board_height: dragged.height })
+    const last = play("show")
+    assert.deepEqual([last.expanded, last.width], [false, dragged.width])
+  })
+})
+
 test("a scan that fails is shown even when the notices were scrolled down", { skip }, () => {
-  const document = JSON.parse(fs.readFileSync(path.join(root, "tools", "fixtures", "preview-document.json"), "utf8"))
+  const document = lastScan()
   document.summary.woke = ["pkg:first", "pkg:a", "pkg:b", "pkg:last"].map((id) => ({ id, reason: "expired" }))
   // The smallest board, where the notices have to scroll.
   document.config = { ...document.config, board_width: 1, board_height: 1 }
-  assert.deepEqual(runBoard(document), { scrolledAway: true, messageInView: true })
+  withBoard(document, ({ play }) =>
+    assert.deepEqual(play("failed-scan"), { scrolledAway: true, messageInView: true }))
 })

@@ -242,6 +242,12 @@ class SummaryTests(unittest.TestCase):
                 {**model.DEFAULT_CONFIG, "board_width": size, "board_height": 700},
             )
 
+    def test_normalize_config_keeps_board_expanded_only_when_it_is_true(self):
+        self.assertIs(model.normalize_config({"board_expanded": True})["board_expanded"], True)
+        for off in (False, None, "on", "true", 1, 1.0, [True], {}):
+            with self.subTest(value=off):
+                self.assertEqual(model.normalize_config({"board_expanded": off}), model.DEFAULT_CONFIG)
+
     def test_normalize_config_drops_a_board_size_that_is_not_a_whole_number_in_range(self):
         for bad in ("900", 0, -1, 900.0, 900.5, True, False, None, float("nan"), float("inf"),
                     model.MAX_BOARD_SIZE + 1, 10 ** 400, [900], {}):
