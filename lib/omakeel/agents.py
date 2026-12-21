@@ -1127,7 +1127,7 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
     run.run()
     servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["name"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
-    return {
+    facts = {
         "complete": run.complete,
         "paths": list(run.paths),
         "issues": run.issues,
@@ -1137,6 +1137,9 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         "baseline": base,
         "baseline_next": _merge(base, servers, skills),
     }
+    if _limit(_drafts(facts))[1]:
+        facts["complete"] = False
+    return facts
 
 
 def pin(agent_facts):
@@ -1155,17 +1158,24 @@ def candidate_paths(agent_facts):
     return list(agent_facts["paths"]) if agent_facts else []
 
 
-def findings(facts, make, evidence):
-    """Finding records for the agent checks. make and evidence come from model.py."""
-    scan_facts = facts["agents"]
+# A crafted file can hold a finding on every line, and every finding adds
+# about 2 KB to latest.json, which read-latest refuses past 4 MiB. Then the
+# bar and board could not show any finding, the crafted file's own included.
+# So each file lists at most this many findings of one kind, the last saying
+# how many more it has, and the audit lists at most AGENT_FINDINGS_MAX. A scan
+# that leaves any out is incomplete, so no snooze is dropped for it.
+FINDINGS_PER_FILE = 10
+AGENT_FINDINGS_MAX = 200
+
+
+def _drafts(scan_facts):
+    """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order."""
     out = []
     for issue in scan_facts["issues"]:
-        out.append(make(
-            issue["id"], "ai-agents", issue["kind"], reach="none",
-            params=issue["params"], fix=issue["fix"], fixText=issue["fixText"], severity=issue["severity"],
-            owasp=issue["owasp"], docs=issue["docs"],
-            evidence=evidence(facts, [issue["path"]], issue["proof"]),
-        ))
+        out.append([issue["path"], issue["kind"], {
+            "id": issue["id"], "params": issue["params"], "fix": issue["fix"], "fixText": issue["fixText"],
+            "severity": issue["severity"], "owasp": issue["owasp"], "docs": issue["docs"],
+        }, list(issue["proof"])])
     base = scan_facts["baseline"]
     servers, skills = _drift_flags(scan_facts)
     for server in scan_facts["servers"]:
@@ -1173,40 +1183,67 @@ def findings(facts, make, evidence):
             continue
         old, new = base["mcp"][server["key"]][:12], server["hash"][:12]
         kind = "agent-mcp-drift"
-        out.append(make(
-            _finding_id(kind, server["path"], server["line"]), "ai-agents", kind, reach="none",
-            params={
+        out.append([server["path"], kind, {
+            "id": _finding_id(kind, server["path"], server["line"]),
+            "params": {
                 "server": server["name"], "path": server["path"], "line": server["line"],
                 "agent": server["agent"], "rule": "mcp-drift", "hash": new,
                 "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
             },
-            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
-            severity="Medium", owasp=list(RULE_TAGS["mcp-drift"][0]), docs=list(RULE_TAGS["mcp-drift"][1]),
-            evidence=evidence(facts, [server["path"]], [
-                f"{server['name']}: its command or settings differ from the version you accepted",
-                f"hash {old} -> {new}",
-            ]),
-        ))
+            "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
+            "severity": "Medium", "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
+        }, [
+            f"{server['name']}: its command or settings differ from the version you accepted",
+            f"hash {old} -> {new}",
+        ]])
     for skill in scan_facts["skills"]:
         if skill["key"] not in skills:
             continue
         old, new = base["skills"][skill["key"]][:12], skill["hash"][:12]
         kind = "agent-skill-drift"
-        out.append(make(
-            _finding_id(kind, skill["path"], None), "ai-agents", kind, reach="none",
-            params={
+        out.append([skill["path"], kind, {
+            "id": _finding_id(kind, skill["path"], None),
+            "params": {
                 "server": None, "path": skill["path"], "line": None, "agent": skill["agent"],
                 "rule": "skill-drift", "hash": new,
                 "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
             },
-            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
-            severity="Medium", owasp=list(RULE_TAGS["skill-drift"][0]), docs=list(RULE_TAGS["skill-drift"][1]),
-            evidence=evidence(facts, [skill["path"]], [
-                "this skill file differs from the version you accepted",
-                f"hash {old} -> {new}",
-            ]),
-        ))
+            "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
+            "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
+        }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
     return out
+
+
+def _limit(drafts):
+    """The drafts kept under the limits, and how many were left out."""
+    seen, more, last, kept = collections.Counter(), collections.Counter(), {}, []
+    left_out = 0
+    for path, kind, fields, proof in drafts:
+        key = (path, kind)
+        seen[key] += 1
+        if seen[key] > FINDINGS_PER_FILE:
+            more[key] += 1
+            left_out += 1
+        elif len(kept) >= AGENT_FINDINGS_MAX:
+            left_out += 1
+        else:
+            last[key] = len(kept)
+            kept.append([path, kind, fields, proof])
+    for key, count in more.items():
+        if key in last:
+            kept[last[key]][3].append(f"and {count} more like it in this file")
+    return kept, left_out
+
+
+def findings(facts, make, evidence):
+    """Finding records for the agent checks. make and evidence come from model.py."""
+    kept, _ = _limit(_drafts(facts["agents"]))
+    return [
+        make(fields["id"], "ai-agents", kind, reach="none",
+             **{name: value for name, value in fields.items() if name != "id"},
+             evidence=evidence(facts, [path], proof))
+        for path, kind, fields, proof in kept
+    ]
 
 
 def mcp_view(facts, finding_list):

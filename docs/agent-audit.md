@@ -124,6 +124,12 @@ ecosystem. The scan itself does not check these against any database. Ranges,
 
 - A file over 1 MiB, or a scan that hits its entry cap, marks the check as
   incomplete. While it is incomplete, existing agent snoozes are kept.
+- Each file lists at most 10 findings of one kind, and the 10th says how many
+  more the file has ("and 2990 more like it in this file"). The whole audit
+  lists at most 200 findings. A scan that leaves any out is incomplete. A
+  crafted file with a finding on every line would otherwise make `latest.json`
+  larger than the 4 MiB that `read-latest` accepts, and the bar and board
+  could not show any finding at all.
 - Symlinks into Omarchy's skill folder are not read, so their content is not
   checked for drift or injection.
 - Credential files are checked for permissions, not for plaintext tokens.

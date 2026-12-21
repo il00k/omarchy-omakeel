@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import agents, cli, collect, model
+from omakeel import agents, cli, collect, model, state
 from support import FakeRun, facts, listener
 
 NOW = 1_800_000_000
@@ -767,6 +767,29 @@ class PathSafetyTests(BoxTestCase):
         self.assertEqual([i for i in scan["issues"] if i["kind"] == "agent-plaintext-secret"], [])
         self.assertFalse(scan["complete"])
 
+    def test_a_file_with_a_finding_on_every_line_cannot_hide_the_scan(self):
+        # 3,000 lines of one hidden character made a 5.8 MiB latest.json, which
+        # read-latest refuses, so the bar and board showed no finding at all.
+        self.box.write(".agents/skills/x/SKILL.md", "\u202e\n" * 3_000, PRIVATE)
+        self.box.invoke("scan")
+        found = self.agent_findings(kind="agent-hidden-unicode")
+        self.assertEqual([f["params"]["line"] for f in found], list(range(1, agents.FINDINGS_PER_FILE + 1)))
+        self.assertEqual(found[-1]["evidence"]["proof"].splitlines()[-1], "and 2990 more like it in this file")
+        latest = os.path.join(self.box.state, "omakeel", "latest.json")
+        self.assertEqual(state.read_latest_bounded(latest)[0], "ok")
+        self.assertFalse(self.box.scan()["complete"])
+
+    def test_the_audit_lists_at_most_its_limit_of_findings(self):
+        for index in range(30):
+            self.box.write(f".agents/skills/s{index}/SKILL.md", "\u202e\n" * 12, PRIVATE)
+        self.box.invoke("scan")
+        self.assertEqual(len(self.agent_findings()), agents.AGENT_FINDINGS_MAX)
+        self.assertFalse(self.box.scan()["complete"])
+
+    def test_a_scan_under_the_limits_stays_complete(self):
+        self.box.write(".agents/skills/x/SKILL.md", "\u202e\n" * agents.FINDINGS_PER_FILE, PRIVATE)
+        self.assertTrue(self.box.scan()["complete"])
+
     def test_transcript_and_cache_folders_are_skipped(self):
         self.box.write(".claude/projects/abc/settings.json", f'{{"k": "{SECRET_ANT}"}}', PRIVATE)
         self.box.write(".claude/cache/settings.json", f'{{"k": "{SECRET_ANT}"}}', PRIVATE)
@@ -908,7 +931,9 @@ class DriftAndPinTests(BoxTestCase):
         started = time.perf_counter()
         self.box.invoke("scan")
         self.assertLess(time.perf_counter() - started, 5.0)
-        self.assertEqual(len(self.agent_findings(kind="agent-plaintext-secret")), 2_000)
+        secrets = self.agent_findings(kind="agent-plaintext-secret")
+        self.assertEqual(len(secrets), agents.FINDINGS_PER_FILE)
+        self.assertEqual(secrets[-1]["evidence"]["proof"].splitlines()[-1], "and 1990 more like it in this file")
         self.assertEqual({len(s["findings"]) for s in self.box.document()["mcp"]["servers"]}, {0})
 
     def test_after_pinning_the_changed_server_is_no_longer_flagged(self):
