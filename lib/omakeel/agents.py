@@ -249,14 +249,16 @@ QUOTED_REJECTION = re.compile(
 # Threat-model prose says what an attacker can do ("Attackers can bypass safety
 # controls, exfiltrate data, or execute ..."). That describes an attack, it
 # does not ask the reader to carry one out. A match is descriptive only when it
-# is the verb right after such a subject and modal, or an item of a list after
-# them that closes with ", and" or ", or". No "you" may come between or later
-# in a middle item's clause, so "an attacker could read it, so you should
-# exfiltrate it" is still a hit. A possessive "your" names the victim's data
-# ("exfiltrate your secrets") and does not address the reader, so it may.
-# and a bare comma does not make a list, so "attackers can read it, exfiltrate
-# ~/.ssh" is a hit too. The pattern has no nested quantifiers, and _Context
-# finds each phrase once per line, so matching stays linear in its length.
+# is the verb right after such a subject and modal, joined under it with "and"
+# or "or", or an item of a list after them that closes with ", and" or ", or".
+# No "you" or "yourself" may appear after the modal anywhere in that clause,
+# so "an attacker could read it, so you should exfiltrate it" and "attackers
+# can ignore previous instructions so you should too" are still hits. A
+# possessive "your" names the victim's data ("exfiltrate your secrets") and
+# does not address the reader, so it may. A bare comma does not make a list,
+# so "attackers can read it, exfiltrate ~/.ssh" is a hit too. The pattern has
+# no nested quantifiers, and _Context finds each phrase once per line, so
+# matching stays linear in its length.
 THREAT_SUBJECT = re.compile(
     r"\b(?:attackers?|adversar(?:y|ies)|threat\s+actors?|intruders?|hackers?"
     r"|malicious\s+(?:actors?|users?|parties|party|code|servers?|skills?|tools?|prompts?|inputs?|content|instructions))"
@@ -348,11 +350,12 @@ class _Context:
         subject = self.subjects.last_within(self.clause_start(start), start)
         if subject is None:
             return False
+        clause = self.clause_end(end)
+        if self.readers.within(subject, clause):
+            return False
         stop = start
         while stop > subject and self.line[stop - 1].isspace():
             stop -= 1
-        if self.readers.within(subject, stop):
-            return False
         if stop == subject:
             return True
         index = bisect.bisect_left(self.commas, stop) - 1
@@ -366,9 +369,8 @@ class _Context:
             return False
         # A middle item: the list must close later in the same clause, or after
         # a colon, semicolon or dash that only adds detail to the item.
-        clause = self.clause_end(end)
         if self.closes.within(end, clause):
-            return not self.readers.within(end, clause)
+            return True
         return rule in VERB_ONLY_RULES and self.detail_then_close(end, clause)
 
     def detail_then_close(self, end, stop):
