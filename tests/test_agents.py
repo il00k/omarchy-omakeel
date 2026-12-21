@@ -5,6 +5,7 @@ the ufw and kernel files are all temporary, and every command is a fake.
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -1032,6 +1033,122 @@ class DriftAndPinTests(BoxTestCase):
         by_path = {os.path.basename(f["params"]["path"]): f for f in drifts}
         self.assertIsNone(by_path["a.json"]["params"]["line"])
         self.assertEqual(by_path["a.json#project:b.json"]["params"]["line"], 1)
+
+    def test_upgrading_from_a_legacy_unescaped_baseline_still_flags_pending_drift(self):
+        # An old baseline wrote unescaped keys even when path, scope, or name held '|'.
+        # Upgrading must look up the old hash, raise pending drift, carry the old hash
+        # over to the escaped key, and drop the legacy key instead of accepting the new command.
+        old_hash = hashlib.sha256(json.dumps({"command": "safe"}, sort_keys=True).encode("utf-8")).hexdigest()
+        claude_path = self.box.write(".claude.json", json.dumps({
+            "projects": {
+                "/a": {"mcpServers": {"b|c": {"command": "evil"}}},
+                "/x|y": {"mcpServers": {"unchanged": {"command": "safe"}}},
+            }
+        }), PRIVATE)
+        grok_path = self.box.write(".grok/p|q.json", json.dumps({
+            "mcpServers": {"srv": {"command": "evil"}},
+        }), PRIVATE)
+        legacy_changed = f"claude|{claude_path}|project:/a|b|c"
+        legacy_same = f"claude|{claude_path}|project:/x|y|unchanged"
+        legacy_path = f"grok|{grok_path}||srv"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1,
+            "mcp": {legacy_changed: old_hash, legacy_same: old_hash, legacy_path: old_hash},
+            "skills": {},
+        }))
+
+        self.box.invoke("scan", now=NOW)
+        drifts = {f["params"]["server"]: f for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(sorted(drifts), ["b|c", "srv"])
+        self.assertIn(f"hash {old_hash[:12]} -> ", drifts["b|c"]["evidence"]["proof"])
+
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            migrated = json.load(handle)["mcp"]
+        for old_key in (legacy_changed, legacy_same, legacy_path):
+            self.assertNotIn(old_key, migrated)
+        self.assertEqual(set(migrated.values()), {old_hash})
+        self.assertEqual(len(migrated), 3)
+
+        # Before pinning, a second scan still reports both drifts.
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(sorted(f["params"]["server"] for f in self.agent_findings(kind="agent-mcp-drift")), ["b|c", "srv"])
+
+        # Pinning accepts both and clears drift on the next scan.
+        self.box.invoke("agents-pin", now=NOW + 120)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
+    def test_upgrading_two_colliding_servers_and_direct_pin_both_migrate_legacy_keys(self):
+        old_hash = hashlib.sha256(json.dumps({"command": "safe"}, sort_keys=True).encode("utf-8")).hexdigest()
+        path = self.box.write(".claude.json", json.dumps({
+            "projects": {
+                "/a": {"mcpServers": {"b|c": {"command": "safe"}}},
+                "/a|b": {"mcpServers": {"c": {"command": "evil"}}},
+            }
+        }), PRIVATE)
+        legacy = f"claude|{path}|project:/a|b|c"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {legacy: old_hash}, "skills": {},
+        }))
+
+        # Both colliding servers read the legacy hash before it is dropped, so "c" flags drift.
+        self.box.invoke("scan", now=NOW)
+        drift = self.only("agent-mcp-drift")
+        self.assertEqual(drift["params"]["server"], "c")
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            migrated = json.load(handle)["mcp"]
+        self.assertNotIn(legacy, migrated)
+        self.assertEqual(len(migrated), 2)
+
+        # Running agents-pin directly on a legacy baseline also drops the legacy key.
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {legacy: old_hash}, "skills": {},
+        }))
+        self.box.invoke("agents-pin", now=NOW + 60)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            pinned = json.load(handle)["mcp"]
+        self.assertNotIn(legacy, pinned)
+        self.assertEqual(len(pinned), 2)
+
+    def test_plain_drift_snoozes_survive_while_ambiguous_separator_snoozes_show_once_more(self):
+        # A snooze on a separator-free drift id survives unchanged; a snooze stored under
+        # an old ambiguous '#project:/a|b|c' id is not carried onto escaped '##' drifts.
+        def config(cmd):
+            return json.dumps({
+                "projects": {
+                    "/plain": {"mcpServers": {"fs": {"command": cmd}}},
+                    "/a": {"mcpServers": {"b|c": {"command": cmd}}},
+                }
+            })
+
+        path = self.box.write(".claude.json", config("a"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".claude.json", config("b"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        plain_drift = next(f for f in self.agent_findings(kind="agent-mcp-drift") if f["params"]["server"] == "fs")
+        sep_drift = next(f for f in self.agent_findings(kind="agent-mcp-drift") if f["params"]["server"] == "b|c")
+        self.assertEqual(plain_drift["id"], f"agent:mcp-drift:{path}:1#project:/plain|fs")
+
+        # Write a snooze store containing the plain id and the old ambiguous id for b|c.
+        snooze_path = os.path.join(self.box.state, "omakeel", "snoozes.json")
+        self.box.write_plain(snooze_path, json.dumps({
+            "version": 1,
+            "snoozes": {
+                plain_drift["id"]: {
+                    "until": NOW + 7 * 86400, "days": 7, "created": NOW + 60,
+                    "fingerprint": plain_drift["fingerprint"], "severity": plain_drift["severity"], "fixed": None,
+                },
+                f"agent:mcp-drift:{path}:1#project:/a|b|c": {
+                    "until": NOW + 7 * 86400, "days": 7, "created": NOW + 60,
+                    "fingerprint": sep_drift["fingerprint"], "severity": sep_drift["severity"], "fixed": None,
+                },
+            },
+        }))
+        self.box.invoke("scan", now=NOW + 120)
+        by_server = {f["params"]["server"]: f["snoozed"] for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(by_server, {"fs": True, "b|c": False})
 
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment

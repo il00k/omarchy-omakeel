@@ -746,16 +746,47 @@ def _baseline(raw):
     return {"version": 1, "mcp": table(raw.get("mcp")), "skills": table(raw.get("skills"))}
 
 
+def _legacy_server_key(server):
+    """The pre-escape baseline key format, used only to carry over stored hashes on upgrade."""
+    return f"{server['agent']}|{server['path']}|{server['scope']}|{server['name']}"
+
+
+def _stored_mcp_hash(mcp, server):
+    """The baseline hash for one server, falling back to its pre-escape key."""
+    key = server["key"]
+    if key in mcp:
+        return mcp[key]
+    legacy = _legacy_server_key(server)
+    if legacy != key and legacy in mcp:
+        return mcp[legacy]
+    return None
+
+
 def _merge(base, servers, skills, pin=False):
     """The baseline plus every current entry it does not know yet. A changed hash is kept.
 
     With pin, every current hash replaces the stored one: that is the user accepting a change.
+    A pre-escape key for a server containing '|' is migrated to the escaped key
+    while keeping its stored hash until the user pins it.
     """
-    mcp = dict(base["mcp"])
+    stored_mcp = base["mcp"]
+    mcp = dict(stored_mcp)
     skill_hashes = dict(base["skills"])
+    migrated = set()
     for server in servers:
-        if pin or server["key"] not in mcp:
-            mcp[server["key"]] = server["hash"]
+        key = server["key"]
+        legacy = _legacy_server_key(server)
+        if pin:
+            mcp[key] = server["hash"]
+            if legacy != key and legacy in stored_mcp:
+                migrated.add(legacy)
+        elif key not in mcp:
+            prior = stored_mcp.get(legacy) if legacy != key else None
+            mcp[key] = prior if prior is not None else server["hash"]
+            if prior is not None:
+                migrated.add(legacy)
+    for legacy in migrated:
+        mcp.pop(legacy, None)
     for skill in skills:
         if pin or skill["key"] not in skill_hashes:
             skill_hashes[skill["key"]] = skill["hash"]
@@ -764,10 +795,11 @@ def _merge(base, servers, skills, pin=False):
 
 def _drift_flags(scan):
     base = scan["baseline"]
-    servers = {
-        s["key"] for s in scan["servers"]
-        if s["key"] in base["mcp"] and base["mcp"][s["key"]] != s["hash"]
-    }
+    servers = {}
+    for server in scan["servers"]:
+        prior = _stored_mcp_hash(base["mcp"], server)
+        if prior is not None and prior != server["hash"]:
+            servers[server["key"]] = prior
     skills = {
         s["key"] for s in scan["skills"]
         if s["key"] in base["skills"] and base["skills"][s["key"]] != s["hash"]
@@ -1241,7 +1273,7 @@ def _drafts(scan_facts):
     for server in scan_facts["servers"]:
         if server["key"] not in servers:
             continue
-        old, new = base["mcp"][server["key"]][:12], server["hash"][:12]
+        old, new = servers[server["key"]][:12], server["hash"][:12]
         kind = "agent-mcp-drift"
         out.append([server["path"], kind, {
             "id": _drift_id(server),

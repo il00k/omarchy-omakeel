@@ -106,7 +106,9 @@ name, so servers that share one minified line each have their own drift to
 snooze or select. When a path, scope, or server name holds a separator
 character (`|` or `#`), baseline keys and drift ids switch to an escaped form
 so distinct entries never collide, while values without separators keep their
-existing ids.
+existing ids. Existing unescaped baseline entries for servers with `|` are
+carried over to the escaped key on the next scan or pin without losing pending
+drift.
 
 To accept the current state:
 
