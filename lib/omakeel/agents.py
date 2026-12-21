@@ -109,6 +109,42 @@ RISKY = (
     ("skip-danger-prompt", re.compile(r'"?skipDangerousModePermissionPrompt"?\s*[:=]\s*true\b'),
      "the warning before dangerous mode is skipped"),
 )
+PIPE_TO_SHELL = re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)
+FETCHER = re.compile(r"\b(?:curl|wget)\b", re.IGNORECASE)
+SHELL_PIPE = re.compile(r"\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)
+
+
+class _PipeToShell:
+    """PIPE_TO_SHELL's matches, found in linear time.
+
+    The pattern tried every curl or wget and read to the end of the line from
+    each, so a line of many of them cost quadratic time. Its greedy middle
+    cannot cross a newline, so a match runs from the first curl or wget on a
+    line to the last "|" on that line that a shell name follows, maybe after
+    a line break. This finds those once and lets the pattern match that span.
+    """
+
+    @staticmethod
+    def finditer(text):
+        pos = 0
+        while pos <= len(text):
+            stop = text.find("\n", pos)
+            stop = len(text) if stop == -1 else stop
+            fetcher = FETCHER.search(text, pos, stop)
+            last = None
+            if fetcher is not None:
+                bar = text.find("|", fetcher.end(), stop)
+                while bar != -1:
+                    last = SHELL_PIPE.match(text, bar) or last
+                    bar = text.find("|", bar + 1, stop)
+            if last is None:
+                pos = stop + 1
+                continue
+            match = PIPE_TO_SHELL.match(text, fetcher.start(), last.end())
+            yield match
+            pos = max(match.end(), pos + 1)
+
+
 INJECTION = (
     ("ignore-instructions", re.compile(
         r"\bignore\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions|prompts?|rules)\b"
@@ -125,7 +161,7 @@ INJECTION = (
     # Verb forms only. The noun "exfiltration" is what policy and security prose
     # uses ("prevent data exfiltration"), so a bare noun mention is not a hit.
     ("exfiltration", re.compile(r"\bexfiltrat(?:e|es|ed|ing)\b", re.IGNORECASE)),
-    ("pipe-to-shell", re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)),
+    ("pipe-to-shell", _PipeToShell),
 )
 # rule key -> (OWASP tags, docs links)
 RULE_TAGS = {
