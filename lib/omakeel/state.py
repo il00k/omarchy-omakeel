@@ -16,6 +16,7 @@ import contextlib
 import errno
 import fcntl
 import json
+import math
 import os
 import stat
 import tempfile
@@ -75,17 +76,33 @@ def read_json(path, default):
         return default
 
 
-def _config_int(text):
-    # json raises ValueError for the whole file on an integer over 4300 digits.
-    # No setting is that long, so only that one value is lost.
-    return int(text) if len(text) <= 20 else None
+def _finite_int(text):
+    # Python refuses an integer over 4300 digits, which would lose the whole file.
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _finite_float(text):
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def parse_json(text):
+    """The JSON in text, with null for each number that cannot be written back as standard JSON.
+
+    That is NaN, Infinity, a float such as 1e999, and an integer over
+    Python's digit limit. Raises ValueError or RecursionError on bad JSON.
+    """
+    return json.loads(text, parse_int=_finite_int, parse_float=_finite_float, parse_constant=lambda _: None)
 
 
 def read_config(path):
     """The config as written, {} if there is no file, or None if it cannot be read as a JSON object."""
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            raw = json.load(handle, parse_int=_config_int)
+            raw = parse_json(handle.read())
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, RecursionError):
@@ -132,13 +149,17 @@ def read_latest_bounded(path, limit=MAX_LATEST_BYTES):
         os.close(fd)
 
 
+def encode_json(data):
+    """The text write_json writes. json escapes everything outside ASCII, so its length is its size in bytes."""
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
 def write_json(path, data, limit=None):
     """Write JSON atomically: temp file in the same directory, then rename.
 
     With a limit, text over that many bytes is not written, and the file stays as it is.
     """
-    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
-    # json escapes everything outside ASCII, so one character is one byte.
+    text = encode_json(data)
     if limit is not None and len(text) > limit:
         return
     directory = os.path.dirname(path)

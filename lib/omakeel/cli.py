@@ -79,7 +79,7 @@ def _scan(paths, now, deps, if_missing=False):
             state.write_json(paths.agents_baseline, agent_facts["baseline_next"])
         with state.locked(paths.state_dir, state.PUBLISH_LOCK):
             # The board size may have changed since the scan read the config.
-            document = model.with_board_size(document, state.read_config(paths.config))
+            document = _fit_board_size(model.with_board_size(document, state.read_config(paths.config)))
             state.write_json(paths.latest, document)
         notify.kev_alerts(document, os.path.join(paths.state_dir, notify.STATE_FILE), now, config, deps.which, deps.run)
     return document
@@ -113,7 +113,7 @@ def _change_snooze(paths, now, finding_id, days):
             records[finding_id] = snooze.make(finding, days, now)
         refreshed, kept = model.refresh(document, records, now)
         state.write_json(paths.snoozes, snooze.dump_store(kept))
-        state.write_json(paths.latest, refreshed)
+        state.write_json(paths.latest, _fit_board_size(refreshed))
     return refreshed, EXIT_OK, ""
 
 
@@ -147,6 +147,17 @@ def _parse_assignments(assignments):
     return changes, None
 
 
+def _fit_board_size(document):
+    """The document, without its board size if only that puts it over what the board can read.
+
+    The size stays in config.json, and the board opens at the default size.
+    """
+    if len(state.encode_json(document)) <= state.MAX_LATEST_BYTES:
+        return document
+    bare = model.with_board_size(document, {})
+    return bare if len(state.encode_json(bare)) <= state.MAX_LATEST_BYTES else document
+
+
 def _publish_board_size(paths, config):
     """Copy the board size from config into latest.json, if there is a scan the board can read.
 
@@ -157,12 +168,12 @@ def _publish_board_size(paths, config):
     if status != "ok":
         return
     try:
-        document = json.loads(data)
+        document = state.parse_json(data)
     except (ValueError, RecursionError):
         return
     if not _valid_document(document):
         return
-    resized = model.with_board_size(document, config)
+    resized = _fit_board_size(model.with_board_size(document, config))
     if resized != document:
         state.write_json(paths.latest, resized, limit=state.MAX_LATEST_BYTES)
 
@@ -185,10 +196,9 @@ def _config_set(paths, assignments):
             # Dragging the board must never reset the switches in a broken file.
             return None, f"{paths.config} is not valid JSON, so the board size was not saved. Fix or remove the file."
         # A size leaves every other key as it was written.
-        current = {**(raw if size_only else model.normalize_config(raw)), **changes}
-        for key in model.BOARD_SIZE_KEYS:
-            if current.get(key) == 0:
-                del current[key]
+        merged = {**(raw if size_only else model.normalize_config(raw)), **changes}
+        current = {key: value for key, value in merged.items() if key not in model.BOARD_SIZE_KEYS}
+        current.update(model.board_size(merged))
         state.write_json(paths.config, current)
         current = model.normalize_config(current)
         _publish_board_size(paths, current)

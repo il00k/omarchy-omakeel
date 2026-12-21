@@ -14,7 +14,7 @@ import unittest
 import unittest.mock
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import cli, collect, state
+from omakeel import cli, collect, model, state
 from support import FakeRun, MISSING, fixture
 
 NOW = 1_800_000_000
@@ -589,6 +589,67 @@ class BoardSizeTests(CliTestCase):
                 self.assertEqual(self.stored()["board_width"], 1200)
                 self.assertEqual(state.read_latest_bounded(path)[0], "ok")
                 self.assertEqual(self.machine.document()["config"].get("board_width"), published)
+
+    def test_a_later_scan_or_snooze_leaves_out_a_size_that_alone_makes_latest_json_unreadable(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        paths = state.Paths(self.machine.env)
+
+        def scan(pad, now):
+            def padded(*args, evaluate=model.evaluate):
+                document, kept = evaluate(*args)
+                return dict(document, pad="x" * pad), kept
+            with unittest.mock.patch.object(model, "evaluate", padded):
+                self.machine.invoke("scan", now=now)
+            return os.path.getsize(paths.latest)
+
+        # The second scan has the drift of a first one, so its bare size is settled here.
+        scan(0, NOW)
+        bare = scan(0, NOW + 1)
+        self.set("board_width=1200", "board_height=800")
+        added = scan(0, NOW + 2) - bare
+        self.assertGreater(added, 0)
+        for spare, published in ((1, (None, None)), (added - 1, (None, None)), (added, (1200, 800))):
+            with self.subTest(spare=spare):
+                size = scan(state.MAX_LATEST_BYTES - bare - spare, NOW + 3)
+                self.assertLessEqual(size, state.MAX_LATEST_BYTES)
+                self.assertEqual(state.read_latest_bounded(paths.latest)[0], "ok")
+                self.assertEqual(self.size(self.machine.document()["config"]), published)
+                self.assertEqual(self.size(self.stored()), (1200, 800))
+
+        # The last scan fits exactly with the size, and a snooze makes the document longer.
+        self.machine.invoke("snooze", "firewall:ufw", "--days", "7", now=NOW + 4)
+        self.assertEqual(self.size(self.machine.document()["config"]), (None, None))
+        self.assertEqual(state.read_latest_bounded(paths.latest)[0], "ok")
+
+    def strict(self, path):
+        def refuse(token):
+            raise AssertionError(f"{token} is not JSON")
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle, parse_constant=refuse)
+
+    def test_a_number_json_cannot_hold_is_never_written_back(self):
+        for bad in ("1e999", "-1e999", "NaN", "Infinity", "-Infinity"):
+            with self.subTest(value=bad):
+                path = self.config_text('{"kernel": false, "board_height": ' + bad + ', "later": ' + bad + "}")
+                self.assertEqual(self.set("board_width=960")[0], 0)
+                self.assertEqual(self.strict(path), {"kernel": False, "board_width": 960, "later": None})
+
+    def test_a_number_json_cannot_hold_in_latest_json_is_not_written_back_either(self):
+        self.machine.invoke("scan", now=NOW)
+        path = state.Paths(self.machine.env).latest
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        self.machine.write(path, text.replace("{", '{"later": 1e999,', 1))
+        self.set("board_width=960")
+        document = self.strict(path)
+        self.assertEqual((document["later"], document["config"]["board_width"]), (None, 960))
+
+    def test_a_size_keeps_every_integer_python_can_read(self):
+        for digits in (21, 4300):
+            number = int("9" * digits)
+            self.config_text('{"later": ' + str(number) + "}")
+            self.set("board_width=960")
+            self.assertEqual(self.stored(), {"later": number, "board_width": 960})
 
     def test_a_latest_json_the_board_refuses_is_left_alone(self):
         self.machine.invoke("scan", now=NOW)
