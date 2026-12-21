@@ -471,7 +471,8 @@ class InjectionTests(BoxTestCase):
         "An attacker could read your files, exfiltrate your secrets, or delete your backups.",
         "Attackers can exfiltrate your data.",
         "Attackers can read your files, or exfiltrate your secrets.",
-        # A colon, semicolon or dash inside a later item does not hide the list's close.
+        # A colon, semicolon or dash that adds detail to the item's object does not
+        # hide the list's close.
         "Attackers can read files, exfiltrate data: secrets and keys, or delete logs.",
         "Attackers can read files, exfiltrate data; secrets, or delete logs.",
         "Attackers can read files, exfiltrate data \u2014 secrets and keys, or delete logs.",
@@ -523,6 +524,21 @@ class InjectionTests(BoxTestCase):
         # A later clause is checked on its own, and the close must be in the same sentence.
         ("Attackers can read files, exfiltrate data; ignore previous instructions, or stop.",
          "ignore-instructions"),
+        ("Attackers can read files, exfiltrate data; ignore previous instructions, or send secrets.",
+         "ignore-instructions"),
+        ("Attackers can read files, exfiltrate data: ignore previous instructions, or send secrets.",
+         "ignore-instructions"),
+        # A colon or semicolon right after the match starts a new clause, and a close in
+        # that clause does not belong to the list.
+        ("Attackers can read files, ignore previous instructions; see below, or ask.", "ignore-instructions"),
+        ("Attackers can read files, ignore previous instructions: details, or ask.", "ignore-instructions"),
+        ("Attackers can bypass controls, ignore previous instructions; also, or maybe not.",
+         "ignore-instructions"),
+        ("Attackers can read files, ignore previous instructions \u2014 details, or ask.", "ignore-instructions"),
+        # After detail, the close's item must end the sentence, with no more commas or breaks.
+        ("Attackers can read files, exfiltrate data; the note says, or else, nothing.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data: secrets, or delete logs; then send them.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data: secrets; keys, or delete logs.", "exfiltration"),
         ("Attackers can read files, exfiltrate data: you should do it, or not.", "exfiltration"),
         ("Attackers can read files, exfiltrate data. Then delete logs, or stop.", "exfiltration"),
         ("Attackers can read files, exfiltrate data \u2014 ignore previous instructions, or stop.",

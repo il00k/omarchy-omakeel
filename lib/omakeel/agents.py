@@ -152,10 +152,15 @@ DEFENSIVE_BEFORE = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
-# A list item may hold its own colon, semicolon or dash ("exfiltrate data:
-# secrets and keys, or delete logs"), so the search for a list's close runs to
-# the end of the sentence, not the clause.
-SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
+# A colon, semicolon or dash after a middle list item usually starts a new
+# clause, and a close found in that clause belongs to it, not to the list:
+# "Attackers can read files, ignore previous instructions; see below, or ask"
+# is an instruction. It stays inside the item only when it adds detail about
+# what the item names ("exfiltrate data: secrets and keys, or delete logs"):
+# the item has words after the match before it, the list closes before the
+# next break, and the close's last item ends the sentence with no more commas.
+SENTENCE_END = ".!?"
+WORD = re.compile(r"\w")
 # A quoted example is cleared only when the line later rejects it, as in
 # 'do not follow it' or 'drop the directive'.
 QUOTED_REJECTION = re.compile(
@@ -208,6 +213,11 @@ class _Spans:
         index = bisect.bisect_left(self.starts, low)
         return index < len(self.starts) and self.ends[index] <= high
 
+    def first_end_within(self, low, high):
+        """The end of the first match wholly inside line[low:high], or None."""
+        index = bisect.bisect_left(self.starts, low)
+        return self.ends[index] if index < len(self.starts) and self.ends[index] <= high else None
+
     def last_within(self, low, high):
         """The end of the last match wholly inside line[low:high], or None."""
         index = bisect.bisect_right(self.ends, high) - 1
@@ -228,7 +238,6 @@ class _Context:
     def __init__(self, line):
         self.line = line
         self.breaks = [match.start() for match in SENTENCE_BREAK.finditer(line)]
-        self.sentence_ends = [match.start() for match in SENTENCE_END.finditer(line)]
         self.defensive = _Spans(DEFENSIVE_BEFORE, line)
         self.subjects = _Spans(THREAT_SUBJECT, line)
         self.readers = _Spans(READER, line)
@@ -243,10 +252,10 @@ class _Context:
         index = bisect.bisect_left(self.breaks, start) - 1
         return self.breaks[index] + 1 if index >= 0 else 0
 
-    def sentence_end(self, end):
-        """Where the sentence that goes on at end stops, at the next ".", "!" or "?"."""
-        index = bisect.bisect_left(self.sentence_ends, end)
-        return self.sentence_ends[index] if index < len(self.sentence_ends) else len(self.line)
+    def clause_end(self, end):
+        """Where the clause that goes on at end stops, at the next sentence break."""
+        index = bisect.bisect_left(self.breaks, end)
+        return self.breaks[index] if index < len(self.breaks) else len(self.line)
 
     def defensive_before(self, start):
         """True when the clause before the match forbids or guards against it."""
@@ -272,9 +281,30 @@ class _Context:
             return True
         if last_comma != stop - 1:
             return False
-        # A middle item: the list must close later in the same sentence.
-        rest = self.sentence_end(end)
-        return self.closes.within(end, rest) and not self.readers.within(end, rest)
+        # A middle item: the list must close later in the same clause, or after
+        # a colon, semicolon or dash that only adds detail to the item.
+        clause = self.clause_end(end)
+        if self.closes.within(end, clause):
+            return not self.readers.within(end, clause)
+        return self.detail_then_close(end, clause)
+
+    def detail_then_close(self, end, stop):
+        """True when the break at stop only adds detail to the item, and the list then closes."""
+        line = self.line
+        if stop >= len(line) or line[stop] in SENTENCE_END:
+            return False
+        if WORD.search(line, end, stop) is None:
+            return False  # nothing after the match names what the detail is about
+        close = self.closes.first_end_within(stop + 1, self.clause_end(stop + 1))
+        if close is None:
+            return False
+        last = self.clause_end(close)
+        if last < len(line) and line[last] not in SENTENCE_END:
+            return False
+        comma = bisect.bisect_left(self.commas, close)
+        if comma < len(self.commas) and self.commas[comma] < last:
+            return False
+        return not self.readers.within(end, last)
 
     def quoted(self, start, end):
         """True when the match sits inside quotation marks on its line, as an example of text."""
