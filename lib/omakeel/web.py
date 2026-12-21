@@ -41,8 +41,13 @@ class NotFound(ValueError):
 def check_url(url, hosts=None):
     """Raise ValueError unless url is https on one of hosts and port 443, with no userinfo.
 
-    hosts defaults to ALLOWED_HOSTS, the intelligence hosts.
+    hosts defaults to ALLOWED_HOSTS, the intelligence hosts. A single string
+    is refused with TypeError: "in" would then match any part of it, so
+    "www.cisa.gov" would let "cisa.gov" through.
     """
+    allowed = ALLOWED_HOSTS if hosts is None else hosts
+    if isinstance(allowed, (str, bytes)):
+        raise TypeError("hosts must be a collection of host names, not one string")
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
@@ -52,7 +57,7 @@ def check_url(url, hosts=None):
         raise ValueError("only https URLs are allowed")
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise ValueError("URL must not carry a user name or password")
-    if (parts.hostname or "").lower() not in (ALLOWED_HOSTS if hosts is None else hosts):
+    if (parts.hostname or "").lower() not in allowed:
         raise ValueError("host is not on the OmaKeel allowlist")
     if port is not None and port != HTTPS_PORT:
         raise ValueError("only port 443 is allowed")

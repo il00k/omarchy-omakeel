@@ -139,6 +139,15 @@ class CheckUrlTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=url):
                 web.check_url(url, hosts)
 
+    def test_a_host_list_given_as_one_string_is_refused(self):
+        # "in" on a string matches any part of it, so "www.cisa.gov" would
+        # have let https://cisa.gov/ through.
+        for hosts in ("www.cisa.gov", b"www.cisa.gov"):
+            with self.assertRaises(TypeError):
+                web.check_url("https://cisa.gov/", hosts)
+            with self.assertRaises(TypeError):
+                web.request_text("https://www.cisa.gov/", hosts=hosts)
+
     def test_an_allowlisted_host_is_reachable_only_on_port_443(self):
         for url in ("https://api.osv.dev/v1/query", "https://api.osv.dev:443/v1/query",
                     "https://vulnerability.circl.lu:443/api/cve/CVE-2024-3094", "https://api.osv.dev:/v1/query"):
