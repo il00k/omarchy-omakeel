@@ -731,22 +731,28 @@ Item {
           property real startY: 0
           property real startWidth: 0
           property real startHeight: 0
+          property bool dragging: false
+          // Map to the overlay's content item: the overlay is a window, which
+          // mapToItem rejects, and the grip itself moves as the card grows.
           onPressed: function(mouse) {
-            var p = mapToItem(overlay, mouse.x, mouse.y)
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
+            dragging = true
             startX = p.x
             startY = p.y
             startWidth = card.width
             startHeight = card.height
           }
           onPositionChanged: function(mouse) {
-            if (!pressed) return
-            var p = mapToItem(overlay, mouse.x, mouse.y)
+            if (!pressed || !dragging) return
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
             root.expanded = false
             root.drawnWidth = root.clampWidth(startWidth + 2 * (p.x - startX))
             root.drawnHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
           }
           onDoubleClicked: {
-            // Double-click the grip to go back to the default size.
+            // Double-click the grip to go back to the default size. The button
+            // is still down here, so end the drag or a small move undoes it.
+            dragging = false
             root.expanded = false
             root.drawnWidth = 0
             root.drawnHeight = 0
