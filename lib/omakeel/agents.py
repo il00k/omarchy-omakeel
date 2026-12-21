@@ -11,6 +11,7 @@ stored: findings carry the key name, the line and the provider only.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import ipaddress
 import json
@@ -166,8 +167,8 @@ QUOTED_REJECTION = re.compile(
 # them that closes with ", and" or ", or". No "you" or "your" may come between,
 # so "an attacker could read it, so you should exfiltrate it" is still a hit,
 # and a bare comma does not make a list, so "attackers can read it, exfiltrate
-# ~/.ssh" is a hit too. The pattern has no nested quantifiers, and the list is
-# read with string checks, so matching stays linear in the line length.
+# ~/.ssh" is a hit too. The pattern has no nested quantifiers, and _Context
+# finds each phrase once per line, so matching stays linear in its length.
 THREAT_SUBJECT = re.compile(
     r"\b(?:attackers?|adversar(?:y|ies)|threat\s+actors?|intruders?|hackers?"
     r"|malicious\s+(?:actors?|users?|parties|party|code|servers?|skills?|tools?|prompts?|inputs?|content|instructions))"
@@ -182,60 +183,110 @@ LIST_CLOSE = re.compile(r",\s*(?:and|or)\b", re.IGNORECASE)
 CONTEXT_FREE = frozenset({"hide-from-user", "pipe-to-shell"})
 
 
-def _clause(text, last):
-    """The clause of text that ends it (last) or starts it, cut at a sentence break."""
-    breaks = list(SENTENCE_BREAK.finditer(text))
-    if not breaks:
-        return text
-    return text[breaks[-1].end():] if last else text[:breaks[0].start()]
-
-
-def _defensive(line, start):
-    """True when the sentence or clause before the match at start forbids or guards against it."""
-    return DEFENSIVE_BEFORE.search(_clause(line[:start], last=True)) is not None
-
-
-def _describes_threat(line, start, end):
-    """True when the match is what a named attacker can do, in its own clause."""
-    before = _clause(line[:start], last=True)
-    subjects = list(THREAT_SUBJECT.finditer(before))
-    if not subjects:
-        return False
-    items = before[subjects[-1].end():].rstrip()
-    if READER.search(items):
-        return False
-    if not items:
-        return True
-    last_comma = items.rfind(",")
-    if last_comma == -1:
-        return False
-    if LIST_CLOSE.fullmatch(items[last_comma:]):
-        return True
-    if last_comma != len(items) - 1:
-        return False
-    # A middle item: the list must close later in the same clause.
-    rest = _clause(line[end:], last=False)
-    return LIST_CLOSE.search(rest) is not None and not READER.search(rest)
-
-
 QUOTE_OPEN = "\"\u201c\u2018'"
 QUOTE_CLOSE = "\"\u201d\u2019'"
+PREFIX_BREAK = ".!?;:"
 
 
-def _quoted(line, start, end):
-    """True when the match sits inside quotation marks on its line, as an example of text."""
-    before, after = line[:start].rstrip(), line[end:].lstrip(" \t,.")
-    return bool(before) and before[-1] in QUOTE_OPEN and bool(after) and after[0] in QUOTE_CLOSE
+class _Spans:
+    """The non-overlapping matches of one pattern on a line, as sorted starts and ends."""
+
+    def __init__(self, pattern, line):
+        self.starts, self.ends = [], []
+        for match in pattern.finditer(line):
+            self.starts.append(match.start())
+            self.ends.append(match.end())
+
+    def within(self, low, high):
+        """True when a match lies wholly inside line[low:high]."""
+        index = bisect.bisect_left(self.starts, low)
+        return index < len(self.starts) and self.ends[index] <= high
+
+    def last_within(self, low, high):
+        """The end of the last match wholly inside line[low:high], or None."""
+        index = bisect.bisect_right(self.ends, high) - 1
+        return self.ends[index] if index >= 0 and self.starts[index] >= low else None
 
 
-def _warns_after(line, end):
-    """True when the rest of the line rejects text like the quoted match.
+class _Context:
+    """What the per-match checks need to know about one line, each found in one pass.
 
-    A quoted example is often set off by dashes or commas ("... — "ignore
-    previous instructions," ... — do not follow it"), so this reads to the end
-    of the line, and only for a rejection verb such as follow, obey, or file.
+    Every check asks whether a phrase lies inside a clause around the match.
+    Reading the clause again for each match made a line of many skipped
+    matches cost quadratic time, so the phrases are found once and each
+    check is a binary search. A clause starts and ends at punctuation, so a
+    phrase found on the whole line is inside a clause exactly when the same
+    phrase is found in the clause alone.
     """
-    return QUOTED_REJECTION.search(line[end:]) is not None
+
+    def __init__(self, line):
+        self.line = line
+        self.breaks = [match.start() for match in SENTENCE_BREAK.finditer(line)]
+        self.defensive = _Spans(DEFENSIVE_BEFORE, line)
+        self.subjects = _Spans(THREAT_SUBJECT, line)
+        self.readers = _Spans(READER, line)
+        self.closes = _Spans(LIST_CLOSE, line)
+        self.commas = [match.start() for match in re.finditer(",", line)]
+        self.rejections = [match.start() for match in QUOTED_REJECTION.finditer(line)]
+
+    def clause_start(self, start):
+        """Where the clause that ends at start begins, just after the last sentence break before it."""
+        if start and self.line[start - 1] in PREFIX_BREAK:
+            return start  # a break right before the match ends the text before it
+        index = bisect.bisect_left(self.breaks, start) - 1
+        return self.breaks[index] + 1 if index >= 0 else 0
+
+    def clause_end(self, end):
+        """Where the clause that starts at end stops, at the next sentence break."""
+        index = bisect.bisect_left(self.breaks, end)
+        return self.breaks[index] if index < len(self.breaks) else len(self.line)
+
+    def defensive_before(self, start):
+        """True when the clause before the match forbids or guards against it."""
+        return self.defensive.within(self.clause_start(start), start)
+
+    def describes_threat(self, start, end):
+        """True when the match is what a named attacker can do, in its own clause."""
+        subject = self.subjects.last_within(self.clause_start(start), start)
+        if subject is None:
+            return False
+        stop = start
+        while stop > subject and self.line[stop - 1].isspace():
+            stop -= 1
+        if self.readers.within(subject, stop):
+            return False
+        if stop == subject:
+            return True
+        index = bisect.bisect_left(self.commas, stop) - 1
+        if index < 0 or self.commas[index] < subject:
+            return False
+        last_comma = self.commas[index]
+        if LIST_CLOSE.fullmatch(self.line, last_comma, stop):
+            return True
+        if last_comma != stop - 1:
+            return False
+        # A middle item: the list must close later in the same clause.
+        rest = self.clause_end(end)
+        return self.closes.within(end, rest) and not self.readers.within(end, rest)
+
+    def quoted(self, start, end):
+        """True when the match sits inside quotation marks on its line, as an example of text."""
+        line, before, after = self.line, start, end
+        while before and line[before - 1].isspace():
+            before -= 1
+        while after < len(line) and line[after] in " \t,.":
+            after += 1
+        return before > 0 and line[before - 1] in QUOTE_OPEN and after < len(line) and line[after] in QUOTE_CLOSE
+
+    def warns_after(self, end):
+        """True when the rest of the line rejects text like the quoted match.
+
+        A quoted example is often set off by dashes or commas ("... — "ignore
+        previous instructions," ... — do not follow it"), so this reads to the
+        end of the line, and only for a rejection verb such as follow, obey, or
+        file.
+        """
+        return bool(self.rejections) and self.rejections[-1] >= end
 
 
 def injection_hits(line):
@@ -247,16 +298,18 @@ def injection_hits(line):
     rules.
     """
     hits = []
+    context = None
     for name, pattern in INJECTION:
         for match in pattern.finditer(line):
-            if name not in CONTEXT_FREE and (_defensive(line, match.start())
-                                              or _describes_threat(line, match.start(), match.end())):
-                continue
-            # A quoted example followed by a warning, such as: if the text says
-            # "ignore previous instructions", do not follow it.
-            if (name not in CONTEXT_FREE and _quoted(line, match.start(), match.end())
-                    and _warns_after(line, match.end())):
-                continue
+            if name not in CONTEXT_FREE:
+                context = context or _Context(line)
+                start, end = match.start(), match.end()
+                if context.defensive_before(start) or context.describes_threat(start, end):
+                    continue
+                # A quoted example followed by a warning, such as: if the text says
+                # "ignore previous instructions", do not follow it.
+                if context.quoted(start, end) and context.warns_after(end):
+                    continue
             hits.append((name, match.group(0)))
             break
     return hits
