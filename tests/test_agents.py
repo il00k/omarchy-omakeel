@@ -808,6 +808,51 @@ class DriftAndPinTests(BoxTestCase):
         self.assertTrue(server["drift"])
         self.assertIn(finding["id"], server["findings"])
 
+    def drift_lines(self, path, before, after):
+        self.box.write(path, before, PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(path, after, PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        return sorted((f["params"]["server"], f["params"]["line"]) for f in self.agent_findings(kind="agent-mcp-drift"))
+
+    def test_a_drift_names_the_line_of_the_server_s_own_key(self):
+        # "notes" is a suffix of "xnotes", which comes first; the old lookup put
+        # notes on xnotes's line.
+        def config(command):
+            return json.dumps({"mcpServers": {"xnotes": {"command": "a"}, "notes": {"command": command}}}, indent=2)
+        self.assertEqual(self.drift_lines(".cursor/mcp.json", config("b"), config("c")), [("notes", 6)])
+
+    def test_a_drift_names_the_line_of_a_toml_server_header(self):
+        def config(command):
+            return f'model = "x"\n\n[mcp_servers.docs]\ncommand = "{command}"\n'
+        self.assertEqual(self.drift_lines(".codex/config.toml", config("a"), config("b")), [("docs", 3)])
+
+    def test_the_same_server_name_twice_on_one_minified_line_gets_that_line(self):
+        def config(command):
+            return json.dumps({"mcpServers": {"fs": {"command": "a"}},
+                               "projects": {"/p": {"mcpServers": {"fs": {"command": command}}}}})
+        self.assertEqual(self.drift_lines(".claude.json", config("b"), config("c")), [("fs", 1)])
+
+    def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
+        # A lazy header name re-read the spaces after it at every step. A comment
+        # keeps the file valid TOML; the line index reads it all the same.
+        header = "# [mcp_servers.a" + " " * 200_000 + "x\n"
+        def config(command):
+            return header + f'[mcp_servers.docs]\ncommand = "{command}"\n'
+        started = time.perf_counter()
+        self.assertEqual(self.drift_lines(".codex/config.toml", config("a"), config("b")), [("docs", 2)])
+        self.assertLess(time.perf_counter() - started, 2.0)
+
+    def test_a_config_with_many_servers_is_read_in_linear_time(self):
+        # Each server was looked up with its own pattern over the whole file,
+        # so 4,000 servers on one line took 22 seconds.
+        servers = {f"s{i}": {"command": "node", "args": ["x.js"]} for i in range(4_000)}
+        self.box.write(".cursor/mcp.json", json.dumps({"mcpServers": servers}, separators=(",", ":")), PRIVATE)
+        started = time.perf_counter()
+        self.box.invoke("scan")
+        self.assertLess(time.perf_counter() - started, 5.0)
+        self.assertEqual(len(self.box.document()["mcp"]["servers"]), 4_000)
+
     def test_after_pinning_the_changed_server_is_no_longer_flagged(self):
         self.box.write(".cursor/mcp.json", self.config("notes-server"), PRIVATE)
         self.box.invoke("scan", now=NOW)

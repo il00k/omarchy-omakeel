@@ -620,14 +620,40 @@ def _key_on_line(line):
     return _clean(match.group(1), 80) if match else None
 
 
-def _locate(lines, name, index):
-    """The line of the index-th server entry called name, or None."""
-    pattern = re.compile(
-        rf'["\']?{re.escape(name)}["\']?\s*[:=]\s*\{{'
-        rf'|\[\s*(?:mcp_servers|mcp)\.\s*"?{re.escape(name)}"?\s*\]'
-    )
-    hits = [number for number, line in enumerate(lines, 1) if pattern.search(line)]
-    return hits[index] if index < len(hits) else None
+# A key that opens a table, as a server entry does: "name": {, 'name' = {,
+# name = {, or a TOML [mcp_servers.name] or [mcp_servers."name"] header. Each
+# alternative reads a key once, with no two ways to split the same text, so a
+# whole config is indexed in linear time.
+TABLE_KEY = re.compile(
+    r'"((?:[^"\\\n]|\\.)*)"\s*[:=]\s*\{'
+    r"|'([^'\n]*)'\s*[:=]\s*\{"
+    r"|(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]+)\s*[:=]\s*\{"
+    r'|\[\s*(?:mcp_servers|mcp)\.\s*(?:"([^"\n]*)"|([^"\[\]\s]+))\s*\]'
+)
+
+
+def _table_lines(lines):
+    """The line number of each time a key opens a table, in order.
+
+    Looking each server up with its own pattern read the whole file once per
+    server, which cost quadratic time on a config with many servers. The key
+    must be the whole key, so a server named "a1" is not placed on "xa1": {,
+    and each time counts, so two servers of the same name on one minified
+    line both get that line.
+    """
+    found = {}
+    for number, line in enumerate(lines, 1):
+        for match in TABLE_KEY.finditer(line):
+            quoted, *others = match.groups()
+            if quoted is None:
+                key = next(value for value in others if value is not None)
+            else:
+                try:
+                    key = json.loads(f'"{quoted}"')
+                except ValueError:
+                    key = quoted
+            found.setdefault(key, []).append(number)
+    return found
 
 
 def _server_entries(doc):
@@ -1016,16 +1042,18 @@ class _Scan:
 
     def _servers(self, doc, path, agent, lines):
         occurrences = {}
+        tables = _table_lines(lines)
         for scope, name, entry in _server_entries(doc):
             index = occurrences.get(name, 0)
             occurrences[name] = index + 1
             digest = hashlib.sha256(json.dumps(entry, sort_keys=True, default=str).encode("utf-8")).hexdigest()
             shown = _clean(name, 120)
+            numbers = tables.get(name, ())
             self.servers.append({
                 "key": f"{agent}|{path}|{_clean(scope, 200)}|{shown}",
                 "agent": agent,
                 "path": path,
-                "line": _locate(lines, name, index),
+                "line": numbers[index] if index < len(numbers) else None,
                 "name": shown,
                 "command": _command_label(entry),
                 "hash": digest,

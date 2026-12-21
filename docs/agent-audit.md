@@ -97,6 +97,12 @@ drift, and it stays drift until you accept it. New servers and skills are added
 to the baseline without a finding, and a removed entry keeps its old hash, so
 removing and re-adding a server with a new command is still flagged.
 
+A drift finding names the line where the server's own key opens its entry:
+`"name": {` in JSON, `name = {` or `[mcp_servers.name]` in TOML. A longer key
+that ends with the same name, such as `"xnotes"` for `notes`, does not count.
+Each config is read once to find these lines, so a config with thousands of
+servers does not slow the scan.
+
 To accept the current state:
 
 ```bash
