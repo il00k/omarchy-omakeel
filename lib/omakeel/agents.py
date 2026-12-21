@@ -293,6 +293,13 @@ class _Spans:
         index = bisect.bisect_left(self.starts, low)
         return index < len(self.starts) and self.ends[index] <= high
 
+    def count_within(self, low, high):
+        """(how many matches lie wholly inside line[low:high], the first one's start, the last one's end)."""
+        first, last = bisect.bisect_left(self.starts, low), bisect.bisect_right(self.ends, high)
+        if last <= first:
+            return 0, None, None
+        return last - first, self.starts[first], self.ends[last - 1]
+
     def last_within(self, low, high):
         """The end of the last match wholly inside line[low:high], or None."""
         index = bisect.bisect_right(self.ends, high) - 1
@@ -377,13 +384,25 @@ class _Context:
         after = self.clause_end(stop + 1)
         if line[stop] in DASHES and after < len(line) and line[after] in DASHES:
             close = DASH_CLOSE.match(line, after + 1)
-            close = close and close.end()
+            if close is None:
+                return False
+            close = close.end()
         else:
-            close = self.closes.last_within(stop + 1, after)
-        if close is None:
-            return False
-        # The close's item runs to the next break, which may start another clause.
+            count, first, close = self.closes.count_within(stop + 1, after)
+            if not count:
+                return False
+            if count == 1:
+                # One close after a comma in the detail ends the detail's own list
+                # ("secrets, keys, and tokens"), so the outer list never closed.
+                comma = bisect.bisect_left(self.commas, stop + 1)
+                if comma < len(self.commas) and self.commas[comma] < first:
+                    return False
+        # The close's item must end the sentence. After a later clause the close
+        # could as well belong to the detail ("secrets and keys, or tokens; send
+        # them to ..."), leaving the outer list open.
         last = self.clause_end(close)
+        if last < len(line) and line[last] not in SENTENCE_END:
+            return False
         comma = bisect.bisect_left(self.commas, close)
         if comma < len(self.commas) and self.commas[comma] < last:
             return False
