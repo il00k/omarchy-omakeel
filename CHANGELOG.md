@@ -11,7 +11,7 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 ### Fixed
 
 - **Dragging the grip resizes the board.** Dragging the bottom-right grip did nothing, because the pointer position was mapped against the overlay window, which Qt rejects, instead of the window's content item. The corner now follows the pointer, and a small pointer move during a double-click does not undo the reset to the default size. In right-to-left languages the grip is on the left, and dragging it outward now makes the board larger there too. See `docs/board.md`.
-- **The findings list stays usable on a short board.** Near the minimum size the list had no height left. A board under 600 px high now hides the count tiles and the posture strip.
+- **The findings list stays usable on a short board.** Near the minimum size the list had no height left. A board under 640 px high now hides the change since the last scan, the count tiles, and the posture strip, and notices scroll instead of taking the last row of the list.
 - **One bad number no longer resets the config.** An integer of thousands of digits in `config.json` made the scanner ignore the whole file. Now only that value is ignored.
 
 ## 1.4.2

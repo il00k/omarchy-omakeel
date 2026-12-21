@@ -143,10 +143,13 @@ Item {
     ? Math.max(compactHeight, overlay.height - sizeMargin * 2)
     : clampHeight(boardSize.height > 0 ? boardSize.height : compactHeight)
 
-  // On a short card the count tiles and the posture strip would leave the
-  // findings list no height at all, so they give way to it. The filter tabs
-  // still show the counts, and a bad posture is a finding in the list.
-  readonly property bool shortCard: cardHeight < Style.space(600)
+  // On a short card the drift line, the count tiles and the posture strip
+  // would leave the findings list no height at all, so they give way to it.
+  // The filter tabs still show the counts, and a bad posture is a finding in
+  // the list.
+  readonly property bool shortCard: cardHeight < Style.space(640)
+
+  readonly property int findingRowHeight: Style.space(54)
 
   // The reader's exit normally shows the card. This is for a reader that never
   // exits, so it waits longer than a read takes on a busy machine.
@@ -858,6 +861,7 @@ Item {
         }
 
         Column {
+          id: boardColumn
           anchors.fill: parent
           anchors.topMargin: card.contentTopInset
           anchors.rightMargin: card.contentRightInset
@@ -887,7 +891,7 @@ Item {
               }
               Caption {
                 width: parent.width
-                visible: text !== ""
+                visible: text !== "" && !root.shortCard
                 text: root.summary && root.summary.drift ? Model.driftLine(root.summary.drift, strings.t) : ""
               }
             }
@@ -1056,39 +1060,66 @@ Item {
               text: Model.loadNotice(root.load) !== "" ? strings.t(Model.loadNotice(root.load)) : ""
             }
           }
-          Rectangle {
+          // Notices: a failed scan, no scan yet, and snoozes that ended. They
+          // take the room that is left once the tab below keeps enough for one
+          // finding, and scroll past that.
+          Flickable {
+            id: notices
+            readonly property real tabRoom: root.view === "findings" ? findingList.y + root.findingRowHeight : Style.space(160)
+            readonly property real room: boardColumn.height - notices.y - tabsRule.height - viewTabs.height
+              - boardColumn.spacing * 3 - notices.tabRoom
             width: parent.width
-            visible: root.scanFailed
-            height: scanFailedText.implicitHeight + Style.space(12)
-            radius: root.cornerRadius
-            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-            border.color: Commons.Color.urgent
-            border.width: Math.max(1, Style.space(1))
+            // At least 1: a Column does not place an item with no height, and then
+            // y, which room is measured from, would stay wrong.
+            height: Math.max(1, Math.min(noticeColumn.implicitHeight, notices.room))
+            visible: noticeColumn.implicitHeight > 0
+            clip: true
+            contentWidth: width
+            contentHeight: noticeColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
 
-            Label {
-              id: scanFailedText
-              x: Style.space(8)
-              y: Style.space(6)
-              width: parent.width - Style.space(16)
-              text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+            Column {
+              id: noticeColumn
+              width: notices.width
+              spacing: boardColumn.spacing
+
+              Rectangle {
+                width: parent.width
+                visible: root.scanFailed
+                height: scanFailedText.implicitHeight + Style.space(12)
+                radius: root.cornerRadius
+                color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
+                border.color: Commons.Color.urgent
+                border.width: Math.max(1, Style.space(1))
+
+                Label {
+                  id: scanFailedText
+                  x: Style.space(8)
+                  y: Style.space(6)
+                  width: parent.width - Style.space(16)
+                  text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+                }
+              }
+              Caption {
+                width: parent.width
+                visible: root.surface === "none"
+                text: strings.t("never")
+              }
+
+              Repeater {
+                model: root.summary ? root.summary.woke : []
+                delegate: Caption {
+                  required property var modelData
+                  width: parent.width
+                  text: Model.wakeText(modelData, strings.t)
+                }
+              }
             }
           }
-          Caption {
-            width: parent.width
-            visible: root.surface === "none"
-            text: strings.t("never")
-          }
-
-          Repeater {
-            model: root.summary ? root.summary.woke : []
-            delegate: Caption {
-              required property var modelData
-              width: parent.width
-              text: Model.wakeText(modelData, strings.t)
-            }
-          }
 
           Rectangle {
+            id: tabsRule
             width: parent.width
             height: 1
             color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
@@ -1183,7 +1214,7 @@ Item {
                   readonly property string subtitle: Model.rowSubtitle(row.modelData, strings.t)
                   readonly property bool current: index === root.selectedIndex
                   width: ListView.view.width
-                  height: Style.space(54)
+                  height: root.findingRowHeight
                   radius: root.cornerRadius
                   color: current
                     ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
