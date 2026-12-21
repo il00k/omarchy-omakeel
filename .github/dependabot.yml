@@ -1,0 +1,29 @@
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Wait 7 days after a release, so a bad or hijacked one can be pulled first.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - github_actions
+    # Other major updates match no group, so each one gets its own PR.
+    groups:
+      github-actions-non-major:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      # Dependabot tracks init and analyze as separate dependencies. They must
+      # stay on the same SHA, so their major updates share one PR too.
+      codeql-action-major:
+        patterns:
+          - "github/codeql-action/*"
+        update-types:
+          - major
