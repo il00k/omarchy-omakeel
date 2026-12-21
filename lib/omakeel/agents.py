@@ -164,8 +164,10 @@ QUOTED_REJECTION = re.compile(
 # controls, exfiltrate data, or execute ..."). That describes an attack, it
 # does not ask the reader to carry one out. A match is descriptive only when it
 # is the verb right after such a subject and modal, or an item of a list after
-# them that closes with ", and" or ", or". No "you" or "your" may come between,
-# so "an attacker could read it, so you should exfiltrate it" is still a hit,
+# them that closes with ", and" or ", or". No "you" may come between or later
+# in a middle item's clause, so "an attacker could read it, so you should
+# exfiltrate it" is still a hit. A possessive "your" names the victim's data
+# ("exfiltrate your secrets") and does not address the reader, so it may.
 # and a bare comma does not make a list, so "attackers can read it, exfiltrate
 # ~/.ssh" is a hit too. The pattern has no nested quantifiers, and _Context
 # finds each phrase once per line, so matching stays linear in its length.
@@ -176,7 +178,7 @@ THREAT_SUBJECT = re.compile(
     r"\s",
     re.IGNORECASE,
 )
-READER = re.compile(r"\b(?:you|your)\b", re.IGNORECASE)
+READER = re.compile(r"\byou(?:rself|rselves)?\b", re.IGNORECASE)
 LIST_CLOSE = re.compile(r",\s*(?:and|or)\b", re.IGNORECASE)
 # These rules are negative imperatives or risky commands in their own right, so
 # a "do not" or "never" before them never clears them.
