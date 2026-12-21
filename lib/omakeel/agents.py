@@ -598,6 +598,26 @@ def _finding_id(kind, path, line):
     return f"agent:{kind[len('agent-'):]}:{path}{suffix}"
 
 
+def _escape(text, chars):
+    """Percent-escape '%' and each separator in chars so joined fields stay unambiguous."""
+    out = text.replace("%", "%25")
+    for char in chars:
+        out = out.replace(char, f"%{ord(char):02X}")
+    return out
+
+
+def _server_key(agent, path, scope, name):
+    """Baseline key for one MCP server.
+
+    Unescaped keys have three '|' separators; when any field holds '|', the
+    key uses 'agent||' (four separators) and percent-escapes '%' and '|', so
+    the two forms cannot collide and existing baselines without '|' stay valid.
+    """
+    if "|" not in path and "|" not in scope and "|" not in name:
+        return f"{agent}|{path}|{scope}|{name}"
+    return f"{agent}||{_escape(path, '|')}|{_escape(scope, '|')}|{_escape(name, '|')}"
+
+
 def _argv(entry):
     """The command and its arguments as one list, without running anything."""
     command = entry.get("command")
@@ -1084,12 +1104,14 @@ class _Scan:
             index = occurrences.get(name, 0)
             occurrences[name] = index + 1
             digest = hashlib.sha256(json.dumps(entry, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+            clean_scope = _clean(scope, 200)
             shown = _clean(name, 120)
             numbers = tables.get(name, ())
             self.servers.append({
-                "key": f"{agent}|{path}|{_clean(scope, 200)}|{shown}",
+                "key": _server_key(agent, path, clean_scope, shown),
                 "agent": agent,
                 "path": path,
+                "scope": clean_scope,
                 "line": numbers[index] if index < len(numbers) else None,
                 "name": shown,
                 "command": _command_label(entry),
@@ -1144,7 +1166,7 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         }
     run = _Scan(home, omarchy_root)
     run.run()
-    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["name"]))
+    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
     facts = {
         "complete": run.complete,
@@ -1192,11 +1214,18 @@ def _drift_id(server):
 
     Servers on one minified line share a line, so the path and line alone
     would give two drifted servers one id, and neither could be snoozed or
-    selected on its own. The id ends with the scope and name from the
-    server's key, which are already cleaned.
+    selected on its own. Unescaped ids have one '#' and one '|' after it;
+    when path, scope or name holds '#' or '|', the id uses '##' and
+    percent-escapes those characters, so the two forms cannot collide and
+    existing drift ids without separators keep their snoozes.
     """
-    entry = server["key"][len(f"{server['agent']}|{server['path']}|"):]
-    return f'{_finding_id("agent-mcp-drift", server["path"], server["line"])}#{entry}'
+    path, line, scope, name = server["path"], server["line"], server["scope"], server["name"]
+    if not any(char in part for part in (path, scope, name) for char in ("#", "|")):
+        return f'{_finding_id("agent-mcp-drift", path, line)}#{scope}|{name}'
+    return (
+        f'{_finding_id("agent-mcp-drift", _escape(path, "#|"), line)}'
+        f'##{_escape(scope, "#|")}|{_escape(name, "#|")}'
+    )
 
 
 def _drafts(scan_facts):

@@ -103,7 +103,10 @@ that ends with the same name, such as `"xnotes"` for `notes`, does not count.
 Each config is read once to find these lines, so a config with thousands of
 servers does not slow the scan. A drift's id also names the server's scope and
 name, so servers that share one minified line each have their own drift to
-snooze or select.
+snooze or select. When a path, scope, or server name holds a separator
+character (`|` or `#`), baseline keys and drift ids switch to an escaped form
+so distinct entries never collide, while values without separators keep their
+existing ids.
 
 To accept the current state:
 

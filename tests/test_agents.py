@@ -930,6 +930,109 @@ class DriftAndPinTests(BoxTestCase):
         snoozed = {f["id"]: f["snoozed"] for f in self.agent_findings(kind="agent-mcp-drift")}
         self.assertEqual(sorted(snoozed.values()), [False, False, True])
 
+    def test_separators_in_scope_or_name_do_not_collide_in_baseline_or_drift_ids(self):
+        # Swapped '|' splits ("/a" + "b|c" vs "/a|b" + "c") previously built the
+        # same baseline key and drift id, so an unchanged scan flagged drift,
+        # pinning could never settle, and mcp_view linked drift to the wrong server.
+        def config(cmd_one, cmd_two):
+            return json.dumps({
+                "projects": {
+                    "/a": {"mcpServers": {"b|c": {"command": cmd_one}}},
+                    "/a|b": {"mcpServers": {"c": {"command": cmd_two}}},
+                }
+            })
+
+        self.box.write(".claude.json", config("safe", "other"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
+        # Change only the second server: the first must stay clean in mcp_view.
+        self.box.write(".claude.json", config("safe", "changed"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        drift = self.only("agent-mcp-drift")
+        self.assertEqual(drift["params"]["server"], "c")
+        rows = {s["name"]: s for s in self.box.document()["mcp"]["servers"]}
+        self.assertEqual((rows["b|c"]["drift"], rows["b|c"]["findings"]), (False, []))
+        self.assertEqual((rows["c"]["drift"], rows["c"]["findings"]), (True, [drift["id"]]))
+
+        # Change both: distinct ids, snoozing one leaves the other active, pin settles both.
+        self.box.write(".claude.json", config("changed-one", "changed"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 180)
+        drifts = self.agent_findings(kind="agent-mcp-drift")
+        self.assertEqual(len({f["id"] for f in drifts}), 2)
+        self.box.invoke("snooze", drifts[0]["id"], "--days", "7", now=NOW + 240)
+        snoozed = {f["id"]: f["snoozed"] for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(sorted(snoozed.values()), [False, True])
+        self.box.invoke("agents-pin", now=NOW + 300)
+        self.box.invoke("scan", now=NOW + 360)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
+    def test_escaped_and_literal_percent_or_hash_separators_stay_distinct_and_plain_ids_stay_stable(self):
+        # Plain values without '#' or '|' (including literal '%7C') keep their
+        # unescaped baseline key and drift id so existing baselines and snoozes survive.
+        def config(cmd):
+            return json.dumps({
+                "mcpServers": {"plain": {"command": cmd}},
+                "projects": {
+                    "/p": {
+                        "mcpServers": {
+                            "b|c": {"command": cmd},
+                            "b%7Cc": {"command": cmd},
+                            "x#y": {"command": cmd},
+                            "x%23y": {"command": cmd},
+                        }
+                    },
+                    "/p|q": {"mcpServers": {"only-scope": {"command": cmd}}},
+                },
+            })
+
+        path = self.box.write(".claude.json", config("a"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            baseline = json.load(handle)["mcp"]
+        self.assertIn(f"claude|{path}||plain", baseline)
+        self.assertIn(f"claude|{path}|project:/p|b%7Cc", baseline)
+        self.assertEqual(len(baseline), 6)
+
+        self.box.write(".claude.json", config("b"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        drifts = {f["params"]["server"]: f["id"] for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(len(set(drifts.values())), 6)
+        self.assertEqual(drifts["plain"], f"agent:mcp-drift:{path}:1#|plain")
+        self.assertEqual(drifts["b%7Cc"], f"agent:mcp-drift:{path}:1#project:/p|b%7Cc")
+        self.assertNotEqual(drifts["b|c"], drifts["b%7Cc"])
+        self.assertNotEqual(drifts["x#y"], drifts["x%23y"])
+
+    def test_hash_and_pipe_in_config_filename_do_not_collide_with_scope_or_name(self):
+        # .grok accepts any top-level JSON filename, so '#' or '|' can appear in path.
+        # Splitting '"x":' and '{' across lines leaves a.json's drift with line=None,
+        # which previously collided with a.json#project:b.json on line 1.
+        def split_entry(cmd):
+            return '{\n  "projects": {\n    "b.json:1#": {\n      "mcpServers": {\n        "x":\n        {"command": "' + cmd + '"}\n      }\n    }\n  }\n}\n'
+
+        self.box.write(".grok/a.json", split_entry("a"), PRIVATE)
+        self.box.write(".grok/a.json#project:b.json", json.dumps({
+            "mcpServers": {"x": {"command": "a"}},
+        }), PRIVATE)
+        self.box.write(".grok/a|b.json", json.dumps({
+            "mcpServers": {"x": {"command": "a"}},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".grok/a.json", split_entry("b"), PRIVATE)
+        self.box.write(".grok/a.json#project:b.json", json.dumps({
+            "mcpServers": {"x": {"command": "b"}},
+        }), PRIVATE)
+        self.box.write(".grok/a|b.json", json.dumps({
+            "mcpServers": {"x": {"command": "b"}},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        drifts = self.agent_findings(kind="agent-mcp-drift")
+        self.assertEqual(len({f["id"] for f in drifts}), 3)
+        by_path = {os.path.basename(f["params"]["path"]): f for f in drifts}
+        self.assertIsNone(by_path["a.json"]["params"]["line"])
+        self.assertEqual(by_path["a.json#project:b.json"]["params"]["line"], 1)
+
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment
         # keeps the file valid TOML; the line index reads it all the same.
