@@ -75,11 +75,13 @@ function isWholeCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0
 }
 
-// Printf-style fill: "%1" and "%2" become the arguments in order.
+// Printf-style fill: "%1" and "%2" become the arguments in order, in one pass
+// so a "%2" inside an earlier value (such as a percent-escaped id) is never expanded.
 function fill(template, args) {
-  var out = String(template)
-  for (var i = 0; i < args.length; i++) out = out.split("%" + (i + 1)).join(String(args[i]))
-  return out
+  return String(template).replace(/%([1-9])/g, function (match, digit) {
+    var index = Number(digit) - 1
+    return index < args.length ? String(args[index]) : match
+  })
 }
 
 function listText(items, t) {

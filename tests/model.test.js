@@ -103,6 +103,10 @@ test("fill handles a repeated placeholder and zero", () => {
   assert.equal(M.fill("%1 and %1", [0]), "0 and 0")
 })
 
+test("fill does not expand placeholders inside substituted values", () => {
+  assert.equal(M.fill("%1 woke early: %2.", ["id%23with%25pct", "it changed"]), "id%23with%25pct woke early: it changed.")
+})
+
 // ---- describe
 
 test("a KEV CVE says it is exploited in the wild, and names the package and CVEs", () => {
@@ -214,6 +218,11 @@ test("wakeText says why a snooze ended early", () => {
 
 test("wakeText falls back to a generic reason for an unknown one", () => {
   assert.equal(M.wakeText({ id: "a", reason: "something-else" }, t), "a woke early: it changed.")
+})
+
+test("wakeText preserves percent-escaped finding ids without expanding %2", () => {
+  const id = "agent:mcp-drift:/h/.grok/a%23b.json:1##project:/a%7Cb|c"
+  assert.equal(M.wakeText({ id, reason: "changed" }, t), `${id} woke early: it changed.`)
 })
 
 // ---- copyable
