@@ -68,8 +68,8 @@ test("a drag saves once, on release, with the last size drawn", () => {
 })
 
 test("a release that leaves the saved size unchanged saves nothing", () => {
-  assert.deepEqual(play([doc(1000, 700), press, release]).saves, [])
-  assert.deepEqual(play([doc(1000, 700), press, move(1100, 700), move(1000, 700), release]).saves, [])
+  assert.deepEqual(play([doc(1000, 700), pressAt(1000, 700), release]).saves, [])
+  assert.deepEqual(play([doc(1000, 700), pressAt(1000, 700), move(1100, 700), move(1000, 700), release]).saves, [])
 })
 
 test("dragging out and back keeps a saved size larger than this screen shows", () => {
@@ -139,6 +139,31 @@ test("a drag along one side of the expanded board saves both sides as drawn", ()
   const { drawn, saves } = play([doc(1200, 800), pressAt(1864, 1024, true), move(1500, 1024), release])
   assert.deepEqual(saves, [{ width: 1500, height: 1024 }])
   assert.deepEqual(drawn, [1500, 1024])
+})
+
+test("a drag from the expanded board that ends at the old size is still a resize", () => {
+  // Saved at 1000x852, shown expanded at 1392x852, then dragged back to 1000 wide.
+  const dragged = [doc(1000, 852), pressAt(1392, 852, true), move(1200, 852), move(1000, 852)]
+  const wanted = { width: 1000, height: 852 }
+  for (const [name, events] of [
+    ["no document", [...dragged, release]],
+    ["a document during the drag", [...dragged, doc(1000, 800), release]],
+    ["a document before the drag, on a board the user had resized", [
+      doc(undefined, undefined), press, move(1000, 852), release, saved, doc(1000, 800), ...dragged.slice(1), release]],
+  ]) {
+    const { size, drawn, saves } = play(events)
+    assert.deepEqual(drawn, [1000, 852], name)
+    assert.deepEqual(saves.at(-1), wanted, name)
+    assert.deepEqual(Model.sizeUnsaved(size), wanted, name)
+  }
+})
+
+test("a click on the grip of the expanded board, or a drag out and back, saves nothing", () => {
+  for (const moves of [[], [move(1200, 800), move(1392, 852)]]) {
+    const { drawn, saves } = play([doc(1000, 700), pressAt(1392, 852, true), ...moves, release])
+    assert.deepEqual(saves, [])
+    assert.deepEqual(drawn, [1000, 700])
+  }
 })
 
 test("a document that arrives during a drag out and back applies once the grip is let go", () => {

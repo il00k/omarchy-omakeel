@@ -1184,7 +1184,8 @@ function savedSide(config, key) {
 // so only one save runs at a time.
 //
 // loaded is the size in the last document. pressed is the state when the grip
-// was pressed plus how the card was shown then, or null when it is not held.
+// was pressed, how the card was shown then, and whether it has moved since, or
+// null when it is not held.
 var SIZE_START = { width: 0, height: 0, owned: false, pending: {}, loaded: null, pressed: null, saving: null }
 var SIDES = ["width", "height"]
 
@@ -1225,20 +1226,25 @@ function sizeReduce(size, event) {
       return sizeWith(size, size.owned || size.pressed ? { loaded: loaded } : { loaded: loaded, width: loaded.width, height: loaded.height })
     case "press":
       return sizeWith(size, { pressed: {
-        width: size.width, height: size.height, owned: size.owned,
+        width: size.width, height: size.height, owned: size.owned, moved: false,
         shown: { width: event.width, height: event.height }, expanded: event.expanded === true
       } })
     case "move":
       if (!size.pressed) return size
-      return sizeWith(size, { width: event.width, height: event.height, owned: true })
+      var held = {}
+      for (var field in size.pressed) held[field] = size.pressed[field]
+      held.moved = true
+      return sizeWith(size, { width: event.width, height: event.height, owned: true, pressed: held })
     case "release":
       if (!size.pressed) return size
       var from = size.pressed
       // The size from before the press. It may be larger than this screen
       // shows, or the default.
       var kept = !from.owned && size.loaded ? size.loaded : from
-      // Not moved, or dragged out and back.
-      var back = sameSize(size, from) || sameSize(size, from.shown)
+      // Not moved, or dragged out and back to how it was shown. Ending at the
+      // size from before the press is not enough: from the expanded board that
+      // is a resize like any other.
+      var back = !from.moved || sameSize(size, from.shown)
       var next = { pressed: null, owned: !back || from.owned, pending: pending }
       SIDES.forEach(function (side) {
         // A side the drag left alone keeps its size and is not saved. Not from
