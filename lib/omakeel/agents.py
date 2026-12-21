@@ -12,6 +12,7 @@ stored: findings carry the key name, the line and the provider only.
 from __future__ import annotations
 
 import bisect
+import collections
 import hashlib
 import ipaddress
 import json
@@ -1202,28 +1203,42 @@ def mcp_view(facts, finding_list):
         paths_by_name.setdefault(server["name"], set()).add(server["path"])
     drifted, _ = _drift_flags(scan_facts)
     agent_findings = [f for f in finding_list if f["kind"].startswith("agent-")]
+    finding_ids = {item["id"] for item in agent_findings}
+    # Each config's findings by line, so a server's findings are a range of them.
+    # Scanning every finding for every server cost quadratic time.
+    located = {}
+    for item in agent_findings:
+        line = item["params"].get("line")
+        if line:
+            located.setdefault(item["params"].get("path"), []).append((line, item["id"]))
+    for entries in located.values():
+        entries.sort()
     by_path = {}
     for server in scan_facts["servers"]:
         by_path.setdefault(server["path"], []).append(server)
     rows = {}
     for path, group in by_path.items():
         ordered = sorted(group, key=lambda s: (s["line"] is None, s["line"] or 0))
-        for index, server in enumerate(ordered):
+        starts = [server["line"] for server in ordered if server["line"]]
+        shared = {line for line, count in collections.Counter(starts).items() if count > 1}
+        entries = located.get(path, [])
+        entry_lines = [line for line, _ in entries]
+        for server in ordered:
             start = server["line"]
-            end = None
-            for later in ordered[index + 1:]:
-                if later["line"] and start and later["line"] > start:
-                    end = later["line"]
-                    break
             drift_id = _finding_id("agent-mcp-drift", path, start)
-            ids = []
-            for item in agent_findings:
-                line = item["params"].get("line")
-                if item["id"] == drift_id or (
-                    item["params"].get("path") == path and start and line
-                    and line >= start and (end is None or line < end)
-                ):
-                    ids.append(item["id"])
+            ids = [drift_id] if drift_id in finding_ids else []
+            if start:
+                # A server's findings run to the next server's line. Servers that
+                # share a line, as on one minified line, cannot be told apart
+                # past it, so each takes only that line's findings.
+                if start in shared:
+                    end = start + 1
+                else:
+                    later = bisect.bisect_right(starts, start)
+                    end = starts[later] if later < len(starts) else None
+                low = bisect.bisect_left(entry_lines, start)
+                high = len(entries) if end is None else bisect.bisect_left(entry_lines, end)
+                ids.extend(finding_id for _, finding_id in entries[low:high])
             row = rows.setdefault(server["name"], {
                 "name": server["name"],
                 "command": server["command"],

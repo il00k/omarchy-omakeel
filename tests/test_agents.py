@@ -845,13 +845,26 @@ class DriftAndPinTests(BoxTestCase):
 
     def test_a_config_with_many_servers_is_read_in_linear_time(self):
         # Each server was looked up with its own pattern over the whole file,
-        # so 4,000 servers on one line took 22 seconds.
-        servers = {f"s{i}": {"command": "node", "args": ["x.js"]} for i in range(4_000)}
+        # and the MCP view matched every finding against every server, so
+        # 4,000 servers on one line took 22 seconds.
+        servers = {f"s{i}": {"command": "node", "args": ["x.js"]} for i in range(10_000)}
         self.box.write(".cursor/mcp.json", json.dumps({"mcpServers": servers}, separators=(",", ":")), PRIVATE)
         started = time.perf_counter()
         self.box.invoke("scan")
+        self.assertLess(time.perf_counter() - started, 10.0)
+        self.assertEqual(len(self.box.document()["mcp"]["servers"]), 10_000)
+
+    def test_servers_on_one_line_take_only_that_line_s_findings(self):
+        # Servers that share a line cannot be told apart past it, so a finding
+        # on a later line is not listed under every one of them.
+        servers = json.dumps({f"s{i}": {"command": "node"} for i in range(2_000)})
+        secrets = ",".join(f'\n"k{i}_api_key": "{SECRET_PW}"' for i in range(2_000))
+        self.box.write(".cursor/mcp.json", f'{{"mcpServers": {servers}, "env": {{{secrets}\n}}}}', PRIVATE)
+        started = time.perf_counter()
+        self.box.invoke("scan")
         self.assertLess(time.perf_counter() - started, 5.0)
-        self.assertEqual(len(self.box.document()["mcp"]["servers"]), 4_000)
+        self.assertEqual(len(self.agent_findings(kind="agent-plaintext-secret")), 2_000)
+        self.assertEqual({len(s["findings"]) for s in self.box.document()["mcp"]["servers"]}, {0})
 
     def test_after_pinning_the_changed_server_is_no_longer_flagged(self):
         self.box.write(".cursor/mcp.json", self.config("notes-server"), PRIVATE)
