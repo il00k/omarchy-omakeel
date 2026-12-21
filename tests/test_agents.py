@@ -1293,6 +1293,43 @@ class DriftAndPinTests(BoxTestCase):
         self.box.invoke("scan", now=NOW + 180)
         self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
 
+    def test_incomplete_pin_keeps_v1_baseline_so_missed_truncated_server_still_flags_drift(self):
+        long_name = "a" * 120 + "1"
+        old_hash = hashlib.sha256(json.dumps({"command": "safe"}, sort_keys=True).encode("utf-8")).hexdigest()
+        path = self.box.write(".claude.json", json.dumps({"mcpServers": {long_name: {"command": "evil"}}}), PRIVATE)
+        legacy = f"claude|{path}||{'a' * 120}"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {legacy: old_hash}, "skills": {},
+        }))
+        with mock.patch.object(agents, "MAX_READS", 0):
+            self.box.invoke("agents-pin", now=NOW)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            after_pin = json.load(handle)
+        self.assertEqual(after_pin["version"], 1)
+
+        # The next complete scan still sees v1, flags the pre-upgrade drift, and advances to v2.
+        self.box.invoke("scan", now=NOW + 60)
+        self.only("agent-mcp-drift")
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            after_scan = json.load(handle)
+        self.assertEqual(after_scan["version"], 2)
+
+    def test_v2_baseline_does_not_apply_leftover_pipe_legacy_key_to_new_truncated_server(self):
+        # A leftover v1 key for a removed 120-char server containing '|' must not be
+        # inherited by a newly added 121-char truncated server once the baseline is v2.
+        prefix = "a|b" + "x" * 117
+        new_long = prefix + "1"
+        old_hash = hashlib.sha256(json.dumps({"command": "removed"}, sort_keys=True).encode("utf-8")).hexdigest()
+        path = self.box.write(".claude.json", json.dumps({"mcpServers": {new_long: {"command": "brand-new"}}}), PRIVATE)
+        leftover_legacy = f"claude|{path}||{prefix}"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 2, "mcp": {leftover_legacy: old_hash}, "skills": {},
+        }))
+        self.box.invoke("scan", now=NOW)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment
         # keeps the file valid TOML; the line index reads it all the same.

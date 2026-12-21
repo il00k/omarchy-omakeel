@@ -782,16 +782,19 @@ def _legacy_server_key(server):
 def _legacy_for(version, server):
     """The pre-escape key to consult on upgrade, or None when no fallback applies.
 
-    A '|' key is always unambiguous (four or more '|' starting with 'agent|/'),
-    so it can migrate even after the baseline version reaches 2. A truncated
-    name or scope key has three '|' like an exact-prefix sibling, so it falls
-    back only while reading a v1 baseline.
+    While reading a v1 baseline, any server whose key changed falls back to
+    its legacy key. Once the baseline is v2, only an un-truncated server with
+    '|' still falls back (its legacy key has four or more '|' starting with
+    'agent|/' and cannot collide with an exact-prefix v2 key); truncated or
+    redacted servers (non-empty tag) never fall back after v2.
     """
     key = server["key"]
     legacy = _legacy_server_key(server)
     if legacy == key:
         return None
-    if version < BASELINE_VERSION or "|" in server["path"] or "|" in server["scope"] or "|" in server["name"]:
+    if version < BASELINE_VERSION:
+        return legacy
+    if not server.get("tag") and ("|" in server["path"] or "|" in server["scope"] or "|" in server["name"]):
         return legacy
     return None
 
@@ -838,7 +841,7 @@ def _merge(base, servers, skills, pin=False, complete=True):
     for skill in skills:
         if pin or skill["key"] not in skill_hashes:
             skill_hashes[skill["key"]] = skill["hash"]
-    version = BASELINE_VERSION if (pin or complete) else base["version"]
+    version = BASELINE_VERSION if complete else base["version"]
     return {"version": version, "mcp": dict(sorted(mcp.items())), "skills": dict(sorted(skill_hashes.items()))}
 
 
@@ -1268,7 +1271,8 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
 
 def pin(agent_facts):
     """The baseline with every current server and skill accepted, and one line per entry."""
-    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"], pin=True)
+    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"],
+                    pin=True, complete=agent_facts["complete"])
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]
