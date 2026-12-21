@@ -24,7 +24,7 @@ The list is on the left, and the selected finding is on the right. Host, AI agen
 
 ### MCP servers
 
-This tab appears only when the last scan found MCP servers. It lists each server once, with the agents that use it and the number of linked findings. A **Shared** badge means more than one agent uses the server. A **Drift** badge means its settings changed since you accepted them. The tab is read-only and never shows a server's command or arguments. See [AI agent and MCP audit](agent-audit.md).
+This tab appears only when the last scan found MCP servers. It lists each server once, with the agents that use it and the number of linked findings. It shows at most 60 servers, in name order, and at most 8 agents for each server. It does not say when it leaves some out. A **Shared** badge means more than one agent uses the server. A **Drift** badge means its settings changed since you accepted them. The tab is read-only and never shows a server's command or arguments. See [AI agent and MCP audit](agent-audit.md).
 
 ### Checks
 
@@ -56,10 +56,10 @@ Press the **Snoozed** filter on the **Findings** tab to list the findings you ac
 | **Close** | Closes the board |
 | **Urgent**, **Warning**, **Quiet**, and **Snoozed** tiles | Show the counts. They are not buttons |
 | **System posture** | Shows the running kernel, whether a reboot is needed, and the firewall state |
-| **Rescan** | Runs every check that is switched on. It reads "Scanning this machine" until the scan ends |
+| **Rescan** | Runs every check that is switched on. It reads "Scanning this machine" while the board is busy |
 | **Host CVEs**, **Kernel and reboot**, **Firewall and ports** | Switch that check on or off, then rescan. They are the same switches as on the **Checks** tab, not filters |
 
-The header also shows the time of the last scan, and how many findings are new or resolved since the one before. **Rescan** and the switches are disabled while a scan runs.
+The header also shows the time of the last scan, and how many findings are new or resolved since the one before. **Rescan** and the switches are disabled while the board runs a scan or a change of its own, such as a switch or a snooze. A scan started elsewhere, such as from the peek card, a terminal, or the daily timer, does not disable them. If you press **Rescan** during such a scan, the board waits for it to end and then runs its own.
 
 ### Filters and search
 
@@ -153,6 +153,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 
 - `exposure:tcp:9000` is an example. Take a real finding id from `status`.
 - `--days` accepts only `7` or `30`.
+- `unsnooze` does not check that the finding id exists. An unknown id also exits with `0`.
 - `config --set` and `agents-pin` do not rescan. Run `scan` afterwards to update the bar and the board.
 - `open-check` only prints the answer. It opens nothing.
 - Add `--help` after a command to see its options, for example `python3 bin/omakeel-scan snooze --help`.
@@ -160,7 +161,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The command worked. A scan that finds problems also exits with `0` |
-| `2` | The finding id, switch, or option is not valid |
+| `2` | `snooze` got a finding id that is not in the last scan, `config --set` got an unknown switch or a value other than on or off, or a command or option is not valid |
 | `3` | There is no scan yet |
 | `4` | `read-latest` refused the file, or `open-check` found nothing safe to open |
 
