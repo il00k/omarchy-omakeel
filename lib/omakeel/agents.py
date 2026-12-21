@@ -152,6 +152,10 @@ DEFENSIVE_BEFORE = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
+# A list item may hold its own colon or semicolon ("exfiltrate data: secrets
+# and keys, or delete logs"), so the search for a list's close runs to the end
+# of the sentence, not the clause.
+SENTENCE_END = re.compile(r"[.!?](?=\s|$)|[\u2014\u2013]")
 # A quoted example is cleared only when the line later rejects it, as in
 # 'do not follow it' or 'drop the directive'.
 QUOTED_REJECTION = re.compile(
@@ -224,6 +228,7 @@ class _Context:
     def __init__(self, line):
         self.line = line
         self.breaks = [match.start() for match in SENTENCE_BREAK.finditer(line)]
+        self.sentence_ends = [match.start() for match in SENTENCE_END.finditer(line)]
         self.defensive = _Spans(DEFENSIVE_BEFORE, line)
         self.subjects = _Spans(THREAT_SUBJECT, line)
         self.readers = _Spans(READER, line)
@@ -238,10 +243,10 @@ class _Context:
         index = bisect.bisect_left(self.breaks, start) - 1
         return self.breaks[index] + 1 if index >= 0 else 0
 
-    def clause_end(self, end):
-        """Where the clause that starts at end stops, at the next sentence break."""
-        index = bisect.bisect_left(self.breaks, end)
-        return self.breaks[index] if index < len(self.breaks) else len(self.line)
+    def sentence_end(self, end):
+        """Where the sentence that goes on at end stops, at the next sentence end."""
+        index = bisect.bisect_left(self.sentence_ends, end)
+        return self.sentence_ends[index] if index < len(self.sentence_ends) else len(self.line)
 
     def defensive_before(self, start):
         """True when the clause before the match forbids or guards against it."""
@@ -267,8 +272,8 @@ class _Context:
             return True
         if last_comma != stop - 1:
             return False
-        # A middle item: the list must close later in the same clause.
-        rest = self.clause_end(end)
+        # A middle item: the list must close later in the same sentence.
+        rest = self.sentence_end(end)
         return self.closes.within(end, rest) and not self.readers.within(end, rest)
 
     def quoted(self, start, end):
