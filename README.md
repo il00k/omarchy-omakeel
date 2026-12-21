@@ -79,7 +79,7 @@ Because the plugin declares both `bar-widget` and `panel`, those shell commands 
 
 ### Board size
 
-The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill the screen with a comfortable margin, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom-right corner to draw the board out to any size that fits your screen, between 640×420 and the screen edges. The board remembers the size you drag it to, also after a shell reload. Double-click the grip to return to the default size and forget the saved one.
+The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill most of the screen, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom corner (right, or left in a right-to-left language) to draw the board out to any size that fits your screen, between 640×420 and the screen edges. The board remembers the size you drag it to, also after a shell reload. Double-click the grip to return to the default size and forget the saved one.
 
 ## Requirements
 
