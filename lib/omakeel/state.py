@@ -5,7 +5,9 @@ place, so a reader never sees half a file. A crash leaves either the old file
 or the new one. One lock serializes the scan and snooze commands, so only one
 writer ever rotates latest.json into previous.json. A scan holds it for up to
 two minutes, so a second, short lock covers each write to latest.json and
-config.json. A config change takes only that one and never waits for a scan.
+config.json. Saving the board size takes only that one and never waits for a
+scan. A switch change takes both, so it returns after a scan that still uses
+the old switches has ended.
 """
 
 from __future__ import annotations
@@ -73,6 +75,24 @@ def read_json(path, default):
         return default
 
 
+def _config_int(text):
+    # json raises ValueError for the whole file on an integer over 4300 digits.
+    # No setting is that long, so only that one value is lost.
+    return int(text) if len(text) <= 20 else None
+
+
+def read_config(path):
+    """The config as written, {} if there is no file, or None if it cannot be read as a JSON object."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle, parse_int=_config_int)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
 # The board and the bar widget never hold more than this much of latest.json.
 # A real scan is tens of kilobytes. Model.js also rejects text over 16 MiB.
 MAX_LATEST_BYTES = 4 * 1024 * 1024
@@ -112,15 +132,21 @@ def read_latest_bounded(path, limit=MAX_LATEST_BYTES):
         os.close(fd)
 
 
-def write_json(path, data):
-    """Write JSON atomically: temp file in the same directory, then rename."""
+def write_json(path, data, limit=None):
+    """Write JSON atomically: temp file in the same directory, then rename.
+
+    With a limit, text over that many bytes is not written, and the file stays as it is.
+    """
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    # json escapes everything outside ASCII, so one character is one byte.
+    if limit is not None and len(text) > limit:
+        return
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.write("\n")
+            handle.write(text)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):

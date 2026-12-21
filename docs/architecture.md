@@ -50,7 +50,7 @@ Each scan follows the same steps:
 3. Build findings and levels (`model.evaluate`), mark drift against the previous scan, and apply snoozes.
 4. Save the old document as `previous.json`, update snoozes if they changed, then write the new `latest.json` atomically. All of this happens under the scan lock.
 
-A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, the hook, and a Rescan cannot interleave. A scan can take up to two minutes if `arch-audit` is slow, so a second run waits for it to finish. A second, short lock (`<state>/.publish.lock`) covers each write to `latest.json` and `config.json`. `config --set` takes only that one, so a saved board size reaches `latest.json` at once even during a scan, and the scan reads the size again just before it writes. Atomic writes (temp file, then `os.replace`) mean the widget never reads a half-written file.
+A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, the hook, and a Rescan cannot interleave. A scan can take up to two minutes if `arch-audit` is slow, so a second run waits for it to finish. A second, short lock (`<state>/.publish.lock`) covers each write to `latest.json` and `config.json`. Saving the board size takes only that one, so it does not wait for a scan. If there is a scan the board can read, the size reaches `latest.json` at once; before the first scan only `config.json` is written. A running scan reads the size again just before it writes. Changing a switch takes the scan lock first and then the short one, so when `config --set osv=off` returns, no scan is still running with the check on. Atomic writes (temp file, then `os.replace`) mean the widget never reads a half-written file.
 
 The scanner and finding fingerprints are unchanged by the review board. CVE links are built in `Model.js` from the full top-level `finding.cves` list. `params.cves` stays capped at 20 for the scanner's own use.
 
@@ -99,7 +99,7 @@ Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, 
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
-Scanner runs go through one queue on each surface. Rapid clicks apply in order, and Rescan is disabled while a run is in progress.
+Scans, snoozes, and switch changes go through one queue on each surface. Rapid clicks apply in order, and Rescan is disabled while a run is in progress. The board saves its size outside that queue, in a process of its own (`sizeSaver`), one save at a time. If the board closes before a save ends, a detached run saves the last size.
 
 ## Data
 

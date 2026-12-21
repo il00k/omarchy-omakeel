@@ -1174,10 +1174,14 @@ function savedSide(config, key) {
 // The board size is one state machine. width and height are what the board
 // draws, 0 for the default. owned turns true once the user resizes this board:
 // from then on latest.json never changes its size, so a read that started
-// before the save finished cannot snap it back. saved is the size known to be
-// in the config (null until a document or a save says so), and saving is the
-// size a running save carries, so only one save runs at a time.
-var SIZE_START = { width: 0, height: 0, owned: false, dragging: false, saved: null, saving: null }
+// before the save finished cannot snap it back. unsaved is true from the
+// user's change until a save of that same size succeeds. It never relies on
+// what the config is thought to hold, since a failed or killed save, or a
+// change from a terminal, can make that wrong. loaded is the size in the last
+// document, pressed is the state when the grip was pressed (null when it is
+// not held), and saving is the size a running save carries, so only one save
+// runs at a time.
+var SIZE_START = { width: 0, height: 0, owned: false, unsaved: false, loaded: null, pressed: null, saving: null }
 
 function sizeWith(size, changes) {
   var out = {}
@@ -1187,16 +1191,13 @@ function sizeWith(size, changes) {
 }
 
 function sameSize(a, b) {
-  return !!(a && b && a.width === b.width && a.height === b.height)
+  return a.width === b.width && a.height === b.height
 }
 
-// True while the size the user chose is not known to be in the config.
-function sizeUnsaved(size) {
-  return size.owned && !sameSize(size, size.saved)
-}
-
-function sizeSaved(size) {
-  if (size.saving || !sizeUnsaved(size)) return size
+// Starts a save of the drawn size, unless there is nothing to save or a save
+// is running. The end of that one starts the next.
+function sizeSave(size) {
+  if (size.saving || !size.unsaved) return size
   return sizeWith(size, { saving: { width: size.width, height: size.height } })
 }
 
@@ -1211,29 +1212,32 @@ function sizeReduce(size, event) {
   switch (event.type) {
     case "document":
       if (size.owned) return size
-      var saved = { width: savedSide(event.config, "board_width"), height: savedSide(event.config, "board_height") }
+      var loaded = { width: savedSide(event.config, "board_width"), height: savedSide(event.config, "board_height") }
       // A held grip keeps the size it was pressed at; release catches up.
-      return sizeWith(size, size.dragging ? { saved: saved } : { saved: saved, width: saved.width, height: saved.height })
+      return sizeWith(size, size.pressed ? { loaded: loaded } : { loaded: loaded, width: loaded.width, height: loaded.height })
     case "press":
-      return sizeWith(size, { dragging: true })
+      return sizeWith(size, { pressed: { width: size.width, height: size.height, unsaved: size.unsaved } })
     case "move":
-      if (!size.dragging) return size
-      return sizeWith(size, { width: event.width, height: event.height, owned: true })
+      if (!size.pressed) return size
+      return sizeWith(size, { width: event.width, height: event.height, owned: true, unsaved: true })
     case "release":
-      if (!size.dragging) return size
-      if (!size.owned && size.saved)
-        return sizeWith(size, { dragging: false, width: size.saved.width, height: size.saved.height })
-      return sizeSaved(sizeWith(size, { dragging: false }))
+      if (!size.pressed) return size
+      if (!size.owned)
+        return sizeWith(size, size.loaded
+          ? { pressed: null, width: size.loaded.width, height: size.loaded.height } : { pressed: null })
+      // Dragged out and back is not a change, so it asks for no save of its own.
+      var changed = !sameSize(size, size.pressed)
+      return sizeSave(sizeWith(size, { pressed: null, unsaved: size.unsaved && (changed || size.pressed.unsaved) }))
     case "reset":
       // The button is still down here, so this ends the drag too, or a small
-      // move before the release would undo the reset.
-      return sizeSaved(sizeWith(size, { width: 0, height: 0, owned: true, dragging: false }))
+      // move before the release would undo the reset. A reset is always saved.
+      return sizeSave(sizeWith(size, { width: 0, height: 0, owned: true, unsaved: true, pressed: null }))
     case "saved":
-      var done = sizeWith(size, { saving: null, saved: event.exitCode === 0 ? size.saving : size.saved })
+      var same = sameSize(size, size.saving)
+      var done = sizeWith(size, { saving: null, unsaved: size.unsaved && !(same && event.exitCode === 0) })
       // A failed save is not repeated for the same size. A drag in progress
       // saves on its own release.
-      if (size.dragging || sameSize(size, size.saving)) return done
-      return sizeSaved(done)
+      return size.pressed || same ? done : sizeSave(done)
   }
   return size
 }

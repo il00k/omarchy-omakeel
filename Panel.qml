@@ -173,10 +173,12 @@ Item {
   }
 
   // Closing the board unloads this item, which kills a save still running.
-  // Hand an unfinished one to a detached run so the size is not lost.
+  // Hand an unfinished one to a detached run so the size is not lost, and stop
+  // the running one first so an older size cannot land after it.
   Component.onDestruction: {
-    if (Model.sizeUnsaved(root.boardSize))
-      Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(root.boardSize)))
+    if (!root.boardSize.unsaved) return
+    if (sizeSaver.running) sizeSaver.signal(9)
+    Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(root.boardSize)))
   }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -708,6 +710,18 @@ Item {
 
       MouseArea { anchors.fill: parent; onClicked: {} }
 
+      // Until the card shows, it takes every click and does nothing with it, so
+      // a click on what looks like an empty screen cannot turn a check off. It
+      // blocks the pointer only: a disabled card would drop Escape too.
+      MouseArea {
+        anchors.fill: parent
+        z: 3
+        visible: !card.revealed
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        onWheel: function(wheel) { wheel.accepted = true }
+      }
+
       // Bottom-right grip: drag to draw the board out to any size that fits
       // the screen. The card is centered, so each pixel dragged moves the
       // edge by one pixel when the size grows by two.
@@ -785,7 +799,7 @@ Item {
             root.sizeEvent({ type: "press" })
           }
           onPositionChanged: function(mouse) {
-            if (!pressed || !root.boardSize.dragging) return
+            if (!pressed || !root.boardSize.pressed) return
             var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
             var nextWidth = root.clampWidth(startWidth + 2 * (p.x - startX))
             var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))

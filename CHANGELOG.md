@@ -11,6 +11,7 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 ### Fixed
 
 - **Dragging the grip resizes the board.** Dragging the bottom-right grip did nothing, because the pointer position was mapped against the overlay window, which Qt rejects, instead of the window's content item. The corner now follows the pointer, and a small pointer move during a double-click does not undo the reset to the default size. See `docs/board.md`.
+- **One bad number no longer resets the config.** An integer of thousands of digits in `config.json` made the scanner ignore the whole file. Now only that value is ignored.
 
 ## 1.4.2
 

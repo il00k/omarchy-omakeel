@@ -86,7 +86,7 @@ test("a document that arrives while the grip is held applies on release if the b
 test("a second drag waits for the first save, then saves its own size", () => {
   const { saves, size } = play([doc(1000, 700), press, move(1100, 750), release, press, move(1200, 800), release, saved, saved])
   assert.deepEqual(saves, [[1100, 750], [1200, 800]])
-  assert.equal(Model.sizeUnsaved(size), false)
+  assert.equal(size.unsaved, false)
 })
 
 test("a save that ends during a drag does not save the half-drawn size", () => {
@@ -101,22 +101,50 @@ test("a double-click goes back to the default, clears the saved size, and ends t
   assert.deepEqual(saves, [[0, 0]])
 })
 
-test("a double-click at the default size has nothing to clear, unless the saved size is not known yet", () => {
-  assert.deepEqual(play([doc(undefined, undefined), press, reset, release]).saves, [])
-  assert.deepEqual(play([press, reset, release]).saves, [[0, 0]])
+test("a reset is always saved, even when the board already has the default size", () => {
+  assert.deepEqual(play([doc(undefined, undefined), press, reset, release]).saves, [[0, 0]])
+  // A size set from a terminal after the first reset: the board keeps drawing
+  // the default, and the second reset still clears it.
+  const { drawn, saves } = play([doc(1200, 800), press, reset, release, saved, doc(1300, 900), press, reset, release, saved])
+  assert.deepEqual(drawn, [0, 0])
+  assert.deepEqual(saves, [[0, 0], [0, 0]])
+})
+
+test("a drag saves even when a document already named that size", () => {
+  const { saves } = play([doc(1000, 700), press, move(1100, 750), release, saved, doc(1200, 800), press, move(1200, 800), release])
+  assert.deepEqual(saves, [[1100, 750], [1200, 800]])
+})
+
+test("a click on the grip after a change from a terminal does not write the old size back", () => {
+  const { size, saves } = play([doc(1000, 700), press, move(1100, 750), release, saved, doc(1300, 900), press, release])
+  assert.deepEqual(saves, [[1100, 750]])
+  assert.equal(size.unsaved, false)
+})
+
+test("a reset during a running save stays unsaved until the reset itself is saved", () => {
+  const during = play([doc(undefined, undefined), press, move(1100, 750), release, press, reset, release])
+  assert.deepEqual(during.saves, [[1100, 750]])
+  assert.equal(during.size.unsaved, true, "closing now must hand over the reset")
+  assert.deepEqual(during.drawn, [0, 0])
+  for (const end of [saved, failed]) {
+    const after = play([end], during.size)
+    assert.deepEqual(after.saves, [[0, 0]], "the reset is saved next, whether the first save worked or not")
+    assert.equal(after.size.unsaved, true)
+    assert.equal(play([saved], after.size).size.unsaved, false)
+  }
 })
 
 test("a failed save keeps the drawn size, does not loop, and is tried again on the next release", () => {
   const after = play([doc(1000, 700), press, move(1100, 750), release, failed])
   assert.deepEqual(after.drawn, [1100, 750])
   assert.deepEqual(after.saves, [[1100, 750]])
-  assert.equal(Model.sizeUnsaved(after.size), true)
+  assert.equal(after.size.unsaved, true)
   assert.deepEqual(play([press, release], after.size).saves, [[1100, 750]])
 })
 
 test("the size is unsaved from the first move until its save succeeds, so closing the board can finish it", () => {
   const events = [doc(1000, 700), press, move(1100, 750), release, saved]
-  assert.deepEqual(events.map((_, i) => Model.sizeUnsaved(play(events.slice(0, i + 1)).size)), [false, false, true, true, false])
+  assert.deepEqual(events.map((_, i) => play(events.slice(0, i + 1)).size.unsaved), [false, false, true, true, false])
 })
 
 test("a save is one config run for both sides, never a scan, and shares the scanner's limit", () => {
