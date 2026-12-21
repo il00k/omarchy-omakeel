@@ -161,7 +161,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The command worked. A scan that finds problems also exits with `0` |
-| `2` | `snooze` got a finding id that is not in the last scan, `config --set` got an unknown switch or a value other than on or off, or a command or option is not valid |
+| `2` | `snooze` got a finding id that is not in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
 | `3` | There is no scan yet |
 | `4` | `read-latest` refused the file, or `open-check` found nothing safe to open |
 
