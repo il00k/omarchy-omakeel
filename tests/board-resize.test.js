@@ -38,7 +38,9 @@ function play(events, start = Model.SIZE_START) {
 
 const doc = (width, height) => ({ type: "document", config: { kernel: true, board_width: width, board_height: height } })
 const move = (width, height) => ({ type: "move", width, height })
-const press = { type: "press" }
+// The card is shown at the size it is pressed at, unless a test says otherwise.
+const press = { type: "press", width: 980, height: 680 }
+const pressAt = (width, height) => ({ type: "press", width, height })
 const release = { type: "release" }
 const reset = { type: "reset" }
 const saved = { type: "saved", exitCode: 0 }
@@ -68,6 +70,36 @@ test("a drag saves once, on release, with the last size drawn", () => {
 test("a release that leaves the saved size unchanged saves nothing", () => {
   assert.deepEqual(play([doc(1000, 700), press, release]).saves, [])
   assert.deepEqual(play([doc(1000, 700), press, move(1100, 700), move(1000, 700), release]).saves, [])
+})
+
+test("dragging out and back keeps a saved size larger than this screen shows", () => {
+  const { size, drawn, saves } = play([doc(1800, 1000), pressAt(1430, 890), move(1300, 800), move(1430, 890), release])
+  assert.deepEqual(saves, [])
+  assert.deepEqual(drawn, [1800, 1000])
+  assert.equal(size.unsaved, false)
+})
+
+test("dragging out and back at the default size does not pin it", () => {
+  const { size, drawn, saves } = play([doc(undefined, undefined), pressAt(980, 680), move(1100, 750), move(980, 680), release])
+  assert.deepEqual(saves, [])
+  assert.deepEqual(drawn, [0, 0])
+  // The user has still not resized this board, so it follows a new document.
+  assert.deepEqual(play([doc(1200, 800)], size).drawn, [1200, 800])
+})
+
+test("a document that arrives during a drag out and back applies once the grip is let go", () => {
+  const during = play([doc(1000, 700), pressAt(1000, 700), move(1100, 750), doc(1200, 800), move(1000, 700)])
+  assert.deepEqual(during.drawn, [1000, 700])
+  const after = play([release], during.size)
+  assert.deepEqual(after.drawn, [1200, 800])
+  assert.deepEqual(after.saves, [])
+})
+
+test("dragging out and back does not cancel a size that still has to be saved", () => {
+  const failedSave = play([doc(1000, 700), press, move(1100, 750), release, failed])
+  const { saves, size } = play([pressAt(1100, 750), move(1200, 800), move(1100, 750), release], failedSave.size)
+  assert.deepEqual(saves, [[1100, 750]])
+  assert.equal(size.unsaved, true)
 })
 
 test("after a resize, no document moves the board: not an old size, not an unrelated scan", () => {
