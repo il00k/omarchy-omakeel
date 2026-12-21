@@ -1079,6 +1079,13 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
 
+            // A failed scan is the first notice. Show it even if the user had
+            // scrolled down, or the old findings would look like a fresh scan.
+            Connections {
+              target: root
+              function onScanFailedChanged() { if (root.scanFailed) notices.contentY = 0 }
+            }
+
             Column {
               id: noticeColumn
               width: notices.width
