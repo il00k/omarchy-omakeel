@@ -48,7 +48,7 @@ Control characters are removed, and the fix command is fenced with a fence longe
 
 ## MCP servers view
 
-The `MCP servers` tab lists the shared MCP servers the scanner found, read-only. Each row shows the server name, the agents that use it, whether it is shared, whether its config drifted, and how many findings link to it. A finding links to a server when it is in the same config, from the server's line up to the next server's line. Servers that share one line, as in a minified config, link only to findings on that line. The board never shows a server's command or arguments, and nothing on this view runs or edits anything. The view stays hidden when the document has no servers.
+The `MCP servers` tab lists the shared MCP servers the scanner found, read-only. Each row shows the server name, the agents that use it, whether it is shared, whether its config drifted, and how many findings link to it. A finding links to a server when it is in the same config, from the server's line up to the next server's line. Servers that share one line, as in a minified config, link only to findings on that line. A drift links only to the server it is about, and each server's drift has its own id, so two drifted servers on one minified line can be snoozed apart. The board never shows a server's command or arguments, and nothing on this view runs or edits anything. The view stays hidden when the document has no servers.
 
 ## Checks
 

@@ -910,6 +910,26 @@ class DriftAndPinTests(BoxTestCase):
                                "projects": {"/p": {"mcpServers": {"fs": {"command": command}}}}})
         self.assertEqual(self.drift_lines(".claude.json", config("b"), config("c")), [("fs", 1)])
 
+    def test_two_drifted_servers_on_one_minified_line_get_their_own_ids(self):
+        # Their ids came from the path and line alone, so both drifts shared
+        # one id and could not be snoozed or selected apart.
+        def config(command):
+            return json.dumps({"mcpServers": {"fs": {"command": command}, "git": {"command": command}},
+                               "projects": {"/p": {"mcpServers": {"fs": {"command": command}}}}})
+        self.box.write(".claude.json", config("a"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".claude.json", config("b"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        drifts = self.agent_findings(kind="agent-mcp-drift")
+        self.assertEqual(len({f["id"] for f in drifts}), 3)
+        self.assertEqual({f["params"]["line"] for f in drifts}, {1})
+        servers = {s["name"]: s["findings"] for s in self.box.document()["mcp"]["servers"]}
+        self.assertEqual(len(servers["fs"]), 2)
+        self.assertEqual(len(servers["git"]), 1)
+        self.box.invoke("snooze", drifts[0]["id"], "--days", "7", now=NOW + 120)
+        snoozed = {f["id"]: f["snoozed"] for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(sorted(snoozed.values()), [False, False, True])
+
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment
         # keeps the file valid TOML; the line index reads it all the same.

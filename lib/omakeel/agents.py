@@ -1187,6 +1187,18 @@ FINDINGS_PER_FILE = 10
 AGENT_FINDINGS_MAX = 200
 
 
+def _drift_id(server):
+    """The mcp-drift finding id of one server entry.
+
+    Servers on one minified line share a line, so the path and line alone
+    would give two drifted servers one id, and neither could be snoozed or
+    selected on its own. The id ends with the scope and name from the
+    server's key, which are already cleaned.
+    """
+    entry = server["key"][len(f"{server['agent']}|{server['path']}|"):]
+    return f'{_finding_id("agent-mcp-drift", server["path"], server["line"])}#{entry}'
+
+
 def _drafts(scan_facts):
     """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order."""
     out = []
@@ -1203,7 +1215,7 @@ def _drafts(scan_facts):
         old, new = base["mcp"][server["key"]][:12], server["hash"][:12]
         kind = "agent-mcp-drift"
         out.append([server["path"], kind, {
-            "id": _finding_id(kind, server["path"], server["line"]),
+            "id": _drift_id(server),
             "params": {
                 "server": server["name"], "path": server["path"], "line": server["line"],
                 "agent": server["agent"], "rule": "mcp-drift", "hash": new,
@@ -1278,11 +1290,12 @@ def mcp_view(facts, finding_list):
     agent_findings = [f for f in finding_list if f["kind"].startswith("agent-")]
     finding_ids = {item["id"] for item in agent_findings}
     # Each config's findings by line, so a server's findings are a range of them.
-    # Scanning every finding for every server cost quadratic time.
+    # Scanning every finding for every server cost quadratic time. A drift
+    # belongs to one server and links by its id, not to every server on its line.
     located = {}
     for item in agent_findings:
         line = item["params"].get("line")
-        if line:
+        if line and item["kind"] != "agent-mcp-drift":
             located.setdefault(item["params"].get("path"), []).append((line, item["id"]))
     for entries in located.values():
         entries.sort()
@@ -1298,7 +1311,7 @@ def mcp_view(facts, finding_list):
         entry_lines = [line for line, _ in entries]
         for server in ordered:
             start = server["line"]
-            drift_id = _finding_id("agent-mcp-drift", path, start)
+            drift_id = _drift_id(server)
             ids = [drift_id] if drift_id in finding_ids else []
             if start:
                 # A server's findings run to the next server's line. Servers that

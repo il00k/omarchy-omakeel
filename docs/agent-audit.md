@@ -101,7 +101,9 @@ A drift finding names the line where the server's own key opens its entry:
 `"name": {` in JSON, `name = {` or `[mcp_servers.name]` in TOML. A longer key
 that ends with the same name, such as `"xnotes"` for `notes`, does not count.
 Each config is read once to find these lines, so a config with thousands of
-servers does not slow the scan.
+servers does not slow the scan. A drift's id also names the server's scope and
+name, so servers that share one minified line each have their own drift to
+snooze or select.
 
 To accept the current state:
 
