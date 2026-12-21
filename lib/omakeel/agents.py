@@ -752,6 +752,9 @@ def _servers_in(container, scope):
                 yield scope, name, entry
 
 
+BASELINE_VERSION = 2
+
+
 def _baseline(raw):
     """The baseline with only the fields OmaKeel writes. Anything else is ignored."""
     if not isinstance(raw, dict):
@@ -762,7 +765,13 @@ def _baseline(raw):
             return {}
         return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
 
-    return {"version": 1, "mcp": table(raw.get("mcp")), "skills": table(raw.get("skills"))}
+    mcp, skills = table(raw.get("mcp")), table(raw.get("skills"))
+    raw_version = raw.get("version")
+    if isinstance(raw_version, int) and not isinstance(raw_version, bool):
+        version = raw_version
+    else:
+        version = 1 if (mcp or skills) else BASELINE_VERSION
+    return {"version": version, "mcp": mcp, "skills": skills}
 
 
 def _legacy_server_key(server):
@@ -770,24 +779,42 @@ def _legacy_server_key(server):
     return f"{server['agent']}|{server['path']}|{server['scope']}|{server['name']}"
 
 
-def _stored_mcp_hash(mcp, server, active_keys=()):
-    """The baseline hash for one server, falling back to its pre-escape key."""
+def _legacy_for(version, server):
+    """The pre-escape key to consult on upgrade, or None when no fallback applies.
+
+    A '|' key is always unambiguous (four or more '|' starting with 'agent|/'),
+    so it can migrate even after the baseline version reaches 2. A truncated
+    name or scope key has three '|' like an exact-prefix sibling, so it falls
+    back only while reading a v1 baseline.
+    """
+    key = server["key"]
+    legacy = _legacy_server_key(server)
+    if legacy == key:
+        return None
+    if version < BASELINE_VERSION or "|" in server["path"] or "|" in server["scope"] or "|" in server["name"]:
+        return legacy
+    return None
+
+
+def _stored_mcp_hash(base, server):
+    """The baseline hash for one server, falling back to its pre-escape key when applicable."""
+    mcp = base["mcp"]
     key = server["key"]
     if key in mcp:
         return mcp[key]
-    legacy = _legacy_server_key(server)
-    if legacy != key and legacy not in active_keys and legacy in mcp:
+    legacy = _legacy_for(base["version"], server)
+    if legacy is not None and legacy in mcp:
         return mcp[legacy]
     return None
 
 
-def _merge(base, servers, skills, pin=False):
+def _merge(base, servers, skills, pin=False, complete=True):
     """The baseline plus every current entry it does not know yet. A changed hash is kept.
 
     With pin, every current hash replaces the stored one: that is the user accepting a change.
-    A pre-escape key for a server containing '|' or a truncated name/scope is
-    migrated to the escaped key while keeping its stored hash until pinned,
-    provided that legacy key does not belong to another active server.
+    Legacy keys from v1 baselines (or containing '|') are migrated to escaped keys while
+    keeping their stored hash until pinned. A legacy key that is also an active exact-prefix
+    sibling's own key is kept for that sibling while the truncated server copies its hash.
     """
     stored_mcp = base["mcp"]
     mcp = dict(stored_mcp)
@@ -796,31 +823,30 @@ def _merge(base, servers, skills, pin=False):
     migrated = set()
     for server in servers:
         key = server["key"]
-        legacy = _legacy_server_key(server)
-        can_migrate = legacy != key and legacy not in active_keys
+        legacy = _legacy_for(base["version"], server)
         if pin:
             mcp[key] = server["hash"]
-            if can_migrate and legacy in stored_mcp:
+            if legacy is not None and legacy not in active_keys and legacy in stored_mcp:
                 migrated.add(legacy)
         elif key not in mcp:
-            prior = stored_mcp.get(legacy) if can_migrate else None
+            prior = stored_mcp.get(legacy) if legacy is not None else None
             mcp[key] = prior if prior is not None else server["hash"]
-            if prior is not None:
+            if prior is not None and legacy not in active_keys:
                 migrated.add(legacy)
     for legacy in migrated:
         mcp.pop(legacy, None)
     for skill in skills:
         if pin or skill["key"] not in skill_hashes:
             skill_hashes[skill["key"]] = skill["hash"]
-    return {"version": 1, "mcp": dict(sorted(mcp.items())), "skills": dict(sorted(skill_hashes.items()))}
+    version = BASELINE_VERSION if (pin or complete) else base["version"]
+    return {"version": version, "mcp": dict(sorted(mcp.items())), "skills": dict(sorted(skill_hashes.items()))}
 
 
 def _drift_flags(scan):
     base = scan["baseline"]
-    active_keys = {s["key"] for s in scan["servers"]}
     servers = {}
     for server in scan["servers"]:
-        prior = _stored_mcp_hash(base["mcp"], server, active_keys)
+        prior = _stored_mcp_hash(base, server)
         if prior is not None and prior != server["hash"]:
             servers[server["key"]] = prior
     skills = {
@@ -1233,7 +1259,7 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         "skills": skills,
         "packages": [run.packages[key] for key in sorted(run.packages)],
         "baseline": base,
-        "baseline_next": _merge(base, servers, skills),
+        "baseline_next": _merge(base, servers, skills, complete=run.complete),
     }
     if _limit(_drafts(facts))[1]:
         facts["complete"] = False

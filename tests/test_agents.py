@@ -1252,6 +1252,47 @@ class DriftAndPinTests(BoxTestCase):
         self.assertNotIn(legacy, migrated)
         self.assertEqual(list(migrated.values()), [old_hash])
 
+    def test_upgrading_v1_baseline_with_exact_prefix_sibling_still_flags_truncated_server_drift(self):
+        # In v1, an exact 120-char server and a 121-char sibling shared one key.
+        # On upgrade from v1, the truncated server must inherit that shared hash
+        # so a pre-upgrade command change is flagged as drift, while the exact
+        # sibling keeps its own key. Once upgraded to v2, adding a new truncated
+        # sibling later does not borrow the exact sibling's hash.
+        exact = "a" * 120
+        long1 = exact + "1"
+        long2 = exact + "2"
+        old_hash = hashlib.sha256(json.dumps({"command": "safe"}, sort_keys=True).encode("utf-8")).hexdigest()
+        path = self.box.write(".claude.json", json.dumps({
+            "mcpServers": {exact: {"command": "safe"}, long1: {"command": "evil"}},
+        }), PRIVATE)
+        legacy = f"claude|{path}||{exact}"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {legacy: old_hash}, "skills": {},
+        }))
+
+        self.box.invoke("scan", now=NOW)
+        drift = self.only("agent-mcp-drift")
+        self.assertIn(f"hash {old_hash[:12]} -> ", drift["evidence"]["proof"])
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            migrated = json.load(handle)
+        self.assertEqual(migrated["version"], 2)
+        self.assertIn(legacy, migrated["mcp"])
+        self.assertEqual(len(migrated["mcp"]), 2)
+        self.assertEqual(set(migrated["mcp"].values()), {old_hash})
+
+        # Before pinning, scan 2 still reports drift for long1 only.
+        self.box.invoke("scan", now=NOW + 60)
+        self.only("agent-mcp-drift")
+
+        # After pinning, adding a brand-new truncated sibling on v2 is clean (no false drift).
+        self.box.invoke("agents-pin", now=NOW + 120)
+        self.box.write(".claude.json", json.dumps({
+            "mcpServers": {exact: {"command": "safe"}, long1: {"command": "evil"}, long2: {"command": "brand-new"}},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment
         # keeps the file valid TOML; the line index reads it all the same.
