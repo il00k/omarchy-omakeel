@@ -1247,15 +1247,19 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
     base = _baseline(baseline)
     if not _local(home):
         return {
-            "complete": False, "paths": [], "issues": [], "servers": [], "skills": [],
+            "complete": False, "read_all": False, "paths": [], "issues": [], "servers": [], "skills": [],
             "packages": [], "baseline": base, "baseline_next": base,
         }
     run = _Scan(home, omarchy_root)
     run.run()
     servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"], s["tag"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
+    # read_all: the walk read every file, so the baseline may move to the new
+    # key format. complete also needs every finding listed; findings left out
+    # by _limit keep snoozes but say nothing about which servers were read.
     facts = {
         "complete": run.complete,
+        "read_all": run.complete,
         "paths": list(run.paths),
         "issues": run.issues,
         "servers": servers,
@@ -1272,7 +1276,7 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
 def pin(agent_facts):
     """The baseline with every current server and skill accepted, and one line per entry."""
     merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"],
-                    pin=True, complete=agent_facts["complete"])
+                    pin=True, complete=agent_facts["read_all"])
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]

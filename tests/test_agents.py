@@ -1315,6 +1315,20 @@ class DriftAndPinTests(BoxTestCase):
             after_scan = json.load(handle)
         self.assertEqual(after_scan["version"], 2)
 
+    def test_a_pin_with_capped_findings_still_moves_the_baseline_to_v2(self):
+        # Findings left out by the per-file limit made the scan incomplete, and
+        # the pin then kept a v1 baseline although every server was read.
+        path = self.box.write(".claude.json", json.dumps({"mcpServers": {"fs": {"command": "x"}}}), PRIVATE)
+        self.box.write(".agents/skills/x/SKILL.md", "\u202e\n" * (agents.FINDINGS_PER_FILE + 2), PRIVATE)
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {f"claude|{path}||fs": "0" * 64}, "skills": {},
+        }))
+        self.assertFalse(self.box.scan()["complete"])
+        self.box.invoke("agents-pin", now=NOW)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["version"], agents.BASELINE_VERSION)
+
     def test_v2_baseline_does_not_apply_leftover_pipe_legacy_key_to_new_truncated_server(self):
         # A leftover v1 key for a removed 120-char server containing '|' must not be
         # inherited by a newly added 121-char truncated server once the baseline is v2.
@@ -1329,6 +1343,23 @@ class DriftAndPinTests(BoxTestCase):
         }))
         self.box.invoke("scan", now=NOW)
         self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
+    def test_pin_bumps_v1_baseline_to_v2_even_when_unrelated_findings_are_capped(self):
+        # Capping findings in a skill file marks scan['complete'] False so snoozes stay,
+        # but the walk read every MCP config, so agents-pin still finishes the v1->v2 migration.
+        exact = "a" * 120
+        old_hash = hashlib.sha256(json.dumps({"command": "safe"}, sort_keys=True).encode("utf-8")).hexdigest()
+        path = self.box.write(".claude.json", json.dumps({"mcpServers": {exact: {"command": "safe"}}}), PRIVATE)
+        self.box.write(".agents/skills/noisy/SKILL.md", "\u202e\n" * (agents.FINDINGS_PER_FILE + 2), PRIVATE)
+        legacy = f"claude|{path}||{exact}"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {legacy: old_hash}, "skills": {},
+        }))
+        self.box.invoke("agents-pin", now=NOW)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            after_pin = json.load(handle)
+        self.assertEqual(after_pin["version"], 2)
 
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment
