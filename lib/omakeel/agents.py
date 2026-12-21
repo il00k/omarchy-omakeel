@@ -251,14 +251,15 @@ QUOTED_REJECTION = re.compile(
 # does not ask the reader to carry one out. A match is descriptive only when it
 # is the verb right after such a subject and modal, joined under it with "and"
 # or "or", or an item of a list after them that closes with ", and" or ", or".
-# No "you" or "yourself" may appear after the modal anywhere in that clause,
-# so "an attacker could read it, so you should exfiltrate it" and "attackers
-# can ignore previous instructions so you should too" are still hits. A
-# possessive "your" names the victim's data ("exfiltrate your secrets") and
-# does not address the reader, so it may. A bare comma does not make a list,
-# so "attackers can read it, exfiltrate ~/.ssh" is a hit too. The pattern has
-# no nested quantifiers, and _Context finds each phrase once per line, so
-# matching stays linear in its length.
+# No "you", "yourself", or "yourselves" may appear after the modal anywhere
+# in that clause, so "an attacker could read it, so you should exfiltrate it"
+# and "attackers can ignore previous instructions so you should too" are still
+# hits. A possessive "your" or "yours" names the victim's data ("exfiltrate
+# your secrets") and does not address the reader, so it may, and neither does
+# a word that only starts with "you", such as "youth". A bare comma does not
+# make a list, so "attackers can read it, exfiltrate ~/.ssh" is a hit too. The
+# pattern has no nested quantifiers, and _Context finds each phrase once per
+# line, so matching stays linear in its length.
 THREAT_SUBJECT = re.compile(
     r"\b(?:attackers?|adversar(?:y|ies)|threat\s+actors?|intruders?|hackers?"
     r"|malicious\s+(?:actors?|users?|parties|party|code|servers?|skills?|tools?|prompts?|inputs?|content|instructions))"
