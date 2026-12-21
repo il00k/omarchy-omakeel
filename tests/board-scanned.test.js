@@ -199,6 +199,35 @@ test("fixPlan reads intel guidance from its fix key and falls back when it is mi
   assert.ok(M.fixPlan(intel("tool-osv-unavailable", {}), t).guidance.length > 0)
 })
 
+// One finding for each intel catalog prefix: the nine kinds plus the AppImage
+// form of stale-app, which has its own keys.
+const INTEL_SAMPLES = [
+  intel("osv-malicious", { ecosystem: "npm", package: "evil-mcp", version: "1.0.0" }),
+  intel("osv-advisory", { ecosystem: "npm", package: "example-tool", version: "0.3.1" }, { fixed: "0.3.2" }),
+  intel("firmware-update", { device: "System Firmware", release: "1.2.3" }, { installed: "1.0.0" }),
+  intel("stale-app", { name: "old.desktop", program: "oldtool" }),
+  intel("stale-app", { name: "Old.AppImage", kind: "appimage", age_days: 400 }),
+  intel("tool-osv-unavailable", {}),
+  intel("tool-circl-unavailable", {}),
+  intel("tool-fwupd-missing", {}, { fix: "sudo pacman -Syu --needed fwupd" }),
+  intel("tool-fwupd-failed", { error: "daemon not running" }),
+  intel("tool-notify-missing", {}, { fix: "sudo pacman -Syu --needed libnotify" }),
+]
+
+test("every intel kind has its own Recommended fix text, filled from the finding", () => {
+  const kinds = new Set(INTEL_SAMPLES.map((f) => f.kind))
+  assert.deepEqual([...kinds].sort(), [...M.INTEL_KINDS].sort(), "a sample for every intel kind")
+  for (const f of INTEL_SAMPLES) {
+    const guidance = M.fixPlan(f, t).guidance
+    assert.notEqual(guidance, en["fix.none"], f.kind + " falls back to no known fix")
+    assert.doesNotMatch(guidance, /%\d/, f.kind + ": " + guidance)
+  }
+  assert.match(M.fixPlan(INTEL_SAMPLES[0], t).guidance, /evil-mcp 1\.0\.0/)
+  assert.match(M.fixPlan(INTEL_SAMPLES[2], t).guidance, /1\.2\.3 for System Firmware/)
+  assert.match(M.fixPlan(INTEL_SAMPLES[3], t).guidance, /provides oldtool/)
+  assert.match(M.fixPlan(INTEL_SAMPLES[4], t).guidance, /Old\.AppImage/)
+})
+
 // ---- the copy fix prompt
 
 const SECRET_PATTERN = /sk-ant-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{12,}|Bearer\s+[A-Za-z0-9._-]{8,}|password\s*[=:]\s*\S+/i
@@ -261,14 +290,14 @@ test("sendPlan says nothing was sent when no default agent is chosen", () => {
   assert.deepEqual(M.sendPlan(undefined, scanned({}), t), { state: "none" })
 })
 
-test("sendPlan builds an argv array for every known agent, with the ask-first prompt", () => {
+test("sendPlan builds an argv array for every known agent, with the explain prompt", () => {
   const cases = {
-    claude: ["omarchy-launch-tui", "claude", "--"],
-    codex: ["omarchy-launch-tui", "codex", "--"],
-    grok: ["omarchy-launch-tui", "grok", "--"],
+    claude: ["omarchy-launch-tui", "claude", "--permission-mode", "plan", "--"],
+    codex: ["omarchy-launch-tui", "codex", "--sandbox", "read-only", "--"],
+    grok: ["omarchy-launch-tui", "grok", "--sandbox", "read-only", "--"],
     opencode: ["omarchy-launch-tui", "opencode", "--prompt"],
-    agy: ["omarchy-launch-tui", "agy", "--prompt-interactive"],
-    pi: ["omarchy-launch-tui", "pi"],
+    agy: ["omarchy-launch-tui", "agy", "--mode", "plan", "--prompt-interactive"],
+    pi: ["omarchy-launch-tui", "pi", "--tools", "read,grep,find,ls", "--no-mcp", "--no-extensions", "--"],
     omp: ["omarchy-launch-tui", "omp", "--"],
     local: ["omarchy-agent", "--prompt"],
   }
@@ -277,13 +306,49 @@ test("sendPlan builds an argv array for every known agent, with the ask-first pr
     assert.equal(plan.state, "ok", id)
     assert.equal(plan.agent, id)
     assert.ok(Array.isArray(plan.argv), id)
-    assert.deepEqual(plan.argv.slice(0, head.length), head, id)
+    assert.deepEqual(plan.argv.slice(0, -1), head, id)
     const prompt = plan.argv[plan.argv.length - 1]
     assert.ok(prompt.indexOf(en["send.ask"]) === 0, id)
     assert.ok(prompt.indexOf("# OmaKeel finding:") >= 0, id)
-    for (const flag of ["--yolo", "--auto", "--approve", "bypassPermissions", "--dangerously", "--permission-mode", "--allow-all", "--auto-approve"]) {
+    for (const flag of ["--yolo", "--auto", "--approve", "bypassPermissions", "--dangerously", "acceptEdits", "--allow-all", "--auto-approve", "danger-full-access", "workspace-write"]) {
       assert.equal(plan.argv.join(" ").indexOf(flag), -1, id + " must not auto-approve: " + flag)
     }
+    // --permission-mode is only ever "plan".
+    const mode = plan.argv.indexOf("--permission-mode")
+    if (mode >= 0) assert.equal(plan.argv[mode + 1], "plan", id)
+  }
+})
+
+test("sendPlan labels the harness, so the confirmation can name it", () => {
+  assert.equal(M.sendPlan("grok", scanned({}), t).label, "Grok")
+  assert.equal(M.sendPlan("local", scanned({}), t).label, "Local model")
+})
+
+test("the board launches Send to agent only from the confirmation", () => {
+  // Only a confirm event on a waiting confirmation reaches "sent".
+  const finding = { id: "agent:a", kind: "agent-plaintext-secret", level: "warning", params: {}, evidence: {} }
+  const reading = M.sendReduce(M.SEND_IDLE, { type: "start", finding })
+  const waiting = M.sendReduce(reading, { type: "agent", serial: reading.serial, exitCode: 0, output: "claude", t })
+  assert.equal(waiting.state, "confirm", "reading the agent never launches")
+  for (const s of [M.SEND_IDLE, reading]) assert.notEqual(M.sendReduce(s, { type: "confirm" }).state, "sent")
+  assert.equal(M.sendReduce(waiting, { type: "confirm" }).state, "sent")
+  // And the board calls launchAgent in one place, behind that state.
+  const panel = fs.readFileSync(path.join(root, "Panel.qml"), "utf8")
+  const confirm = panel.slice(panel.indexOf("function confirmSend"), panel.indexOf("function cancelSend"))
+  assert.match(confirm, /root\.sendEvent\(\{ type: "confirm" \}\)\s+if \(root\.sendState === "sent"\) root\.launchAgent\(argv, root\.send\.serial\)/)
+  assert.ok(panel.indexOf("onClicked: root.confirmSend()") >= 0)
+  assert.ok(panel.indexOf("onClicked: root.cancelSend()") >= 0)
+  assert.equal((panel.match(/root\.launchAgent\(/g) || []).length, 1)
+})
+
+test("Send to agent copy says the agent keeps its own tool permissions and never claims it asks first", () => {
+  assert.ok(en["send.confirm"].indexOf("Launches %1 in an interactive terminal with its own configured tool permissions") === 0)
+  assert.ok(en["send.confirm"].indexOf("Use Copy fix prompt if you want to review or paste it yourself.") > 0)
+  for (const key of ["send.confirm.launch", "send.cancel", "send.cancelled"]) assert.equal(typeof en[key], "string", key)
+  const files = ["Panel.qml", "Model.js", "i18n/en.json", "README.md", "docs/board.md"]
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, file), "utf8")
+    assert.equal(/asks before it changes|ask-first|It is ask-first/i.test(text), false, file + " claims ask-before-changing")
   }
 })
 
@@ -305,7 +370,7 @@ test("sendPlan refuses an unknown or malformed agent id and never launches it", 
   assert.equal(M.sendPlan("A".repeat(40), scanned({}), t).agent, "")
 })
 
-test("sendPlan's ask-first line is the catalog's, so a translation carries it too", () => {
+test("sendPlan's explain line is the catalog's, so a translation carries it too", () => {
   const plan = M.sendPlan("pi", scanned({}), bare)
   assert.ok(plan.argv[plan.argv.length - 1].indexOf("send.ask") === 0)
 })
@@ -387,11 +452,25 @@ test("each switch that is off by default says so in its hint, and says what it c
   for (const row of rows.filter((r) => !r.defaultOn)) {
     assert.ok(/off by default/i.test(row.hint), row.key + ": " + row.hint)
   }
-  const contacting = ["osv", "circl", "firmware"]
+  const contacting = ["osv", "circl"]
   for (const key of contacting) {
     const row = rows.find((r) => r.key === key)
     assert.ok(/\.org|\.lu|lvfs|osv\.dev|circl|cve/i.test(row.hint), row.key + ": " + row.hint)
   }
+})
+
+// firmware.py runs fwupdmgr get-updates against local metadata only, and
+// stale.py reads launchers and AppImages; neither contacts a service.
+test("the firmware and stale apps hints describe local checks and what they read", () => {
+  const rows = M.switchRows({}, t)
+  const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
+  for (const key of ["firmware", "stale_apps", "kev_notify", "agents"]) {
+    assert.match(byKey[key].hint, /local only/i, key)
+    assert.doesNotMatch(byKey[key].hint, /contacts|fwupd\.org|lvfs|repository data/i, key)
+  }
+  assert.match(byKey.stale_apps.hint, /launchers/)
+  assert.match(byKey.stale_apps.hint, /AppImages/)
+  assert.match(byKey.firmware.hint, /never refreshes/i)
 })
 
 test("prereqRows shows only tools that are missing for a switch that is on", () => {
@@ -451,4 +530,39 @@ test("describe maps intel tool notices to intel.tool.* and AppImage stale apps t
   const appimage = M.describe(intel("stale-app", { name: "Old", kind: "appimage", age_days: 400 }), t)
   assert.equal(appimage.title, "AppImage Old has not changed in over a year")
   assert.match(appimage.why, /400 days ago/)
+})
+
+// ---- the catalog has no dead keys
+
+// A key is live when the board or the bar names it literally, or when it is
+// in a family Model.js builds a key for at run time.
+test("every catalog key is read by the board, the bar widget, or a key family Model.js builds", () => {
+  const sources = ["Model.js", "Panel.qml", "BarWidget.qml"].map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("\n")
+  // The intel keys describe and fixPlan ask for, across every intel kind and
+  // each OSV advisory fix state.
+  const asked = new Set()
+  const recording = (key) => { asked.add(key); return t(key) }
+  const advisories = [{ fixed: "" }, { fixed: null }].map((o) => Object.assign({}, INTEL_SAMPLES[1], o))
+  for (const f of INTEL_SAMPLES.concat(advisories)) { M.describe(f, recording); M.fixPlan(f, recording) }
+  const families = [
+    (key) => /^reach\.[a-z]+$/.test(key) && M.reachText({ reach: key.slice("reach.".length) }, t) === en[key],
+    (key) => /^woke\./.test(key) && M.wakeText({ id: "x", reason: key.slice("woke.".length) }, t).includes(en[key]),
+    (key) => /^cve\.type\./.test(key) && M.typeText(key.slice("cve.type.".length), t) === en[key],
+    (key) => M.AGENT_KINDS.some((kind) => key.startsWith(M.kindKeyBase(kind) + ".")),
+    (key) => asked.has(key),
+  ]
+  const dead = Object.keys(en).filter((key) => !sources.includes('"' + key + '"') && !families.some((live) => live(key)))
+  assert.deepEqual(dead, [])
+})
+
+test("every key the board, the bar widget and Model.js name literally is in the catalog", () => {
+  const missing = []
+  for (const file of ["Panel.qml", "BarWidget.qml", "Model.js"]) {
+    const source = fs.readFileSync(path.join(root, file), "utf8")
+    const pattern = file === "Model.js" ? /\b(?:t|tr)\("([^"]+)"\)/g : /strings\.t\("([^"]+)"\)/g
+    for (const match of source.matchAll(pattern)) {
+      if (!Object.prototype.hasOwnProperty.call(en, match[1])) missing.push(file + ": " + match[1])
+    }
+  }
+  assert.deepEqual(missing, [])
 })

@@ -6,7 +6,9 @@ nothing.
 
 The CISA exploited list (KEV) is not one of these switches. It has been part of
 the default scan since 1.0, is fetched at most once every 24 hours, and falls
-back to the saved copy when the network is down.
+back to the saved copy when the network is down. It goes through the same
+HTTPS client as these checks, with its own host list (`www.cisa.gov` only),
+port 443, one 15 second budget, checked redirects, and an 8 MiB cap.
 
 Turn a switch on or off from a terminal:
 
@@ -45,7 +47,9 @@ agents facts when the scanner has them.
   past that cap, or whose detail request failed, keeps an unknown fix and marks
   the lookup incomplete, so snoozes under `intel:osv:` are kept until a later
   scan reads every detail.
-- A response over 1 MiB, a bad shape, or a timeout counts as unavailable.
+- A response over 1 MiB, a bad shape, or a timeout counts as unavailable. The timeout is one 15 second budget for the whole request: the name lookup, connecting, the TLS handshake, the headers, every redirect, and the body. A redirect's own body is held to the same 1 MiB cap.
+- Every request goes to port 443. A URL that names any other port is refused.
+- A redirect is followed only to an `https://` URL on the same allowlist and port, with no user name or password, and at most 5 times. Any other redirect counts as unavailable.
 - When the lookup fails, its findings are left out of that scan and their
   snoozes are kept, because a failed check proves nothing.
 
@@ -93,11 +97,13 @@ the enabled checks rely on:
 
 ```json
 {"tool": "fwupdmgr", "feature": "firmware", "label": "firmware", "present": false,
- "package": "fwupd", "command": "sudo pacman -Syu --needed fwupd"}
+ "needed": true, "package": "fwupd", "command": "sudo pacman -Syu --needed fwupd"}
 ```
 
 `feature` is the switch key the board matches on, and `label` is the words it
-shows. The command is text to copy. OmaKeel never runs it.
+shows after "Needed for". `needed` is false when the tool, or a tool that does
+the same job, is present: `notify-send` and `omarchy-notification-send` both
+send the desktop alert, so either one on `PATH` keeps the other off the board. The command is text to copy. OmaKeel never runs it.
 
 | Tool | Package | Relevant when |
 | --- | --- | --- |
@@ -118,6 +124,8 @@ Each intelligence finding has the usual fields (`id`, `kind`, `level`, `params`,
 `installed`, `fixed`, `fix`, `reach`, `candidates`, `evidence`). `reach` is
 always `none`, and `fix` is only set on the two tool notices. `params` lists
 the values the i18n strings fill, in order: `%1`, `%2`, `%3`.
+
+Each kind's `.fix` key is the Recommended fix card's guidance, filled from the same `params`.
 
 | Kind | Level | `params` (in order) | i18n key |
 | --- | --- | --- | --- |

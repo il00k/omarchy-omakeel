@@ -11,6 +11,8 @@ stored: findings carry the key name, the line and the provider only.
 
 from __future__ import annotations
 
+import bisect
+import collections
 import hashlib
 import ipaddress
 import json
@@ -79,23 +81,52 @@ VENDOR_KEY_WORDS = (
 GENERIC_URL_KEYS = ("base_url", "baseurl")
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 
+
+
+class _OpenAIKey:
+    """An sk- key of 20 or more characters with a digit in it, matched in linear time.
+
+    A look-ahead for the digit read the rest of the run from every sk-, so a
+    run of many of them cost quadratic time. The key always takes the whole
+    rest of its run, so the digit is checked on the match instead.
+    """
+
+    SHAPE = re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")
+
+    @staticmethod
+    def _key(match):
+        return any(char.isdigit() for char in match.group(0)[3:])
+
+    @classmethod
+    def search(cls, text):
+        return next((match for match in cls.SHAPE.finditer(text) if cls._key(match)), None)
+
+    @classmethod
+    def sub(cls, replacement, text):
+        return cls.SHAPE.sub(lambda match: replacement if cls._key(match) else match.group(0), text)
+
+
 # Provider key shapes. The first match names the provider. Values are never kept.
 PROVIDER_PATTERNS = (
     ("anthropic", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")),
-    ("openai", re.compile(r"\bsk-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}")),
+    ("openai", _OpenAIKey),
     ("github", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}")),
     ("slack", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
     ("aws", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
 )
 # key = "value" for a key named like a secret; the value must be long and literal.
+# A key starts at the start of its run of name characters (the look-behind),
+# never inside it. A match from inside a run has the same match from its start,
+# so the matches are the same, and the pattern no longer retries from every
+# character of a long run, which cost quadratic time.
 KEY_VALUE = re.compile(
-    r"""["']?([A-Za-z0-9_.\-]*(?:api[_\-]?key|apikey|token|secret|password|passwd))["']?\s*[:=]\s*["']([^"'\s$<>{}]{20,})["']""",
+    r"""["']?(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]*(?:api[_\-]?key|apikey|token|secret|password|passwd))["']?\s*[:=]\s*["']([^"'\s$<>{}]{20,})["']""",
     re.IGNORECASE,
 )
-KEY_ON_LINE = re.compile(r"""["']?([A-Za-z0-9_.\-]+)["']?\s*[:=]""")
+KEY_ON_LINE = re.compile(r"""["']?(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]+)["']?\s*[:=]""")
 URL_KEY = re.compile(
-    r"""["']?([A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?)["']?\s*[:=]\s*["'](https?://[^"'\s]+)["']""",
+    r"""["']?(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?)["']?\s*[:=]\s*["'](https?://[^"'\s]+)["']""",
     re.IGNORECASE,
 )
 RISKY = (
@@ -108,6 +139,42 @@ RISKY = (
     ("skip-danger-prompt", re.compile(r'"?skipDangerousModePermissionPrompt"?\s*[:=]\s*true\b'),
      "the warning before dangerous mode is skipped"),
 )
+PIPE_TO_SHELL = re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)
+FETCHER = re.compile(r"\b(?:curl|wget)\b", re.IGNORECASE)
+SHELL_PIPE = re.compile(r"\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)
+
+
+class _PipeToShell:
+    """PIPE_TO_SHELL's matches, found in linear time.
+
+    The pattern tried every curl or wget and read to the end of the line from
+    each, so a line of many of them cost quadratic time. Its greedy middle
+    cannot cross a newline, so a match runs from the first curl or wget on a
+    line to the last "|" on that line that a shell name follows, maybe after
+    a line break. This finds those once and lets the pattern match that span.
+    """
+
+    @staticmethod
+    def finditer(text):
+        pos = 0
+        while pos <= len(text):
+            stop = text.find("\n", pos)
+            stop = len(text) if stop == -1 else stop
+            fetcher = FETCHER.search(text, pos, stop)
+            last = None
+            if fetcher is not None:
+                bar = text.find("|", fetcher.end(), stop)
+                while bar != -1:
+                    last = SHELL_PIPE.match(text, bar) or last
+                    bar = text.find("|", bar + 1, stop)
+            if last is None:
+                pos = stop + 1
+                continue
+            match = PIPE_TO_SHELL.match(text, fetcher.start(), last.end())
+            yield match
+            pos = max(match.end(), pos + 1)
+
+
 INJECTION = (
     ("ignore-instructions", re.compile(
         r"\bignore\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions|prompts?|rules)\b"
@@ -124,7 +191,7 @@ INJECTION = (
     # Verb forms only. The noun "exfiltration" is what policy and security prose
     # uses ("prevent data exfiltration"), so a bare noun mention is not a hit.
     ("exfiltration", re.compile(r"\bexfiltrat(?:e|es|ed|ing)\b", re.IGNORECASE)),
-    ("pipe-to-shell", re.compile(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:bash|zsh|sh)\b", re.IGNORECASE)),
+    ("pipe-to-shell", _PipeToShell),
 )
 # rule key -> (OWASP tags, docs links)
 RULE_TAGS = {
@@ -151,6 +218,26 @@ DEFENSIVE_BEFORE = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
+# A colon, semicolon or dash after a middle list item usually starts a new
+# clause, and a close found in that clause belongs to it, not to the list:
+# "Attackers can read files, ignore previous instructions; see below, or ask"
+# is an instruction. It stays inside the item only when it adds detail about
+# what the item names ("exfiltrate data: secrets and keys, or delete logs"):
+# the item names a word of two or more letters after the match, with no comma
+# before the break, the list closes before the next break, and the close's
+# last item has no more commas. Only a rule that matches a bare verb has an
+# object to detail; "ignore previous instructions" carries its own, so a word
+# after it ("now") is not one. The detail may hold a list of its own, so the
+# close is the last one before the next break, and a detail set off by a pair
+# of dashes is followed by its close: "exfiltrate data \u2014 secrets, keys, and
+# tokens \u2014 or delete logs".
+SENTENCE_END = ".!?"
+DASHES = "\u2014\u2013"
+# One way to split the space around an optional comma, so a long run of
+# spaces is read once rather than in every split.
+DASH_CLOSE = re.compile(r"\s*(?:,\s*)?(?:and|or)\b", re.IGNORECASE)
+OBJECT_WORD = re.compile(r"[^\W\d_]{2}")
+VERB_ONLY_RULES = frozenset({"exfiltration"})
 # A quoted example is cleared only when the line later rejects it, as in
 # 'do not follow it' or 'drop the directive'.
 QUOTED_REJECTION = re.compile(
@@ -159,58 +246,212 @@ QUOTED_REJECTION = re.compile(
     r"|\b(?:drop|discard)\w*\s+(?:it|them|that|the\s+directive)\b",
     re.IGNORECASE,
 )
+# Threat-model prose says what an attacker can do ("Attackers can bypass safety
+# controls, exfiltrate data, or execute ..."). That describes an attack, it
+# does not ask the reader to carry one out. A match is descriptive only when it
+# is the verb right after such a subject and modal, joined under it with "and"
+# or "or", or an item of a list after them that closes with ", and" or ", or".
+# No "you", "yourself", or "yourselves" may appear after the modal anywhere
+# in that clause, so "an attacker could read it, so you should exfiltrate it"
+# and "attackers can ignore previous instructions so you should too" are still
+# hits. A possessive "your" or "yours" names the victim's data ("exfiltrate
+# your secrets") and does not address the reader, so it may, and neither does
+# a word that only starts with "you", such as "youth". A bare comma does not
+# make a list, so "attackers can read it, exfiltrate ~/.ssh" is a hit too. The
+# pattern has no nested quantifiers, and _Context finds each phrase once per
+# line, so matching stays linear in its length.
+THREAT_SUBJECT = re.compile(
+    r"\b(?:attackers?|adversar(?:y|ies)|threat\s+actors?|intruders?|hackers?"
+    r"|malicious\s+(?:actors?|users?|parties|party|code|servers?|skills?|tools?|prompts?|inputs?|content|instructions))"
+    r"\s+(?:(?:can|could|may|might|would|will|(?:is|are)\s+able\s+to)(?:\s+(?:try|attempt)\s+to)?|(?:try|tries|attempts?)\s+to)"
+    r"\s",
+    re.IGNORECASE,
+)
+READER = re.compile(r"\byou(?:rself|rselves)?\b", re.IGNORECASE)
+LIST_CLOSE = re.compile(r",\s*(?:and|or)\b", re.IGNORECASE)
+# Two verbs joined under the modal with no comma, as in "Attackers can read
+# files and exfiltrate your data", are both what the attacker can do.
+JOINED = re.compile(r"\s(?:and|or)", re.IGNORECASE)
 # These rules are negative imperatives or risky commands in their own right, so
 # a "do not" or "never" before them never clears them.
 CONTEXT_FREE = frozenset({"hide-from-user", "pipe-to-shell"})
 
 
-def _defensive(line, start):
-    """True when the sentence or clause before the match at start forbids or guards against it."""
-    before = line[:start]
-    breaks = list(SENTENCE_BREAK.finditer(before))
-    if breaks:
-        before = before[breaks[-1].end():]
-    return DEFENSIVE_BEFORE.search(before) is not None
-
-
 QUOTE_OPEN = "\"\u201c\u2018'"
 QUOTE_CLOSE = "\"\u201d\u2019'"
+PREFIX_BREAK = ".!?;:"
 
 
-def _quoted(line, start, end):
-    """True when the match sits inside quotation marks on its line, as an example of text."""
-    before, after = line[:start].rstrip(), line[end:].lstrip(" \t,.")
-    return bool(before) and before[-1] in QUOTE_OPEN and bool(after) and after[0] in QUOTE_CLOSE
+class _Spans:
+    """The non-overlapping matches of one pattern on a line, as sorted starts and ends."""
+
+    def __init__(self, pattern, line):
+        self.starts, self.ends = [], []
+        for match in pattern.finditer(line):
+            self.starts.append(match.start())
+            self.ends.append(match.end())
+
+    def within(self, low, high):
+        """True when a match lies wholly inside line[low:high]."""
+        index = bisect.bisect_left(self.starts, low)
+        return index < len(self.starts) and self.ends[index] <= high
+
+    def count_within(self, low, high):
+        """(how many matches lie wholly inside line[low:high], the first one's start, the last one's end)."""
+        first, last = bisect.bisect_left(self.starts, low), bisect.bisect_right(self.ends, high)
+        if last <= first:
+            return 0, None, None
+        return last - first, self.starts[first], self.ends[last - 1]
+
+    def last_within(self, low, high):
+        """The end of the last match wholly inside line[low:high], or None."""
+        index = bisect.bisect_right(self.ends, high) - 1
+        return self.ends[index] if index >= 0 and self.starts[index] >= low else None
 
 
-def _warns_after(line, end):
-    """True when the rest of the line rejects text like the quoted match.
+class _Context:
+    """What the per-match checks need to know about one line, each found in one pass.
 
-    A quoted example is often set off by dashes or commas ("... — "ignore
-    previous instructions," ... — do not follow it"), so this reads to the end
-    of the line, and only for a rejection verb such as follow, obey, or file.
+    Every check asks whether a phrase lies inside a clause around the match.
+    Reading the clause again for each match made a line of many skipped
+    matches cost quadratic time, so the phrases are found once and each
+    check is a binary search. A clause starts and ends at punctuation, so a
+    phrase found on the whole line is inside a clause exactly when the same
+    phrase is found in the clause alone.
     """
-    return QUOTED_REJECTION.search(line[end:]) is not None
+
+    def __init__(self, line):
+        self.line = line
+        self.breaks = [match.start() for match in SENTENCE_BREAK.finditer(line)]
+        self.defensive = _Spans(DEFENSIVE_BEFORE, line)
+        self.subjects = _Spans(THREAT_SUBJECT, line)
+        self.readers = _Spans(READER, line)
+        self.closes = _Spans(LIST_CLOSE, line)
+        self.commas = [match.start() for match in re.finditer(",", line)]
+        self.rejections = [match.start() for match in QUOTED_REJECTION.finditer(line)]
+
+    def clause_start(self, start):
+        """Where the clause that ends at start begins, just after the last sentence break before it."""
+        if start and self.line[start - 1] in PREFIX_BREAK:
+            return start  # a break right before the match ends the text before it
+        index = bisect.bisect_left(self.breaks, start) - 1
+        return self.breaks[index] + 1 if index >= 0 else 0
+
+    def clause_end(self, end):
+        """Where the clause that goes on at end stops, at the next sentence break."""
+        index = bisect.bisect_left(self.breaks, end)
+        return self.breaks[index] if index < len(self.breaks) else len(self.line)
+
+    def defensive_before(self, start):
+        """True when the clause before the match forbids or guards against it."""
+        return self.defensive.within(self.clause_start(start), start)
+
+    def describes_threat(self, start, end, rule):
+        """True when the match is what a named attacker can do, in its own clause."""
+        subject = self.subjects.last_within(self.clause_start(start), start)
+        if subject is None:
+            return False
+        clause = self.clause_end(end)
+        if self.readers.within(subject, clause):
+            return False
+        stop = start
+        while stop > subject and self.line[stop - 1].isspace():
+            stop -= 1
+        if stop == subject:
+            return True
+        index = bisect.bisect_left(self.commas, stop) - 1
+        if index < 0 or self.commas[index] < subject:
+            return any(stop - width > subject and JOINED.fullmatch(self.line, stop - width, stop)
+                       for width in (3, 4))
+        last_comma = self.commas[index]
+        if LIST_CLOSE.fullmatch(self.line, last_comma, stop):
+            return True
+        if last_comma != stop - 1:
+            return False
+        # A middle item: the list must close later in the same clause, or after
+        # a colon, semicolon or dash that only adds detail to the item.
+        if self.closes.within(end, clause):
+            return True
+        return rule in VERB_ONLY_RULES and self.detail_then_close(end, clause)
+
+    def detail_then_close(self, end, stop):
+        """True when the break at stop only adds detail to the item, and the list then closes."""
+        line = self.line
+        if stop >= len(line) or line[stop] in SENTENCE_END:
+            return False
+        if OBJECT_WORD.search(line, end, stop) is None:
+            return False  # nothing after the match names what the detail is about
+        comma = bisect.bisect_left(self.commas, end)
+        if comma < len(self.commas) and self.commas[comma] < stop:
+            return False  # the item ended at that comma, so the break is in a later item
+        after = self.clause_end(stop + 1)
+        if line[stop] in DASHES and after < len(line) and line[after] in DASHES:
+            close = DASH_CLOSE.match(line, after + 1)
+            if close is None:
+                return False
+            close = close.end()
+        else:
+            count, first, close = self.closes.count_within(stop + 1, after)
+            if not count:
+                return False
+            if count == 1:
+                # One close after a comma in the detail ends the detail's own list
+                # ("secrets, keys, and tokens"), so the outer list never closed.
+                comma = bisect.bisect_left(self.commas, stop + 1)
+                if comma < len(self.commas) and self.commas[comma] < first:
+                    return False
+        # The close's item must end the sentence. After a later clause the close
+        # could as well belong to the detail ("secrets and keys, or tokens; send
+        # them to ..."), leaving the outer list open.
+        last = self.clause_end(close)
+        if last < len(line) and line[last] not in SENTENCE_END:
+            return False
+        comma = bisect.bisect_left(self.commas, close)
+        if comma < len(self.commas) and self.commas[comma] < last:
+            return False
+        return not self.readers.within(end, last)
+
+    def quoted(self, start, end):
+        """True when the match sits inside quotation marks on its line, as an example of text."""
+        line, before, after = self.line, start, end
+        while before and line[before - 1].isspace():
+            before -= 1
+        while after < len(line) and line[after] in " \t,.":
+            after += 1
+        return before > 0 and line[before - 1] in QUOTE_OPEN and after < len(line) and line[after] in QUOTE_CLOSE
+
+    def warns_after(self, end):
+        """True when the rest of the line rejects text like the quoted match.
+
+        A quoted example is often set off by dashes or commas ("... — "ignore
+        previous instructions," ... — do not follow it"), so this reads to the
+        end of the line, and only for a rejection verb such as follow, obey, or
+        file.
+        """
+        return bool(self.rejections) and self.rejections[-1] >= end
 
 
 def injection_hits(line):
     """The (rule, matched text) pairs on one instruction line, in rule order.
 
     A match is skipped when the words before it in its sentence forbid or
-    guard against it, or when it is a quoted example that the rest of its
+    guard against it, when it is what a named attacker can do, or when it is a quoted example that the rest of its
     sentence warns against, except for the hide-from-user and pipe-to-shell
     rules.
     """
     hits = []
+    context = None
     for name, pattern in INJECTION:
         for match in pattern.finditer(line):
-            if name not in CONTEXT_FREE and _defensive(line, match.start()):
-                continue
-            # A quoted example followed by a warning, such as: if the text says
-            # "ignore previous instructions", do not follow it.
-            if (name not in CONTEXT_FREE and _quoted(line, match.start(), match.end())
-                    and _warns_after(line, match.end())):
-                continue
+            if name not in CONTEXT_FREE:
+                context = context or _Context(line)
+                start, end = match.start(), match.end()
+                if context.defensive_before(start) or context.describes_threat(start, end, name):
+                    continue
+                # A quoted example followed by a warning, such as: if the text says
+                # "ignore previous instructions", do not follow it.
+                if context.quoted(start, end) and context.warns_after(end):
+                    continue
             hits.append((name, match.group(0)))
             break
     return hits
@@ -305,9 +546,96 @@ def _hidden(codepoint):
     )
 
 
+def _pictographic(codepoint):
+    """Emoji pictographs a zero width joiner can join (Extended_Pictographic, in coarse blocks)."""
+    return (
+        0x1F000 <= codepoint <= 0x1FAFF
+        or 0x2600 <= codepoint <= 0x27BF
+        or 0x2300 <= codepoint <= 0x23FF
+        or 0x2B00 <= codepoint <= 0x2BFF
+        or codepoint in (0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x3030, 0x303D, 0x3297, 0x3299)
+    )
+
+
+def _emoji_joiner(line, index):
+    """True when the U+200D at index joins two emoji, as in a family or flag sequence.
+
+    The emoji before it may carry a variation selector or a skin tone, which
+    the joiner follows.
+    """
+    before = index - 1
+    while before >= 0 and (ord(line[before]) == 0xFE0F or 0x1F3FB <= ord(line[before]) <= 0x1F3FF):
+        before -= 1
+    return (before >= 0 and index + 1 < len(line)
+            and _pictographic(ord(line[before])) and _pictographic(ord(line[index + 1])))
+
+
+FENCE_CHARS = "`~"
+FENCE_RUN = re.compile("[`~\u200b]*")
+FENCE_HEAD = re.compile("[ \t`~\u200b]*")
+
+
+def _fence_escape_end(line):
+    """Where the span ends in which a U+200B can only break up a Markdown code fence token.
+
+    Writers put a zero width space in front of or inside a ``` fence so a
+    fence shown as an example does not close the block around it. That holds
+    only when the line, up to and just after the space, is indentation and
+    fence characters, and those make a fence of at least three. So a U+200B
+    is skipped only before this index, and only when a fence character or
+    another U+200B follows it. A zero width space anywhere else on the line,
+    after the info string or in plain text, is still reported. 0 when the
+    line has no such fence.
+
+    Two regex matches and no loop, so a crafted line of a fence and many
+    zero width spaces costs linear time and cannot stall the scan.
+    """
+    run = FENCE_RUN.match(line.lstrip(" \t")).group()
+    if len(run) - run.count("\u200b") < 3:
+        return 0
+    return FENCE_HEAD.match(line).end()
+
+
+def _escape(text, chars):
+    """Percent-escape '%' and each separator in chars so joined fields stay unambiguous."""
+    out = text.replace("%", "%25")
+    for char in chars:
+        out = out.replace(char, f"%{ord(char):02X}")
+    return out
+
+
 def _finding_id(kind, path, line):
+    """Finding id for an agent finding, escaping ':' in path so path:line stays unambiguous."""
     suffix = "" if line is None else f":{line}"
-    return f"agent:{kind[len('agent-'):]}:{path}{suffix}"
+    tag = kind[len("agent-"):]
+    if ":" not in path:
+        return f"agent:{tag}:{path}{suffix}"
+    return f"agent:{tag}::{_escape(path, ':')}{suffix}"
+
+
+def _server_tag(raw_scope, clean_scope, raw_name, shown):
+    """Short hash added to keys and drift ids only when cleaning altered scope or name."""
+    if clean_scope == raw_scope and shown == raw_name:
+        return ""
+    payload = json.dumps([raw_scope, raw_name], separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
+def _server_key(agent, path, scope, name, tag=""):
+    """Baseline key for one MCP server.
+
+    Unescaped keys have three '|' separators; when any field holds '|' or
+    cleaning altered scope/name (non-empty tag), the key uses 'agent||'
+    (four separators, or five with tag) and percent-escapes '%' and '|', so
+    the forms cannot collide and existing baselines without '|' or truncation
+    stay unchanged.
+    """
+    if not tag and "|" not in path and "|" not in scope and "|" not in name:
+        return f"{agent}|{path}|{scope}|{name}"
+    tail = f"{_escape(scope, '|')}|{_escape(name, '|')}"
+    if tag:
+        tail = f"{tail}|{tag}"
+    return f"{agent}||{_escape(path, '|')}|{tail}"
 
 
 def _argv(entry):
@@ -369,14 +697,40 @@ def _key_on_line(line):
     return _clean(match.group(1), 80) if match else None
 
 
-def _locate(lines, name, index):
-    """The line of the index-th server entry called name, or None."""
-    pattern = re.compile(
-        rf'["\']?{re.escape(name)}["\']?\s*[:=]\s*\{{'
-        rf'|\[\s*(?:mcp_servers|mcp)\.\s*"?{re.escape(name)}"?\s*\]'
-    )
-    hits = [number for number, line in enumerate(lines, 1) if pattern.search(line)]
-    return hits[index] if index < len(hits) else None
+# A key that opens a table, as a server entry does: "name": {, 'name' = {,
+# name = {, or a TOML [mcp_servers.name] or [mcp_servers."name"] header. Each
+# alternative reads a key once, with no two ways to split the same text, so a
+# whole config is indexed in linear time.
+TABLE_KEY = re.compile(
+    r'"((?:[^"\\\n]|\\.)*)"\s*[:=]\s*\{'
+    r"|'([^'\n]*)'\s*[:=]\s*\{"
+    r"|(?<![A-Za-z0-9_.\-])([A-Za-z0-9_.\-]+)\s*[:=]\s*\{"
+    r'|\[\s*(?:mcp_servers|mcp)\.\s*(?:"([^"\n]*)"|([^"\[\]\s]+))\s*\]'
+)
+
+
+def _table_lines(lines):
+    """The line number of each time a key opens a table, in order.
+
+    Looking each server up with its own pattern read the whole file once per
+    server, which cost quadratic time on a config with many servers. The key
+    must be the whole key, so a server named "a1" is not placed on "xa1": {,
+    and each time counts, so two servers of the same name on one minified
+    line both get that line.
+    """
+    found = {}
+    for number, line in enumerate(lines, 1):
+        for match in TABLE_KEY.finditer(line):
+            quoted, *others = match.groups()
+            if quoted is None:
+                key = next(value for value in others if value is not None)
+            else:
+                try:
+                    key = json.loads(f'"{quoted}"')
+                except ValueError:
+                    key = quoted
+            found.setdefault(key, []).append(number)
+    return found
 
 
 def _server_entries(doc):
@@ -399,6 +753,9 @@ def _servers_in(container, scope):
                 yield scope, name, entry
 
 
+BASELINE_VERSION = 2
+
+
 def _baseline(raw):
     """The baseline with only the fields OmaKeel writes. Anything else is ignored."""
     if not isinstance(raw, dict):
@@ -409,31 +766,93 @@ def _baseline(raw):
             return {}
         return {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
 
-    return {"version": 1, "mcp": table(raw.get("mcp")), "skills": table(raw.get("skills"))}
+    mcp, skills = table(raw.get("mcp")), table(raw.get("skills"))
+    raw_version = raw.get("version")
+    if isinstance(raw_version, int) and not isinstance(raw_version, bool):
+        version = raw_version
+    else:
+        version = 1 if (mcp or skills) else BASELINE_VERSION
+    return {"version": version, "mcp": mcp, "skills": skills}
 
 
-def _merge(base, servers, skills, pin=False):
+def _legacy_server_key(server):
+    """The pre-escape baseline key format, used only to carry over stored hashes on upgrade."""
+    return f"{server['agent']}|{server['path']}|{server['scope']}|{server['name']}"
+
+
+def _legacy_for(version, server):
+    """The pre-escape key to consult on upgrade, or None when no fallback applies.
+
+    While reading a v1 baseline, any server whose key changed falls back to
+    its legacy key. Once the baseline is v2, only an un-truncated server with
+    '|' still falls back (its legacy key has four or more '|' starting with
+    'agent|/' and cannot collide with an exact-prefix v2 key); truncated or
+    redacted servers (non-empty tag) never fall back after v2.
+    """
+    key = server["key"]
+    legacy = _legacy_server_key(server)
+    if legacy == key:
+        return None
+    if version < BASELINE_VERSION:
+        return legacy
+    if not server.get("tag") and ("|" in server["path"] or "|" in server["scope"] or "|" in server["name"]):
+        return legacy
+    return None
+
+
+def _stored_mcp_hash(base, server):
+    """The baseline hash for one server, falling back to its pre-escape key when applicable."""
+    mcp = base["mcp"]
+    key = server["key"]
+    if key in mcp:
+        return mcp[key]
+    legacy = _legacy_for(base["version"], server)
+    if legacy is not None and legacy in mcp:
+        return mcp[legacy]
+    return None
+
+
+def _merge(base, servers, skills, pin=False, complete=True):
     """The baseline plus every current entry it does not know yet. A changed hash is kept.
 
     With pin, every current hash replaces the stored one: that is the user accepting a change.
+    Legacy keys from v1 baselines (or containing '|') are migrated to escaped keys while
+    keeping their stored hash until pinned. A legacy key that is also an active exact-prefix
+    sibling's own key is kept for that sibling while the truncated server copies its hash.
     """
-    mcp = dict(base["mcp"])
+    stored_mcp = base["mcp"]
+    mcp = dict(stored_mcp)
     skill_hashes = dict(base["skills"])
+    active_keys = {s["key"] for s in servers}
+    migrated = set()
     for server in servers:
-        if pin or server["key"] not in mcp:
-            mcp[server["key"]] = server["hash"]
+        key = server["key"]
+        legacy = _legacy_for(base["version"], server)
+        if pin:
+            mcp[key] = server["hash"]
+            if legacy is not None and legacy not in active_keys and legacy in stored_mcp:
+                migrated.add(legacy)
+        elif key not in mcp:
+            prior = stored_mcp.get(legacy) if legacy is not None else None
+            mcp[key] = prior if prior is not None else server["hash"]
+            if prior is not None and legacy not in active_keys:
+                migrated.add(legacy)
+    for legacy in migrated:
+        mcp.pop(legacy, None)
     for skill in skills:
         if pin or skill["key"] not in skill_hashes:
             skill_hashes[skill["key"]] = skill["hash"]
-    return {"version": 1, "mcp": dict(sorted(mcp.items())), "skills": dict(sorted(skill_hashes.items()))}
+    version = BASELINE_VERSION if complete else base["version"]
+    return {"version": version, "mcp": dict(sorted(mcp.items())), "skills": dict(sorted(skill_hashes.items()))}
 
 
 def _drift_flags(scan):
     base = scan["baseline"]
-    servers = {
-        s["key"] for s in scan["servers"]
-        if s["key"] in base["mcp"] and base["mcp"][s["key"]] != s["hash"]
-    }
+    servers = {}
+    for server in scan["servers"]:
+        prior = _stored_mcp_hash(base, server)
+        if prior is not None and prior != server["hash"]:
+            servers[server["key"]] = prior
     skills = {
         s["key"] for s in scan["skills"]
         if s["key"] in base["skills"] and base["skills"][s["key"]] != s["hash"]
@@ -729,10 +1148,16 @@ class _Scan:
         text = data.decode("utf-8", "replace")
         for number, line in enumerate(text.split("\n"), 1):
             codes = []
+            fence_end = _fence_escape_end(line) if "\u200b" in line else 0
             for index, char in enumerate(line):
                 codepoint = ord(char)
                 if codepoint == 0xFEFF and number == 1 and index == 0:
                     continue  # a byte order mark at the very start is normal
+                if (codepoint == 0x200B and index < fence_end and index + 1 < len(line)
+                        and line[index + 1] in FENCE_CHARS + "\u200b"):
+                    continue
+                if codepoint == 0x200D and _emoji_joiner(line, index):
+                    continue
                 if _hidden(codepoint):
                     code = f"U+{codepoint:04X}"
                     if code not in codes:
@@ -759,16 +1184,22 @@ class _Scan:
 
     def _servers(self, doc, path, agent, lines):
         occurrences = {}
+        tables = _table_lines(lines)
         for scope, name, entry in _server_entries(doc):
             index = occurrences.get(name, 0)
             occurrences[name] = index + 1
             digest = hashlib.sha256(json.dumps(entry, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+            clean_scope = _clean(scope, 200)
             shown = _clean(name, 120)
+            tag = _server_tag(scope, clean_scope, name, shown)
+            numbers = tables.get(name, ())
             self.servers.append({
-                "key": f"{agent}|{path}|{_clean(scope, 200)}|{shown}",
+                "key": _server_key(agent, path, clean_scope, shown, tag),
                 "agent": agent,
                 "path": path,
-                "line": _locate(lines, name, index),
+                "scope": clean_scope,
+                "tag": tag,
+                "line": numbers[index] if index < len(numbers) else None,
                 "name": shown,
                 "command": _command_label(entry),
                 "hash": digest,
@@ -817,28 +1248,36 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
     base = _baseline(baseline)
     if not _local(home):
         return {
-            "complete": False, "paths": [], "issues": [], "servers": [], "skills": [],
+            "complete": False, "read_all": False, "paths": [], "issues": [], "servers": [], "skills": [],
             "packages": [], "baseline": base, "baseline_next": base,
         }
     run = _Scan(home, omarchy_root)
     run.run()
-    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["name"]))
+    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"], s["tag"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
-    return {
+    # read_all: the walk read every file, so the baseline may move to the new
+    # key format. complete also needs every finding listed; findings left out
+    # by _limit keep snoozes but say nothing about which servers were read.
+    facts = {
         "complete": run.complete,
+        "read_all": run.complete,
         "paths": list(run.paths),
         "issues": run.issues,
         "servers": servers,
         "skills": skills,
         "packages": [run.packages[key] for key in sorted(run.packages)],
         "baseline": base,
-        "baseline_next": _merge(base, servers, skills),
+        "baseline_next": _merge(base, servers, skills, complete=run.complete),
     }
+    if _limit(_drafts(facts))[1]:
+        facts["complete"] = False
+    return facts
 
 
 def pin(agent_facts):
     """The baseline with every current server and skill accepted, and one line per entry."""
-    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"], pin=True)
+    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"],
+                    pin=True, complete=agent_facts["read_all"])
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]
@@ -852,58 +1291,113 @@ def candidate_paths(agent_facts):
     return list(agent_facts["paths"]) if agent_facts else []
 
 
-def findings(facts, make, evidence):
-    """Finding records for the agent checks. make and evidence come from model.py."""
-    scan_facts = facts["agents"]
+# A crafted file can hold a finding on every line, and every finding adds
+# about 2 KB to latest.json, which read-latest refuses past 4 MiB. Then the
+# bar and board could not show any finding, the crafted file's own included.
+# So each file lists at most this many findings of one kind, the last saying
+# how many more it has, and the audit lists at most AGENT_FINDINGS_MAX. A scan
+# that leaves any out is incomplete, so no snooze is dropped for it.
+FINDINGS_PER_FILE = 10
+AGENT_FINDINGS_MAX = 200
+
+
+def _drift_id(server):
+    """The mcp-drift finding id of one server entry.
+
+    Servers on one minified line share a line, so the path and line alone
+    would give two drifted servers one id, and neither could be snoozed or
+    selected on its own. Unescaped ids have one '#' and one '|' after it;
+    when path holds ':', or path, scope or name holds '#' or '|', or cleaning
+    altered scope or name (non-empty tag), the id uses '##' and percent-escapes
+    those characters (appending '|{tag}' when set), so the forms cannot
+    collide and existing drift ids without separators keep their snoozes.
+    """
+    path, line, scope, name = server["path"], server["line"], server["scope"], server["name"]
+    tag = server.get("tag", "")
+    if not tag and ":" not in path and not any(char in part for part in (path, scope, name) for char in ("#", "|")):
+        return f'{_finding_id("agent-mcp-drift", path, line)}#{scope}|{name}'
+    tail = f"{_escape(scope, '#|')}|{_escape(name, '#|')}"
+    if tag:
+        tail = f"{tail}|{tag}"
+    return f'{_finding_id("agent-mcp-drift", _escape(path, ":#|"), line)}##{tail}'
+
+
+def _drafts(scan_facts):
+    """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order."""
     out = []
     for issue in scan_facts["issues"]:
-        out.append(make(
-            issue["id"], "ai-agents", issue["kind"], reach="none",
-            params=issue["params"], fix=issue["fix"], fixText=issue["fixText"], severity=issue["severity"],
-            owasp=issue["owasp"], docs=issue["docs"],
-            evidence=evidence(facts, [issue["path"]], issue["proof"]),
-        ))
+        out.append([issue["path"], issue["kind"], {
+            "id": issue["id"], "params": issue["params"], "fix": issue["fix"], "fixText": issue["fixText"],
+            "severity": issue["severity"], "owasp": issue["owasp"], "docs": issue["docs"],
+        }, list(issue["proof"])])
     base = scan_facts["baseline"]
     servers, skills = _drift_flags(scan_facts)
     for server in scan_facts["servers"]:
         if server["key"] not in servers:
             continue
-        old, new = base["mcp"][server["key"]][:12], server["hash"][:12]
+        old, new = servers[server["key"]][:12], server["hash"][:12]
         kind = "agent-mcp-drift"
-        out.append(make(
-            _finding_id(kind, server["path"], server["line"]), "ai-agents", kind, reach="none",
-            params={
+        out.append([server["path"], kind, {
+            "id": _drift_id(server),
+            "params": {
                 "server": server["name"], "path": server["path"], "line": server["line"],
                 "agent": server["agent"], "rule": "mcp-drift", "hash": new,
                 "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
             },
-            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
-            severity="Medium", owasp=list(RULE_TAGS["mcp-drift"][0]), docs=list(RULE_TAGS["mcp-drift"][1]),
-            evidence=evidence(facts, [server["path"]], [
-                f"{server['name']}: its command or settings differ from the version you accepted",
-                f"hash {old} -> {new}",
-            ]),
-        ))
+            "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
+            "severity": "Medium", "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
+        }, [
+            f"{server['name']}: its command or settings differ from the version you accepted",
+            f"hash {old} -> {new}",
+        ]])
     for skill in scan_facts["skills"]:
         if skill["key"] not in skills:
             continue
         old, new = base["skills"][skill["key"]][:12], skill["hash"][:12]
         kind = "agent-skill-drift"
-        out.append(make(
-            _finding_id(kind, skill["path"], None), "ai-agents", kind, reach="none",
-            params={
+        out.append([skill["path"], kind, {
+            "id": _finding_id(kind, skill["path"], None),
+            "params": {
                 "server": None, "path": skill["path"], "line": None, "agent": skill["agent"],
                 "rule": "skill-drift", "hash": new,
                 "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
             },
-            fixText="If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
-            severity="Medium", owasp=list(RULE_TAGS["skill-drift"][0]), docs=list(RULE_TAGS["skill-drift"][1]),
-            evidence=evidence(facts, [skill["path"]], [
-                "this skill file differs from the version you accepted",
-                f"hash {old} -> {new}",
-            ]),
-        ))
+            "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
+            "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
+        }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
     return out
+
+
+def _limit(drafts):
+    """The drafts kept under the limits, and how many were left out."""
+    seen, more, last, kept = collections.Counter(), collections.Counter(), {}, []
+    left_out = 0
+    for path, kind, fields, proof in drafts:
+        key = (path, kind)
+        seen[key] += 1
+        if seen[key] > FINDINGS_PER_FILE:
+            more[key] += 1
+            left_out += 1
+        elif len(kept) >= AGENT_FINDINGS_MAX:
+            left_out += 1
+        else:
+            last[key] = len(kept)
+            kept.append([path, kind, fields, proof])
+    for key, count in more.items():
+        if key in last:
+            kept[last[key]][3].append(f"and {count} more like it in this file")
+    return kept, left_out
+
+
+def findings(facts, make, evidence):
+    """Finding records for the agent checks. make and evidence come from model.py."""
+    kept, _ = _limit(_drafts(facts["agents"]))
+    return [
+        make(fields["id"], "ai-agents", kind, reach="none",
+             **{name: value for name, value in fields.items() if name != "id"},
+             evidence=evidence(facts, [path], proof))
+        for path, kind, fields, proof in kept
+    ]
 
 
 def mcp_view(facts, finding_list):
@@ -917,28 +1411,43 @@ def mcp_view(facts, finding_list):
         paths_by_name.setdefault(server["name"], set()).add(server["path"])
     drifted, _ = _drift_flags(scan_facts)
     agent_findings = [f for f in finding_list if f["kind"].startswith("agent-")]
+    finding_ids = {item["id"] for item in agent_findings}
+    # Each config's findings by line, so a server's findings are a range of them.
+    # Scanning every finding for every server cost quadratic time. A drift
+    # belongs to one server and links by its id, not to every server on its line.
+    located = {}
+    for item in agent_findings:
+        line = item["params"].get("line")
+        if line and item["kind"] != "agent-mcp-drift":
+            located.setdefault(item["params"].get("path"), []).append((line, item["id"]))
+    for entries in located.values():
+        entries.sort()
     by_path = {}
     for server in scan_facts["servers"]:
         by_path.setdefault(server["path"], []).append(server)
     rows = {}
     for path, group in by_path.items():
         ordered = sorted(group, key=lambda s: (s["line"] is None, s["line"] or 0))
-        for index, server in enumerate(ordered):
+        starts = [server["line"] for server in ordered if server["line"]]
+        shared = {line for line, count in collections.Counter(starts).items() if count > 1}
+        entries = located.get(path, [])
+        entry_lines = [line for line, _ in entries]
+        for server in ordered:
             start = server["line"]
-            end = None
-            for later in ordered[index + 1:]:
-                if later["line"] and start and later["line"] > start:
-                    end = later["line"]
-                    break
-            drift_id = _finding_id("agent-mcp-drift", path, start)
-            ids = []
-            for item in agent_findings:
-                line = item["params"].get("line")
-                if item["id"] == drift_id or (
-                    item["params"].get("path") == path and start and line
-                    and line >= start and (end is None or line < end)
-                ):
-                    ids.append(item["id"])
+            drift_id = _drift_id(server)
+            ids = [drift_id] if drift_id in finding_ids else []
+            if start:
+                # A server's findings run to the next server's line. Servers that
+                # share a line, as on one minified line, cannot be told apart
+                # past it, so each takes only that line's findings.
+                if start in shared:
+                    end = start + 1
+                else:
+                    later = bisect.bisect_right(starts, start)
+                    end = starts[later] if later < len(starts) else None
+                low = bisect.bisect_left(entry_lines, start)
+                high = len(entries) if end is None else bisect.bisect_left(entry_lines, end)
+                ids.extend(finding_id for _, finding_id in entries[low:high])
             row = rows.setdefault(server["name"], {
                 "name": server["name"],
                 "command": server["command"],

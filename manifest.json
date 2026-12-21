@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.il00k.omakeel",
   "name": "OmaKeel",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "author": "il00k",
   "license": "MIT",
   "description": "Stays hidden while this machine has nothing urgent, and explains in plain words what needs attention: known exploited or loaded vulnerable packages, a kernel waiting for reboot, services exposed past the firewall, and risky AI agent or MCP settings",

@@ -54,8 +54,14 @@ def _report(document):
         _say(f"  [{marker}] {finding['id']}")
 
 
-def _scan(paths, now, deps):
+def _scan(paths, now, deps, if_missing=False):
+    """Scan and write latest.json. With if_missing, a scan that finds
+    latest.json already there once it holds the lock returns None instead:
+    the bar widget and the board can both ask for the first scan, and only
+    one of them runs it."""
     with state.locked(paths.state_dir):
+        if if_missing and os.path.lexists(paths.latest):
+            return None
         config = model.normalize_config(state.read_json(paths.config, {}))
         facts = collect.collect_facts(config, now, paths, deps)
         previous = _load_document(paths)
@@ -131,6 +137,8 @@ def build_parser():
 
     scan_cmd = commands.add_parser("scan", help="scan now and write latest.json")
     scan_cmd.add_argument("--json", action="store_true", help="print the document as JSON")
+    scan_cmd.add_argument("--if-missing", action="store_true",
+                          help="scan only when there is no latest.json yet, checked under the scan lock")
 
     status_cmd = commands.add_parser("status", help="show the last scan")
     status_cmd.add_argument("--json", action="store_true", help="print the document as JSON")
@@ -147,6 +155,7 @@ def build_parser():
                             help="switches: " + ", ".join(sorted(model.DEFAULT_CONFIG)))
 
     commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
+    commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
     open_cmd.add_argument("path")
@@ -160,7 +169,10 @@ def main(argv=None, env=None, now=None, deps=None):
     deps = deps or collect.Deps()
 
     if args.command == "scan":
-        document = _scan(paths, now, deps)
+        document = _scan(paths, now, deps, if_missing=args.if_missing)
+        if document is None:
+            _say("A scan already exists. Nothing to do.")
+            return EXIT_OK
         if args.json:
             _say(json.dumps(document, indent=2, sort_keys=True))
         else:
@@ -201,6 +213,17 @@ def main(argv=None, env=None, now=None, deps=None):
     if args.command == "agents-pin":
         for line in _pin(paths, deps.sources):
             _say(line)
+        return EXIT_OK
+
+    if args.command == "read-latest":
+        status, data = state.read_latest_bounded(paths.latest)
+        if status == "missing":
+            return EXIT_NO_SCAN
+        if status != "ok":
+            sys.stderr.write("latest.json is too large or not a regular file. Run `omakeel-scan scan` to rewrite it.\n")
+            return EXIT_REFUSED
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
         return EXIT_OK
 
     if args.command == "open-check":

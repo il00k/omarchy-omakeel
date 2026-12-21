@@ -40,6 +40,23 @@ test("every tool the Python chooser lists as missing shows on the Checks tab", (
   }
 })
 
+test("one notification tool present keeps the other off the Checks tab, and labels come from the scanner", () => {
+  const config = Object.assign({}, ALL_ON)
+  const { rows } = pythonRows(config, { "omarchy-notification-send": true })
+  const shown = M.prereqRows({ config, prereqs: rows }, t)
+  const tools = shown.map((r) => r.tool)
+  assert.ok(!tools.includes("notify-send"), "omarchy-notification-send already sends alerts")
+  assert.ok(!tools.includes("omarchy-notification-send"))
+  const byTool = Object.fromEntries(shown.map((r) => [r.tool, r]))
+  assert.equal(byTool.checkupdates.featureLabel, "verified fixes")
+  assert.equal(byTool.docker.featureLabel, "Docker publishing")
+})
+
+test("a row without a scanner label falls back to the switch label", () => {
+  const shown = M.prereqRows({ config: ALL_ON, prereqs: [{ tool: "fwupdmgr", feature: "firmware", present: false }] }, t)
+  assert.equal(shown[0].featureLabel, en["board.check.firmware"])
+})
+
 test("a tool that is present, or whose switch is off, stays off the Checks tab", () => {
   const config = Object.assign({}, ALL_ON, { exposure: false })
   const { rows } = pythonRows(config, { "arch-audit": true })

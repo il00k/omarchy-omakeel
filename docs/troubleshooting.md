@@ -13,24 +13,29 @@ python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan statu
 
 The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 
-- A scan has run. The card says "No scan yet" otherwise. Press **Rescan**.
+- A scan has run. The card says "No scan yet" otherwise. Press **Rescan**. While the first scan runs, the icon shows "…" and the card says "Scanning this machine".
 - `status` shows `urgent 0 warning 0`. Quiet findings alone never show the icon. Open the board to see them.
 - **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
 - The finding is not snoozed. Snoozed findings never count. The **Snoozed** tab on the board lists them.
 
 ## The icon shows "?"
 
-A check could not run, so OmaKeel cannot say the machine is clear. The card names what was not checked:
+The icon shows "?" whenever OmaKeel cannot say the machine is clear:
 
-- **arch-audit is not installed:** see [Install arch-audit for package checks](#install-arch-audit-for-package-checks).
-- **arch-audit failed:** see [arch-audit could not check packages](#arch-audit-could-not-check-packages).
-- **CISA's exploited list (not available):** see [CISA's exploited list is not available](#cisas-exploited-list-is-not-available).
+- **OmaKeel could not read its last scan.** `latest.json` is over 4 MiB, a symlink, not a regular file, or not a scan file. The card and the board say so. Press **Rescan** to write a new one.
+- **OmaKeel could not run its scanner to read the last scan.** `omakeel-scan read-latest` did not run or crashed, so `latest.json` was never checked: `python3` is missing, or the plugin's `bin/omakeel-scan` is gone or broken. The bar icon shows "?", and the card and the board say so. Install `python3` or reinstall the plugin, then reopen the board. OmaKeel does not start a first scan here, since the scan needs the same scanner.
+- **The first scan failed.** The card shows "The scan failed" with the first line of the error. See [below](#the-scan-failed-in-the-card-or-board).
+- **A check could not run.** The card names what was not checked:
+
+  - **arch-audit is not installed:** see [Install arch-audit for package checks](#install-arch-audit-for-package-checks).
+  - **arch-audit failed:** see [arch-audit could not check packages](#arch-audit-could-not-check-packages).
+  - **CISA's exploited list (not available):** see [CISA's exploited list is not available](#cisas-exploited-list-is-not-available).
 
 Fix the cause and press **Rescan**. To stop checking packages instead, switch **Host CVEs** off on the board.
 
 ## "The scan failed" in the card or board
 
-The card and the board show the first line of the scanner's error output. Run the scan in a terminal to see the full message:
+The card and the board show the first non-empty line of the scanner's error output, cut at 200 characters. Run the scan in a terminal to see the full message:
 
 ```bash
 python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan
@@ -61,7 +66,7 @@ arch-audit --json | head
 
 ## "CISA's exploited list is not available"
 
-OmaKeel could not fetch the KEV feed and has no saved copy. Package findings still appear, just without the exploited mark. This clears once the machine can reach `cisa.gov` and you press **Rescan**.
+OmaKeel could not fetch the KEV feed and has no saved copy. Package findings still appear, just without the exploited mark. This clears once the machine can reach `https://www.cisa.gov` directly and you press **Rescan**. OmaKeel does not use `HTTPS_PROXY` or other proxy variables, so a network that allows the web only through a proxy shows this notice.
 
 "Using a saved copy" means the fetch failed but an older copy exists. Its age is 24 hours or more and it will refresh on the next scan that can reach the feed.
 

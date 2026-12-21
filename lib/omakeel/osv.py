@@ -10,7 +10,6 @@ lists a fixed version for that package.
 
 from __future__ import annotations
 
-import http.client
 import json
 import os
 import re
@@ -233,7 +232,7 @@ def check(targets, cache_path, now, request):
             for target, ids in zip(missing, ids_per_query):
                 queries[_key(target)] = {"fetched_at": now, "ids": ids}
             dirty = True
-    except (OSError, ValueError, http.client.HTTPException) as exc:
+    except (OSError, ValueError) as exc:
         return _failed(str(exc) or type(exc).__name__)
 
     hits, seen = [], set()
@@ -257,7 +256,7 @@ def check(targets, cache_path, now, request):
             continue
         try:
             fixed = parse_vuln(request(VULN_URL + vid, None))
-        except (OSError, ValueError, http.client.HTTPException):
+        except (OSError, ValueError):
             detail_failed = True
             continue
         fetched += 1

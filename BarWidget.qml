@@ -9,7 +9,9 @@ import "Model.js" as Model
 // OmaKeel bar widget: stays out of the bar while the last scan found nothing
 // urgent and no warnings, unless "Always show icon in bar" is on. When a
 // check could not run (arch-audit missing or failing, KEV unavailable) it
-// shows a neutral "?" instead, so a partial scan never looks all clear. A click
+// shows a neutral "?" instead, so a partial scan never looks all clear. The
+// "?" also stands for a latest.json that could not be read and a first scan
+// that failed, and the first scan shows as "…" while it runs. A click
 // opens a short peek: one headline, the last scan, up to three urgent or
 // warning titles, Rescan, and Open board. Count tiles and tab counts live on
 // the board, Panel.qml.
@@ -18,8 +20,8 @@ import "Model.js" as Model
 // for this id routes to Panel.qml. This widget therefore keeps no ShellIpc
 // handler for those verbs, so the two surfaces cannot fight over the same id.
 //
-// It reads one file, latest.json, through a FileView watch (inotify, no
-// polling). The scanner runs on Rescan, on the optional user timer, or from the
+// It reads one file, latest.json, through a bounded `omakeel-scan read-latest`
+// run that a FileView watch (inotify, no polling) triggers on change. The scanner runs on Rescan, on the optional user timer, or from the
 // optional pacman hook, and writes that file when it finishes.
 BarWidget {
   id: root
@@ -38,22 +40,25 @@ BarWidget {
     Commons.Color.popups.text.b, Model.SECONDARY_ALPHA)
 
   property var doc: null
+  // ok | none | error, from the last read-latest run (Model.readLatestResult).
+  property string load: "none"
   property var queue: []
   property bool busy: false
   property bool scanFailed: false
   property string lastError: ""
   property bool scanAttempted: false
+  property bool latestReread: false
   property bool popupOpen: false
 
   readonly property var summary: doc ? doc.summary : null
-  readonly property string barState: Model.barState(summary, doc ? doc.findings : [])
-  readonly property bool hasAlert: barState === "alert"
+  readonly property string surface: Model.surfaceState(load, busy, scanFailed, summary, doc ? doc.findings : [])
+  readonly property bool hasAlert: surface === "alert"
   readonly property string headline: Model.barHeadline(summary, doc ? doc.findings : [], strings.t)
   readonly property var preview: Model.barPreview(doc ? doc.findings : [])
 
   // Hidden while nothing is urgent or a warning, except while its card is open
   // or "Always show icon in bar" is on, so a clean machine can still be opened.
-  visible: Model.barShown(root.barState !== "clear", root.popupOpen, setting("alwaysShow", false))
+  visible: Model.barShown(Model.surfaceMarked(root.surface), root.popupOpen, setting("alwaysShow", false))
   implicitWidth: visible ? button.implicitWidth : 0
   implicitHeight: button.implicitHeight
 
@@ -64,21 +69,59 @@ BarWidget {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
+  // latest.json is watched, never loaded, by this FileView: preload and every
+  // read are off, so an oversized file is never pulled into shell memory here.
+  // A change only triggers the bounded reader below.
   FileView {
     id: latestFile
     path: root.stateDir + "/latest.json"
     watchChanges: true
+    preload: false
+    blockAllReads: true
     printErrors: false
-    onLoaded: root.doc = Model.parseDocument(text())
-    onLoadFailed: {
-      root.doc = null
-      // First run on a machine with no scan yet: scan once, so the card has data.
-      if (!root.scanAttempted) {
-        root.scanAttempted = true
-        root.runScanner(["scan"])
-      }
+    onFileChanged: root.readLatest()
+    Component.onCompleted: root.readLatest()
+  }
+
+  // Reads latest.json through `omakeel-scan read-latest`, which refuses a file
+  // over 4 MiB (or anything that is not a regular file) before reading it and
+  // otherwise prints at most 4 MiB. Exit 3 means there is no scan yet.
+  Process {
+    id: latestReader
+    command: ["python3", root.scannerPath, "read-latest"]
+    stdout: StdioCollector {
+      id: latestText
+      waitForEnd: true
     }
-    onFileChanged: reload()
+    // The exit comes after stdout has ended, so the collected text is complete.
+    onExited: function(code) {
+      root.applyLatest(code, latestText.text)
+    }
+  }
+
+  function readLatest() {
+    if (latestReader.running) {
+      root.latestReread = true
+      return
+    }
+    latestReader.running = true
+  }
+
+  function applyLatest(exitCode, text) {
+    var result = Model.readLatestResult(exitCode, text)
+    root.load = result.load
+    root.doc = result.doc
+    // First run on a machine with no scan yet: scan once, so the card has
+    // data. The board may start the same first scan; --if-missing makes the
+    // second one wait for the scan lock, find latest.json, and stop.
+    if (result.load === "none" && !root.scanAttempted) {
+      root.scanAttempted = true
+      root.runScanner(["scan", "--if-missing"])
+    }
+    if (root.latestReread) {
+      root.latestReread = false
+      root.readLatest()
+    }
   }
 
   // Scanner runs are queued and run one at a time, so quick clicks apply in order.
@@ -86,12 +129,12 @@ BarWidget {
     id: runner
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.lastError = text.trim()
+      onStreamFinished: root.lastError = Model.errorLine(text)
     }
     onExited: function(exitCode) {
       root.busy = false
       root.scanFailed = exitCode !== 0
-      latestFile.reload()
+      root.readLatest()
       root.pumpQueue()
     }
   }
@@ -131,7 +174,7 @@ BarWidget {
     return stamp > 0 ? new Date(stamp * 1000).toLocaleString(root.formatLocale, Locale.ShortFormat) : ""
   }
 
-  onPopupOpenChanged: if (popupOpen) latestFile.reload()
+  onPopupOpenChanged: if (popupOpen) root.readLatest()
 
   // ---- Bar
   WidgetButton {
@@ -141,9 +184,9 @@ BarWidget {
     active: root.summary !== null && root.summary.urgent > 0
     text: root.hasAlert
       ? root.shieldIcon + " " + Commons.I18n.formatNumber(root.summary.urgent + root.summary.warning)
-      : root.barState === "unknown" ? root.shieldIcon + " ?" : root.shieldIcon
-    tooltipText: root.barState === "unknown" ? strings.t("bar.unknown.tooltip")
-      : root.summary ? Model.tooltip(root.summary, strings.t) : strings.t("title")
+      : root.surface === "scanning" ? root.shieldIcon + " \u2026"
+      : Model.surfaceMarked(root.surface) ? root.shieldIcon + " ?" : root.shieldIcon
+    tooltipText: Model.surfaceTooltip(root.surface, root.summary, strings.t)
     onPressed: function(mouseButton) { root.popupOpen = !root.popupOpen }
   }
 
@@ -236,6 +279,24 @@ BarWidget {
       // Urgent red as text fails 4.5:1 on light themes; the tint carries the red.
       Rectangle {
         width: parent.width
+        visible: Model.loadNotice(root.load) !== ""
+        height: loadFailedText.implicitHeight + Style.space(12)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, Model.BADGE_TINT)
+        border.color: Commons.Color.urgent
+        border.width: Math.max(1, Style.space(1))
+
+        Label {
+          id: loadFailedText
+          x: Style.space(8)
+          y: Style.space(6)
+          width: parent.width - Style.space(16)
+          text: Model.loadNotice(root.load) !== "" ? strings.t(Model.loadNotice(root.load)) : ""
+        }
+      }
+
+      Rectangle {
+        width: parent.width
         visible: root.scanFailed
         height: scanFailedText.implicitHeight + Style.space(12)
         radius: Style.cornerRadius
@@ -260,7 +321,7 @@ BarWidget {
 
       Caption {
         width: parent.width
-        visible: root.doc === null
+        visible: root.surface === "none"
         text: strings.t("never")
       }
 

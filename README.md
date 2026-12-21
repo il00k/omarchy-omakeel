@@ -37,9 +37,10 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **Shared MCP view.** The board's **MCP servers** tab lists each server once, with every agent that sets it up, and marks servers that are shared, drifted, or linked to a finding.
 - **Opt-in intelligence.** Five checks are off until you turn them on: OSV.dev malware and advisory lookup for AI coding tools and pinned MCP packages, CIRCL CVE details, desktop alerts for newly exploited packages, firmware updates from `fwupdmgr`, and stale user apps. Each one says what it sends. See [docs/intel.md](docs/intel.md).
 - **Prerequisite chooser.** When an enabled check needs an optional tool that is not installed, the **Checks** tab shows the package and its command. OmaKeel never runs it.
-- **Send to agent.** A finding can be handed to your default agent with a prompt that asks it to explain the risk and propose the fix, and to ask before changing any file. It runs only on your click. **Copy fix prompt** does the same without launching anything. See [docs/board.md](docs/board.md).
+- **Send to agent.** A finding can be handed to your default agent with a prompt that asks it to explain the risk and propose the fix, and to ask before changing any file. It runs only on your click, and only after you confirm a note that says the agent opens with its own configured tool permissions. Where the agent has a read-only or plan-mode flag, OmaKeel passes it. **Copy fix prompt** does the same without launching anything. See [docs/board.md](docs/board.md).
 - **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
 - **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
+- **One hardened HTTPS client.** The KEV feed and the opt-in checks reach only fixed hosts, over HTTPS on port 443, with every redirect checked, one 15 second budget per request, and a size cap. See [docs/architecture.md](docs/architecture.md).
 
 ## Settings
 
@@ -74,7 +75,7 @@ omarchy-shell shell toggle io.github.il00k.omakeel '{}'
 omarchy-shell shell hide io.github.il00k.omakeel
 ```
 
-Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the board, `j`/`k` and the arrow keys move through findings, Escape or a click on the dimmed backdrop closes it.
+Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the **Findings** tab, `j`/`k` and the arrow keys move through findings (in the search box, only the arrows do), Escape or a click on the dimmed backdrop closes it.
 
 ### Board size
 

@@ -32,11 +32,15 @@ Item {
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
 
   property var doc: null
+  // ok | none | error, from the last read-latest run (Model.readLatestResult).
+  property string load: "none"
+  readonly property string surface: Model.surfaceState(load, busy, scanFailed, summary, doc ? doc.findings : [])
   property var queue: []
   property bool busy: false
   property bool scanFailed: false
   property string lastError: ""
   property bool scanAttempted: false
+  property bool latestReread: false
   property string copiedKey: ""
   property string filter: "all"
   property string query: ""
@@ -46,11 +50,12 @@ Item {
   // findings | mcp | checks: the tab the left and right panes show.
   property string view: "findings"
   property string promptTarget: Model.TARGETS[0].id
-  // Send to agent: "" | reading | sent | none | unsupported | failed. The
-  // finding is captured at the click, so a reply never lands on another card.
-  property string sendState: ""
-  property string sendAgent: ""
-  property var sendFinding: null
+  // Send to agent, as the Model.sendReduce state machine. The finding is
+  // captured at the click, so a reply never lands on another card, and the
+  // launch waits in send.argv until the user confirms it.
+  property var send: Model.SEND_IDLE
+  readonly property string sendState: send.state
+  readonly property string sendAgent: send.agent
 
   readonly property var summary: doc ? doc.summary : null
   readonly property var config: doc && doc.config ? doc.config : defaultConfig
@@ -79,6 +84,7 @@ Item {
   readonly property var prereqs: Model.prereqRows(doc, strings.t)
   readonly property string sendStatus: {
     if (root.sendState === "reading") return strings.t("send.reading")
+    if (root.sendState === "cancelled") return strings.t("send.cancelled")
     if (root.sendState === "none") return strings.t("send.none")
     if (root.sendState === "unsupported") return root.sendAgent !== ""
       ? strings.t("send.unsupported").arg(root.sendAgent) : strings.t("send.unsupported.bare")
@@ -140,18 +146,18 @@ Item {
     root.filter = "all"
     root.query = ""
     root.view = "findings"
-    root.sendState = ""
+    root.sendEvent({ type: "reset" })
     searchField.text = ""
     root.selectedIndex = 0
     root.selectedId = ""
-    latestFile.reload()
+    root.readLatest()
     root.rebuildRows()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
   function close() {
     root.opened = false
-    root.sendState = ""
+    root.sendEvent({ type: "reset" })
     if (root.hiding) return
     root.hiding = true
     if (root.shell && typeof root.shell.hide === "function")
@@ -174,6 +180,7 @@ Item {
     else if (found >= 0) root.selectedIndex = found
     else root.selectedIndex = 0
     root.rememberSelection()
+    root.sendEvent({ type: "rows", finding: root.selected, t: strings.t })
     if (root.selectedId !== keepId) detailFlick.contentY = 0
     Qt.callLater(function() {
       if (root.rows.length > 0) findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
@@ -185,16 +192,26 @@ Item {
     root.selectedIndex = Math.max(0, Math.min(index, root.rows.length - 1))
     root.rememberSelection()
     // A send status belongs to the card it was sent from; moving on clears it.
-    root.sendState = ""
+    root.sendEvent({ type: "reset" })
     findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
     detailFlick.contentY = 0
   }
 
   // Switches between the findings, MCP and Checks tabs. MCP needs servers in
-  // the document, so the tab cannot open without them.
+  // the document, so the tab cannot open without them, and a rescan that
+  // removes them moves the board back to findings.
   function setView(next) {
-    if (next === "mcp" && root.mcp === null) return
-    root.view = next
+    root.view = Model.boardView(next, root.mcp)
+  }
+
+  onMcpChanged: root.view = Model.boardView(root.view, root.mcp)
+
+  function keyName(key) {
+    if (key === Qt.Key_J) return "j"
+    if (key === Qt.Key_K) return "k"
+    if (key === Qt.Key_Down) return "down"
+    if (key === Qt.Key_Up) return "up"
+    return ""
   }
 
   function selectDelta(delta) {
@@ -212,36 +229,71 @@ Item {
     root.rebuildRows()
   }
 
+  // latest.json is watched, never loaded, by this FileView: preload and every
+  // read are off, so an oversized file is never pulled into shell memory here.
+  // A change only triggers the bounded reader below.
   FileView {
     id: latestFile
     path: root.stateDir + "/latest.json"
     watchChanges: true
+    preload: false
+    blockAllReads: true
     printErrors: false
-    onLoaded: {
-      root.doc = Model.parseDocument(text())
-      root.rebuildRows()
+    onFileChanged: root.readLatest()
+    Component.onCompleted: root.readLatest()
+  }
+
+  // Reads latest.json through `omakeel-scan read-latest`, which refuses a file
+  // over 4 MiB (or anything that is not a regular file) before reading it and
+  // otherwise prints at most 4 MiB. Exit 3 means there is no scan yet.
+  Process {
+    id: latestReader
+    command: ["python3", root.scannerPath, "read-latest"]
+    stdout: StdioCollector {
+      id: latestText
+      waitForEnd: true
     }
-    onLoadFailed: {
-      root.doc = null
-      root.rebuildRows()
-      if (!root.scanAttempted) {
-        root.scanAttempted = true
-        root.runScanner(["scan"])
-      }
+    // The exit comes after stdout has ended, so the collected text is complete.
+    onExited: function(code) {
+      root.applyLatest(code, latestText.text)
     }
-    onFileChanged: reload()
+  }
+
+  function readLatest() {
+    if (latestReader.running) {
+      root.latestReread = true
+      return
+    }
+    latestReader.running = true
+  }
+
+  function applyLatest(exitCode, text) {
+    var result = Model.readLatestResult(exitCode, text)
+    root.load = result.load
+    root.doc = result.doc
+    // The bar widget may start the same first scan; --if-missing makes the
+    // second one wait for the scan lock, find latest.json, and stop.
+    if (result.load === "none" && !root.scanAttempted) {
+      root.scanAttempted = true
+      root.runScanner(["scan", "--if-missing"])
+    }
+    root.rebuildRows()
+    if (root.latestReread) {
+      root.latestReread = false
+      root.readLatest()
+    }
   }
 
   Process {
     id: runner
     stderr: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.lastError = text.trim()
+      onStreamFinished: root.lastError = Model.errorLine(text)
     }
     onExited: function(exitCode) {
       root.busy = false
       root.scanFailed = exitCode !== 0
-      latestFile.reload()
+      root.readLatest()
       root.pumpQueue()
     }
   }
@@ -277,21 +329,21 @@ Item {
     runScanner(["scan"])
   }
 
-  Process { id: copyProcess }
-
   Timer {
     id: copiedTimer
     interval: 1600
     onTriggered: root.copiedKey = ""
   }
 
-  // Copies text with wl-copy. The key tells the card which "Copied" note to show.
+  // Copies text with wl-copy. The key tells the card which "Copied" note to
+  // show. Each copy is its own detached run: a shared Process ignores a new
+  // command while the last copy is still running, so a quick second click
+  // would copy nothing.
   function copyText(key, text) {
     if (!text) return
     root.copiedKey = key
     copiedTimer.restart()
-    copyProcess.command = ["wl-copy", "--", text]
-    copyProcess.running = true
+    Quickshell.execDetached(["wl-copy", "--", text])
   }
 
   function openCve(url) {
@@ -301,62 +353,80 @@ Item {
   }
 
   // Send to agent, on an explicit click only: read the default agent id, then
-  // launch the mapped harness with the ask-first prompt. Both steps are argv
-  // arrays. Nothing launches for "" (no default) or an unknown id.
-  function startSend() {
-    if (!root.selected || defaultAgentProcess.running) return
-    root.sendFinding = root.selected
-    root.sendAgent = ""
-    root.sendState = "reading"
-    defaultAgentProcess.command = ["omarchy-default-agent"]
-    defaultAgentProcess.running = true
+  // show the confirmation with the mapped harness. Only confirmSend launches
+  // it. Both steps are argv arrays. Nothing launches for "" (no default) or
+  // an unknown id.
+  function sendEvent(event) {
+    root.send = Model.sendReduce(root.send, event)
   }
 
-  function onDefaultAgent(output) {
-    if (root.sendState !== "reading" || !root.sendFinding) return
-    var plan = Model.sendPlan(output, root.sendFinding, strings.t)
-    if (plan.state === "none") {
-      root.sendState = "none"
-    } else if (plan.state === "unsupported") {
-      root.sendAgent = plan.agent
-      root.sendState = "unsupported"
-    } else {
-      root.sendAgent = plan.label
-      root.sendState = "sent"
-      root.launchAgent(plan.argv)
+  function startSend() {
+    if (!root.selected) return
+    root.sendEvent({ type: "start", finding: root.selected })
+    if (root.sendState !== "reading") return
+    var serial = root.send.serial
+    var lookup = agentLookupComponent.createObject(root, { serial: serial })
+    if (lookup === null) {
+      root.sendEvent({ type: "agent", serial: serial, exitCode: -1, output: "", t: strings.t })
+      return
     }
+    lookup.running = true
+  }
+
+  function confirmSend() {
+    var argv = root.send.argv
+    root.sendEvent({ type: "confirm" })
+    if (root.sendState === "sent") root.launchAgent(argv, root.send.serial)
+  }
+
+  function cancelSend() {
+    root.sendEvent({ type: "cancel" })
   }
 
   // A terminal lives as long as its window, so each launch gets a Process of
   // its own; a shared one would refuse the next send until the window closed.
+  // Its exit carries the send's serial, so a window closed after the user
+  // moved on cannot mark a later send failed, and the Process is destroyed
+  // once it ends.
   Component {
     id: launchComponent
     Process {
+      property int serial: 0
       onExited: function(exitCode) {
-        if (exitCode !== 0) root.sendState = "failed"
+        root.sendEvent({ type: "launched", serial: serial, exitCode: exitCode })
+        destroy()
       }
     }
   }
 
-  function launchAgent(argv) {
-    var launch = launchComponent.createObject(root, { command: argv })
+  function launchAgent(argv, serial) {
+    var launch = launchComponent.createObject(root, { command: argv, serial: serial })
     if (launch === null) {
-      root.sendState = "failed"
+      root.sendEvent({ type: "launched", serial: serial, exitCode: -1 })
       return
     }
     launch.running = true
   }
 
-  Process {
-    id: defaultAgentProcess
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.onDefaultAgent(text)
-    }
-    // A failed read (command missing) reports here; a clean exit is handled
-    // by the output above, whichever of the two arrives first.
-    onExited: function(exitCode) {
-      if (exitCode !== 0 && root.sendState === "reading") root.sendState = "failed"
+  // Each default-agent lookup gets a Process of its own, like a launch: a
+  // shared one still exiting after a reset would swallow the next click. The
+  // exit carries the send's serial, so a late reply from a reset send is
+  // ignored. The exit comes after stdout has ended, so the read resolves here
+  // once, with the full output: a failed read with empty output is a failure,
+  // not "no default agent".
+  Component {
+    id: agentLookupComponent
+    Process {
+      property int serial: 0
+      command: ["omarchy-default-agent"]
+      stdout: StdioCollector {
+        id: agentText
+        waitForEnd: true
+      }
+      onExited: function(exitCode) {
+        root.sendEvent({ type: "agent", serial: serial, exitCode: exitCode, output: agentText.text, t: strings.t })
+        destroy()
+      }
     }
   }
 
@@ -690,23 +760,19 @@ Item {
         focus: true
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
+          // List keys move the findings list only, so the MCP and Checks tabs
+          // keep their own scrolling and the search box keeps j and k.
+          var step = Model.listStep(root.view, root.keyName(event.key), searchField.activeFocus)
           if (event.key === Qt.Key_Escape) {
             root.close()
             event.accepted = true
-          } else if (event.key === Qt.Key_J || event.key === Qt.Key_Down) {
-            if (!searchField.activeFocus || event.key === Qt.Key_Down) {
-              root.selectDelta(1)
-              event.accepted = true
-            }
           } else if (event.key === Qt.Key_F11) {
             // F11 expands or restores the board, as in most desktop apps.
             root.toggleExpanded()
             event.accepted = true
-          } else if (event.key === Qt.Key_K || event.key === Qt.Key_Up) {
-            if (!searchField.activeFocus || event.key === Qt.Key_Up) {
-              root.selectDelta(-1)
-              event.accepted = true
-            }
+          } else if (step !== 0) {
+            root.selectDelta(step)
+            event.accepted = true
           }
         }
 
@@ -871,24 +937,44 @@ Item {
               text: strings.t("check.host-cves")
               bordered: true
               selected: root.config.host_cves !== false
+              enabled: !root.busy
               onClicked: root.setSwitch("host_cves", root.config.host_cves === false)
             }
             Button {
               text: strings.t("check.kernel")
               bordered: true
               selected: root.config.kernel !== false
+              enabled: !root.busy
               onClicked: root.setSwitch("kernel", root.config.kernel === false)
             }
             Button {
               text: strings.t("check.exposure")
               bordered: true
               selected: root.config.exposure !== false
+              enabled: !root.busy
               onClicked: root.setSwitch("exposure", root.config.exposure === false)
             }
           }
 
           // Urgent red as text fails 4.5:1 on light themes, so the notice keeps
           // red in its tint and draws its words in the foreground.
+          Rectangle {
+            width: parent.width
+            visible: Model.loadNotice(root.load) !== ""
+            height: loadFailedText.implicitHeight + Style.space(12)
+            radius: root.cornerRadius
+            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
+            border.color: Commons.Color.urgent
+            border.width: Math.max(1, Style.space(1))
+
+            Label {
+              id: loadFailedText
+              x: Style.space(8)
+              y: Style.space(6)
+              width: parent.width - Style.space(16)
+              text: Model.loadNotice(root.load) !== "" ? strings.t(Model.loadNotice(root.load)) : ""
+            }
+          }
           Rectangle {
             width: parent.width
             visible: root.scanFailed
@@ -908,7 +994,7 @@ Item {
           }
           Caption {
             width: parent.width
-            visible: root.doc === null
+            visible: root.surface === "none"
             text: strings.t("never")
           }
 
@@ -1464,18 +1550,38 @@ Item {
                       Model.fixPrompt(root.selected, Model.targetLabel(root.promptTarget), strings.t))
                   }
 
-                  // Send to agent: asks first, and never claims a fix. Verify with Rescan.
+                  // Send to agent: asks for a confirmation first, and never claims a fix. Verify with Rescan.
                   Caption {
                     width: parent.width
                     visible: root.selected !== null
                     text: strings.t("send.hint")
                   }
                   Button {
-                    visible: root.selected !== null
+                    visible: root.selected !== null && root.sendState !== "confirm"
                     text: strings.t("send.button")
                     bordered: true
                     enabled: root.sendState !== "reading"
                     onClicked: root.startSend()
+                  }
+                  Caption {
+                    width: parent.width
+                    visible: root.selected !== null && root.sendState === "confirm"
+                    wrapMode: Text.Wrap
+                    text: strings.t("send.confirm").arg(root.sendAgent)
+                  }
+                  Row {
+                    visible: root.selected !== null && root.sendState === "confirm"
+                    spacing: Style.space(8)
+                    Button {
+                      text: strings.t("send.confirm.launch").arg(root.sendAgent)
+                      bordered: true
+                      onClicked: root.confirmSend()
+                    }
+                    Button {
+                      text: strings.t("send.cancel")
+                      bordered: true
+                      onClicked: root.cancelSend()
+                    }
                   }
                   Caption {
                     width: parent.width
@@ -1620,6 +1726,7 @@ Item {
                       text: switchRow.modelData.on ? strings.t("board.check.on") : strings.t("board.check.off")
                       bordered: true
                       selected: switchRow.modelData.on
+                      enabled: !root.busy
                       onClicked: root.setSwitch(switchRow.modelData.key, !switchRow.modelData.on)
                     }
                   }

@@ -38,7 +38,8 @@ function parseDocument(text) {
   if (typeof text !== "string" || text.length === 0 || text.length > MAX_INPUT) return null
   var doc
   try { doc = JSON.parse(text) } catch (e) { return null }
-  if (!doc || doc.schema !== SCHEMA || !doc.summary || !Array.isArray(doc.findings)) return null
+  if (!doc || doc.schema !== SCHEMA || !doc.summary || typeof doc.summary !== "object" || !Array.isArray(doc.findings)) return null
+  doc.summary = parseSummary(doc.summary)
   var findings = []
   for (var i = 0; i < doc.findings.length; i++) {
     var f = doc.findings[i]
@@ -49,11 +50,38 @@ function parseDocument(text) {
   return doc
 }
 
-// Printf-style fill: "%1" and "%2" become the arguments in order.
-function fill(template, args) {
-  var out = String(template)
-  for (var i = 0; i < args.length; i++) out = out.split("%" + (i + 1)).join(String(args[i]))
+var SUMMARY_COUNTS = ["urgent", "warning", "quiet", "snoozed"]
+
+// The summary with every count a whole number from 0 up, so the bar's count
+// and tooltip never show NaN, a negative, or a string from a corrupt file.
+function parseSummary(raw) {
+  var out = {}
+  for (var key in raw) out[key] = raw[key]
+  for (var i = 0; i < SUMMARY_COUNTS.length; i++) {
+    var value = raw[SUMMARY_COUNTS[i]]
+    out[SUMMARY_COUNTS[i]] = typeof value === "number" && isFinite(value) && value >= 0 ? Math.floor(value) : 0
+  }
+  out.barVisible = raw.barVisible === true
+  out.woke = Array.isArray(raw.woke) ? raw.woke.filter(function (w) { return w && typeof w.id === "string" }) : []
+  // The drift line prints both counts as they are, so a drift that is not two
+  // whole numbers from 0 up is dropped rather than shown as NaN or -1.
+  var drift = raw.drift
+  out.drift = drift && typeof drift === "object" && isWholeCount(drift.newCount) && isWholeCount(drift.resolvedCount)
+    ? drift : null
   return out
+}
+
+function isWholeCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+}
+
+// Printf-style fill: "%1" and "%2" become the arguments in order, in one pass
+// so a "%2" inside an earlier value (such as a percent-escaped id) is never expanded.
+function fill(template, args) {
+  return String(template).replace(/%([1-9])/g, function (match, digit) {
+    var index = Number(digit) - 1
+    return index < args.length ? String(args[index]) : match
+  })
 }
 
 function listText(items, t) {
@@ -199,6 +227,19 @@ function clip(value, max) {
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, max)
 }
 
+var ERROR_LINE_MAX = 200
+
+// The first non-empty line of the scanner's error output, clipped, for the
+// scan failed notice. The full text is in a terminal run.
+function errorLine(text) {
+  var lines = String(text || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var line = clip(lines[i], ERROR_LINE_MAX).trim()
+    if (line !== "") return line
+  }
+  return ""
+}
+
 function baseName(path) {
   var text = typeof path === "string" ? path : ""
   return text.slice(text.lastIndexOf("/") + 1)
@@ -273,6 +314,63 @@ function barHeadline(summary, findings, t) {
 function coverageLine(findings, t) {
   var parts = coverageGaps(findings).map(function (f) { return t(COVERAGE_GAPS[f.kind]) })
   return parts.length > 0 ? fill(t("coverage.line"), [parts.join(", ")]) : ""
+}
+
+var READ_NO_SCAN = 3
+var READ_REFUSED = 4
+
+// What a `read-latest` run means. load is "ok" with the parsed document,
+// "none" when there is no scan yet (exit 3), "error" when the reader refused
+// the file (exit 4: over 4 MiB, a symlink, not a regular file) or printed
+// something that is not a document this plugin reads, and "unavailable" when
+// the reader itself failed (python3 or the scanner missing or crashing), so
+// the file was never judged. An error must never look like "No scan yet".
+function readLatestResult(exitCode, text) {
+  if (exitCode === READ_NO_SCAN) return { load: "none", doc: null }
+  if (exitCode === READ_REFUSED) return { load: "error", doc: null }
+  if (exitCode !== 0) return { load: "unavailable", doc: null }
+  var doc = parseDocument(text)
+  return doc ? { load: "ok", doc: doc } : { load: "error", doc: null }
+}
+
+// The notice the bar card and the board show for a load that has no document.
+var LOAD_NOTICES = { error: "load.failed", unavailable: "reader.failed" }
+
+function loadNotice(load) {
+  return Object.prototype.hasOwnProperty.call(LOAD_NOTICES, load) ? LOAD_NOTICES[load] : ""
+}
+
+// What the bar and board say about the scan as a whole. A read document
+// decides with barState (alert, unknown or clear). Without one: "load-error"
+// when latest.json could not be read, "reader-error" when the reader could not
+// run, "scan-error" when the scan meant to
+// write it failed, "scanning" while it runs, and "none" before it starts.
+function surfaceState(load, busy, scanFailed, summary, findings) {
+  if (load === "ok") return barState(summary, findings)
+  if (load === "error") return "load-error"
+  if (load === "unavailable") return "reader-error"
+  if (scanFailed) return "scan-error"
+  if (busy) return "scanning"
+  return "none"
+}
+
+// Every state but an all-clear and "nothing yet" marks the bar icon, so a
+// failed read, a failed first scan, or one in progress is never hidden.
+function surfaceMarked(state) {
+  return state !== "clear" && state !== "none"
+}
+
+var SURFACE_TOOLTIPS = {
+  unknown: "bar.unknown.tooltip",
+  "load-error": "load.failed.tooltip",
+  "reader-error": "reader.failed.tooltip",
+  "scan-error": "scan.failed.tooltip",
+  scanning: "scanning"
+}
+
+function surfaceTooltip(state, summary, t) {
+  if (SURFACE_TOOLTIPS.hasOwnProperty(state)) return t(SURFACE_TOOLTIPS[state])
+  return summary ? tooltip(summary, t) : t("title")
 }
 
 // A CVE id the trackers accept: CVE-YYYY-N..., with at least four digits
@@ -367,9 +465,9 @@ function haystack(finding) {
   var parts = [
     finding && finding.id, p.package, p.proto, p.port, p.last,
     finding && finding.installed, finding && finding.fixed, finding && finding.severity,
-    p.agent, p.rule, p.name, p.device
+    p.agent, p.rule, p.name, p.device, p.server, p.host
   ]
-  var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves]
+  var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves, finding && finding.owasp, p.owasp]
   var text = []
   for (var i = 0; i < parts.length; i++) {
     if (parts[i] !== undefined && parts[i] !== null && parts[i] !== "") text.push(String(parts[i]))
@@ -382,7 +480,8 @@ function haystack(finding) {
 }
 
 // True when the query is empty or appears in the package, a CVE id, a port,
-// a process, a container, or the finding id.
+// a process, a container, an OWASP tag, an MCP server name, a base URL host,
+// or the finding id.
 function matchesQuery(finding, query) {
   var needle = String(query || "").trim().toLowerCase()
   if (needle === "") return true
@@ -408,6 +507,25 @@ function boardFindings(findings, filter, query) {
     out.push(f)
   }
   return out
+}
+
+var VIEWS = ["findings", "mcp", "checks"]
+
+// The tab to show. The MCP tab needs servers, so a request for it, or a
+// rescan that removes the last server while it is open, lands on findings.
+function boardView(requested, mcp) {
+  if (VIEWS.indexOf(requested) < 0) return "findings"
+  return requested === "mcp" && !mcp ? "findings" : requested
+}
+
+// The list step for a key: j and Down move down, k and Up move up. Only the
+// findings tab has a list, and j and k are letters while the search box has
+// focus.
+function listStep(view, key, searchFocused) {
+  if (view !== "findings") return 0
+  if (key === "down" || (key === "j" && !searchFocused)) return 1
+  if (key === "up" || (key === "k" && !searchFocused)) return -1
+  return 0
 }
 
 // Urgent and warning titles for the bar popover. Quiet and snoozed findings
@@ -734,7 +852,7 @@ function fixPlan(f, t) {
       var by = typeof f.fixText === "string" ? f.fixText.slice(0, 400) : ""
       guidance = by === "" ? tr("board.fix.agent") : by + " " + tr("board.fix.agent")
     } else {
-      guidance = kindText(f, "fix", tr) || tr("fix.none")
+      guidance = fill(kindText(f, "fix", tr), i18nArgs(f)) || tr("fix.none")
     }
   }
   return { command: copyable(f), guidance: guidance }
@@ -920,17 +1038,25 @@ function fixPrompt(f, harness, t) {
   return text.length > PROMPT_MAX ? text.slice(0, PROMPT_MAX) : text
 }
 
-// The command each known agent id runs with the prompt. Each is the harness
-// command omarchy-agent itself ends with, without its unattended flags, so the
-// agent asks before it changes a file or runs a command. local goes through
-// omarchy-agent, which pins the local model.
+// The command each known agent id runs with the prompt. The prompt only asks
+// the agent to ask before changing anything; it cannot enforce that. Where a
+// harness has a flag, checked against its own --help, that limits edits, the
+// launch passes it:
+//   claude  --permission-mode plan   plan mode
+//   codex   --sandbox read-only      model commands run in a read-only sandbox
+//   grok    --sandbox read-only      writes limited to ~/.grok and temp dirs
+//   agy     --mode plan              plan mode
+//   pi      --tools read,grep,find,ls --no-mcp --no-extensions   read-only tools
+// OpenCode, Oh My Pi and the local model (through omarchy-agent, which takes
+// no extra flags) have no such verified flag, so they start with their own
+// configured permissions. The board asks the user to confirm before any launch.
 var AGENT_LAUNCH = {
-  claude: function (prompt) { return ["omarchy-launch-tui", "claude", "--", prompt] },
-  codex: function (prompt) { return ["omarchy-launch-tui", "codex", "--", prompt] },
-  grok: function (prompt) { return ["omarchy-launch-tui", "grok", "--", prompt] },
+  claude: function (prompt) { return ["omarchy-launch-tui", "claude", "--permission-mode", "plan", "--", prompt] },
+  codex: function (prompt) { return ["omarchy-launch-tui", "codex", "--sandbox", "read-only", "--", prompt] },
+  grok: function (prompt) { return ["omarchy-launch-tui", "grok", "--sandbox", "read-only", "--", prompt] },
   opencode: function (prompt) { return ["omarchy-launch-tui", "opencode", "--prompt", prompt] },
-  agy: function (prompt) { return ["omarchy-launch-tui", "agy", "--prompt-interactive", prompt] },
-  pi: function (prompt) { return ["omarchy-launch-tui", "pi", prompt] },
+  agy: function (prompt) { return ["omarchy-launch-tui", "agy", "--mode", "plan", "--prompt-interactive", prompt] },
+  pi: function (prompt) { return ["omarchy-launch-tui", "pi", "--tools", "read,grep,find,ls", "--no-mcp", "--no-extensions", "--", prompt] },
   omp: function (prompt) { return ["omarchy-launch-tui", "omp", "--", prompt] },
   local: function (prompt) { return ["omarchy-agent", "--prompt", prompt] }
 }
@@ -939,6 +1065,11 @@ var AGENT_LABELS = {
   pi: "Pi", omp: "Oh My Pi", local: "Local model"
 }
 var AGENT_ID = /^[a-z][a-z0-9-]{0,31}$/
+
+function sendPrompt(f, label, t) {
+  var tr = typeof t === "function" ? t : identity
+  return tr("send.ask") + "\n\n" + fixPrompt(f, label, tr)
+}
 
 // What Send to agent does with omarchy-default-agent's output. The output is
 // the id alone, or "" when no default is chosen. Nothing launches unless
@@ -951,8 +1082,81 @@ function sendPlan(output, f, t) {
     return { state: "unsupported", agent: AGENT_ID.test(id) ? id : "" }
   }
   var label = AGENT_LABELS[id]
-  var prompt = tr("send.ask") + "\n\n" + fixPrompt(f, label, tr)
-  return { state: "ok", agent: id, label: label, argv: AGENT_LAUNCH[id](prompt) }
+  var prompt = sendPrompt(f, label, tr)
+  return { state: "ok", agent: id, label: label, prompt: prompt, argv: AGENT_LAUNCH[id](prompt) }
+}
+
+// Fallback translator used only when a caller omits t on a rows event: keeps
+// placeholder substitutions (CVE ids, mirror versions, etc.) in the comparison.
+function promptFallback(key) { return key + ":%1:%2:%3" }
+
+function sameSendPrompt(send, next, t) {
+  if (typeof t === "function") {
+    if (send.state === "confirm") return send.prompt === sendPrompt(next, send.agent, t)
+    return sendPrompt(send.finding, send.agent, t) === sendPrompt(next, send.agent, t)
+  }
+  return sendPrompt(send.finding, send.agent, promptFallback) === sendPrompt(next, send.agent, promptFallback)
+}
+
+// Send to agent is one state machine. state is "" | reading | confirm | sent
+// | cancelled | none | unsupported | failed. finding is the card the click
+// came from, argv the launch waiting for Confirm, prompt the exact rendered
+// prompt built for argv, and serial counts sends so a late reply or exit from
+// an earlier one is ignored.
+var SEND_IDLE = { state: "", agent: "", argv: [], prompt: "", finding: null, serial: 0 }
+
+function sendWith(send, changes) {
+  var out = {}
+  for (var key in SEND_IDLE) out[key] = send[key]
+  for (var change in changes) out[change] = changes[change]
+  return out
+}
+
+// The next send state for an event:
+//   start {finding}        a Send to agent click
+//   agent {serial, exitCode, output, t}  omarchy-default-agent exited
+//   confirm, cancel        the confirmation buttons
+//   launched {serial, exitCode}  a launched terminal exited
+//   rows {finding, t}      the board rebuilt its list; finding is the selected row
+//   reset                  the board opened, closed, or moved to another card
+function sendReduce(send, event) {
+  var s = send && typeof send === "object" ? send : SEND_IDLE
+  switch (event.type) {
+    case "start":
+      if (s.state === "reading" || !event.finding) return s
+      return sendWith(SEND_IDLE, { state: "reading", finding: event.finding, serial: s.serial + 1 })
+    case "agent":
+      if (event.serial !== s.serial || s.state !== "reading" || !s.finding) return s
+      // Only the exit decides, after stdout has ended: a failed read with no
+      // output is a failure, not "no default agent".
+      if (event.exitCode !== 0) return sendWith(s, { state: "failed" })
+      var plan = sendPlan(event.output, s.finding, event.t)
+      if (plan.state === "none") return sendWith(s, { state: "none" })
+      if (plan.state === "unsupported") return sendWith(s, { state: "unsupported", agent: plan.agent })
+      return sendWith(s, { state: "confirm", agent: plan.label, argv: plan.argv, prompt: plan.prompt })
+    case "confirm":
+      if (s.state !== "confirm" || s.argv.length === 0) return s
+      return sendWith(s, { state: "sent", argv: [], prompt: "" })
+    case "cancel":
+      if (s.state !== "confirm") return s
+      return sendWith(s, { state: "cancelled", argv: [], prompt: "" })
+    case "launched":
+      if (event.serial !== s.serial || s.state !== "sent" || event.exitCode === 0) return s
+      return sendWith(s, { state: "failed" })
+    case "rows":
+      // A rebuilt list keeps a send on its own card. A send still reading or
+      // waiting for Confirm launches what was built from s.finding, so it is
+      // kept only while the rendered prompt (including translated substitutions)
+      // is unchanged.
+      var next = event.finding
+      var same = !!(s.finding && next && s.finding.id === next.id)
+      var waiting = s.state === "reading" || s.state === "confirm"
+      if (s.state === "" || (same && (!waiting || sameSendPrompt(s, next, event.t)))) return s
+      return sendWith(SEND_IDLE, { serial: s.serial + 1 })
+    case "reset":
+      return sendWith(SEND_IDLE, { serial: s.serial + 1 })
+  }
+  return s
 }
 
 // ---- MCP posture and prerequisites
@@ -1034,7 +1238,9 @@ function prereqRows(doc, t) {
   var out = []
   for (var i = 0; i < list.length && out.length < 20; i++) {
     var item = list[i]
-    if (!item || !isText(item.tool) || item.present !== false) continue
+    // needed is false when another tool already does this job; a document
+    // from before the field existed falls back to present alone.
+    if (!item || !isText(item.tool) || item.present !== false || item.needed === false) continue
     var spec = switchSpec(item.feature)
     if (!spec || !switchOn(config, spec.key)) continue
     var command = isText(item.command) && item.command.length <= 300 && !/[\u0000-\u001f\u007f]/.test(item.command)
@@ -1043,7 +1249,9 @@ function prereqRows(doc, t) {
       tool: clip(item.tool, 40),
       package: isText(item.package) ? clip(item.package, 80) : "",
       feature: spec.key,
-      featureLabel: tr(spec.label),
+      // The scanner's label names the part of the check the tool serves
+      // ("verified fixes", "Docker publishing"); the switch label is the fallback.
+      featureLabel: isText(item.label) ? clip(item.label, 60) : tr(spec.label),
       command: command
     })
   }
