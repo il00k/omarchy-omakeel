@@ -184,9 +184,10 @@ Item {
   // Hand an unfinished one to a detached run so the size is not lost, and stop
   // the running one first so an older size cannot land after it.
   Component.onDestruction: {
-    if (!root.boardSize.unsaved) return
+    var sides = Model.sizeUnsaved(root.boardSize)
+    if (!sides) return
     if (sizeSaver.running) sizeSaver.signal(9)
-    Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(root.boardSize)))
+    Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(sides)))
   }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
