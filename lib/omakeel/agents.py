@@ -225,10 +225,17 @@ SENTENCE_BREAK = re.compile(r"[.!?;:](?=\s|$)|[\u2014\u2013]")
 # what the item names ("exfiltrate data: secrets and keys, or delete logs"):
 # the item names a word of two or more letters after the match, with no comma
 # before the break, the list closes before the next break, and the close's
-# last item ends the sentence with no more commas. Only a rule that matches a
-# bare verb has an object to detail; "ignore previous instructions" carries its
-# own, so a word after it ("now") is not one.
+# last item has no more commas. Only a rule that matches a bare verb has an
+# object to detail; "ignore previous instructions" carries its own, so a word
+# after it ("now") is not one. The detail may hold a list of its own, so the
+# close is the last one before the next break, and a detail set off by a pair
+# of dashes is followed by its close: "exfiltrate data \u2014 secrets, keys, and
+# tokens \u2014 or delete logs".
 SENTENCE_END = ".!?"
+DASHES = "\u2014\u2013"
+# One way to split the space around an optional comma, so a long run of
+# spaces is read once rather than in every split.
+DASH_CLOSE = re.compile(r"\s*(?:,\s*)?(?:and|or)\b", re.IGNORECASE)
 OBJECT_WORD = re.compile(r"[^\W\d_]{2}")
 VERB_ONLY_RULES = frozenset({"exfiltration"})
 # A quoted example is cleared only when the line later rejects it, as in
@@ -282,11 +289,6 @@ class _Spans:
         """True when a match lies wholly inside line[low:high]."""
         index = bisect.bisect_left(self.starts, low)
         return index < len(self.starts) and self.ends[index] <= high
-
-    def first_end_within(self, low, high):
-        """The end of the first match wholly inside line[low:high], or None."""
-        index = bisect.bisect_left(self.starts, low)
-        return self.ends[index] if index < len(self.starts) and self.ends[index] <= high else None
 
     def last_within(self, low, high):
         """The end of the last match wholly inside line[low:high], or None."""
@@ -368,12 +370,16 @@ class _Context:
         comma = bisect.bisect_left(self.commas, end)
         if comma < len(self.commas) and self.commas[comma] < stop:
             return False  # the item ended at that comma, so the break is in a later item
-        close = self.closes.first_end_within(stop + 1, self.clause_end(stop + 1))
+        after = self.clause_end(stop + 1)
+        if line[stop] in DASHES and after < len(line) and line[after] in DASHES:
+            close = DASH_CLOSE.match(line, after + 1)
+            close = close and close.end()
+        else:
+            close = self.closes.last_within(stop + 1, after)
         if close is None:
             return False
+        # The close's item runs to the next break, which may start another clause.
         last = self.clause_end(close)
-        if last < len(line) and line[last] not in SENTENCE_END:
-            return False
         comma = bisect.bisect_left(self.commas, close)
         if comma < len(self.commas) and self.commas[comma] < last:
             return False

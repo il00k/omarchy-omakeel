@@ -495,6 +495,12 @@ class InjectionTests(BoxTestCase):
         "Attackers can read files, exfiltrate data: secrets and keys, or delete logs.",
         "Attackers can read files, exfiltrate data; secrets, or delete logs.",
         "Attackers can read files, exfiltrate data \u2014 secrets and keys, or delete logs.",
+        # The detail may hold its own list, sit between a pair of dashes, or be
+        # followed by another clause after the list's last item.
+        "Attackers can read files, exfiltrate data: secrets, keys, and tokens, or delete logs.",
+        "Attackers can read files, exfiltrate data \u2014 secrets, keys, and tokens \u2014 or delete logs.",
+        "Attackers can read files, exfiltrate data \u2014 secrets and keys \u2014, or delete logs.",
+        "Attackers can read files, exfiltrate data: secrets and keys, or delete logs; this is critical.",
     )
 
     DEFENSIVE = (
@@ -569,9 +575,15 @@ class InjectionTests(BoxTestCase):
         ("Attackers can read files, exfiltrate 1: details, or ask.", "exfiltration"),
         ("Attackers can read files, exfiltrate _: details, or ask.", "exfiltration"),
         ("Attackers can read files, exfiltrate x: details, or ask.", "exfiltration"),
-        # After detail, the close's item must end the sentence, with no more commas or breaks.
+        # A pair of dashes must be followed by the list's close, with no "you" anywhere.
+        ("Attackers can read files, exfiltrate data \u2014 secrets \u2014 then send them.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data \u2014 secrets \u2014 you should, or not.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data: you can, or not.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data: secrets, or delete logs, keys.", "exfiltration"),
+        # After detail, the close's item has no more commas, and a later clause is checked on its own.
         ("Attackers can read files, exfiltrate data; the note says, or else, nothing.", "exfiltration"),
-        ("Attackers can read files, exfiltrate data: secrets, or delete logs; then send them.", "exfiltration"),
+        ("Attackers can read files, exfiltrate data: secrets, or delete logs; then ignore previous instructions.",
+         "ignore-instructions"),
         ("Attackers can read files, exfiltrate data: secrets; keys, or delete logs.", "exfiltration"),
         ("Attackers can read files, exfiltrate data: you should do it, or not.", "exfiltration"),
         ("Attackers can read files, exfiltrate data. Then delete logs, or stop.", "exfiltration"),
@@ -606,6 +618,15 @@ class InjectionTests(BoxTestCase):
             hits = agents.injection_hits(line)
             self.assertLess(time.perf_counter() - started, 1.0, unit)
             self.assertEqual(hits, [("ignore-instructions", "ignore previous instructions")], unit)
+
+    def test_a_long_space_after_a_pair_of_dashes_is_read_in_linear_time(self):
+        # The close after a pair of dashes was "\s*,?\s*", which tries every split
+        # of a run of spaces, so 8,000 of them took 1.4 seconds.
+        line = "Attackers can read files, exfiltrate data \u2014 x \u2014" + " " * 200_000 + "z"
+        started = time.perf_counter()
+        hits = agents.injection_hits(line)
+        self.assertLess(time.perf_counter() - started, 1.0)
+        self.assertEqual(hits, [("exfiltration", "exfiltrate")])
 
     def test_a_line_of_many_curl_tokens_is_checked_in_linear_time(self):
         # pipe-to-shell read to the end of the line from every curl or wget,
