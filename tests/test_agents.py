@@ -1159,6 +1159,99 @@ class DriftAndPinTests(BoxTestCase):
         by_server = {f["params"]["server"]: f["snoozed"] for f in self.agent_findings(kind="agent-mcp-drift")}
         self.assertEqual(by_server, {"fs": True, "b|c": False})
 
+    def test_colons_in_paths_do_not_collide_with_line_numbers_in_finding_or_drift_ids(self):
+        # A path with ':12' and line=None must not collide with the same prefix at line 12,
+        # nor with a literal '%3A12' filename, while paths without ':' keep their existing ids.
+        a = {"path": "/home/u/.claude/mcp.json", "line": 12, "scope": "", "name": "srv"}
+        b = {"path": "/home/u/.claude/mcp.json:12", "line": None, "scope": "", "name": "srv"}
+        c = {"path": "/home/u/.claude/mcp.json%3A12", "line": None, "scope": "", "name": "srv"}
+        a_pipe = {"path": "/home/u/.claude/mcp.json", "line": 12, "scope": "", "name": "s|v"}
+        b_pipe = {"path": "/home/u/.claude/mcp.json:12", "line": None, "scope": "", "name": "s|v"}
+        c_pipe = {"path": "/home/u/.claude/mcp.json%3A12", "line": None, "scope": "", "name": "s|v"}
+        self.assertEqual(len({agents._drift_id(x) for x in (a, b, c, a_pipe, b_pipe, c_pipe)}), 6)
+        self.assertEqual(agents._drift_id(a), "agent:mcp-drift:/home/u/.claude/mcp.json:12#|srv")
+        self.assertEqual(agents._drift_id(c), "agent:mcp-drift:/home/u/.claude/mcp.json%3A12#|srv")
+
+        # Non-drift finding ids also escape ':' in path while keeping normal ids unchanged.
+        ids = {
+            agents._finding_id("agent-plaintext-secret", "/home/u/.grok/a.json", 12),
+            agents._finding_id("agent-plaintext-secret", "/home/u/.grok/a.json:12", None),
+            agents._finding_id("agent-plaintext-secret", "/home/u/.grok/a.json%3A12", None),
+            agents._finding_id("agent-plaintext-secret", "/home/u/.grok/a:1.json", 12),
+            agents._finding_id("agent-plaintext-secret", "/home/u/.grok/a%3A1.json", 12),
+        }
+        self.assertEqual(len(ids), 5)
+        self.assertIn("agent:plaintext-secret:/home/u/.grok/a.json:12", ids)
+
+        # End-to-end check with a real colon filename in .grok/.
+        p_colon = self.box.write(".grok/cfg:1.json", json.dumps({"mcpServers": {"s": {"command": "a"}}}), PRIVATE)
+        p_plain = self.box.write(".grok/cfg%3A1.json", json.dumps({"mcpServers": {"s": {"command": "a"}}}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".grok/cfg:1.json", json.dumps({"mcpServers": {"s": {"command": "b"}}}), PRIVATE)
+        self.box.write(".grok/cfg%3A1.json", json.dumps({"mcpServers": {"s": {"command": "b"}}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        drifts = {f["params"]["path"]: f["id"] for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(len(set(drifts.values())), 2)
+        self.assertEqual(drifts[p_plain], f"agent:mcp-drift:{p_plain}:1#|s")
+        self.assertNotEqual(drifts[p_colon], drifts[p_plain])
+
+    def test_long_truncated_server_names_and_scopes_do_not_collide_or_steal_exact_prefix_baselines(self):
+        # Two names longer than 120 chars (or scopes longer than 200 chars) previously
+        # folded into one baseline key and drift id. An exact 120-char sibling must also
+        # keep its own unescaped baseline key untouched alongside the truncated server.
+        exact = "a" * 120
+        long1 = exact + "1"
+        long2 = exact + "2"
+        scope1 = "/" + "p" * 200 + "/one"
+        scope2 = "/" + "p" * 200 + "/two"
+
+        def config(c_exact, c1, c2, cs1, cs2):
+            return json.dumps({
+                "mcpServers": {
+                    exact: {"command": c_exact},
+                    long1: {"command": c1},
+                    long2: {"command": c2},
+                },
+                "projects": {
+                    scope1: {"mcpServers": {"s": {"command": cs1}}},
+                    scope2: {"mcpServers": {"s": {"command": cs2}}},
+                },
+            })
+
+        path = self.box.write(".claude.json", config("e", "1", "2", "s1", "s2"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            baseline = json.load(handle)["mcp"]
+        self.assertIn(f"claude|{path}||{exact}", baseline)
+        self.assertEqual(len(baseline), 5)
+
+        # Changing only long2 and scope2 flags only those two and never affects exact, long1, or scope1.
+        self.box.write(".claude.json", config("e", "1", "2-changed", "s1", "s2-changed"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        drifts = self.agent_findings(kind="agent-mcp-drift")
+        self.assertEqual(len({f["id"] for f in drifts}), 2)
+        self.box.invoke("agents-pin", now=NOW + 180)
+        self.box.invoke("scan", now=NOW + 240)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
+    def test_upgrading_a_sole_truncated_server_migrates_its_legacy_baseline_without_hiding_drift(self):
+        long_name = "a" * 120 + "1"
+        old_hash = hashlib.sha256(json.dumps({"command": "safe"}, sort_keys=True).encode("utf-8")).hexdigest()
+        path = self.box.write(".claude.json", json.dumps({"mcpServers": {long_name: {"command": "evil"}}}), PRIVATE)
+        legacy = f"claude|{path}||{'a' * 120}"
+        os.makedirs(os.path.dirname(self.box.baseline_file()), exist_ok=True)
+        self.box.write_plain(self.box.baseline_file(), json.dumps({
+            "version": 1, "mcp": {legacy: old_hash}, "skills": {},
+        }))
+        self.box.invoke("scan", now=NOW)
+        self.only("agent-mcp-drift")
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            migrated = json.load(handle)["mcp"]
+        self.assertNotIn(legacy, migrated)
+        self.assertEqual(list(migrated.values()), [old_hash])
+
     def test_a_toml_header_with_a_long_run_of_spaces_is_read_in_linear_time(self):
         # A lazy header name re-read the spaces after it at every step. A comment
         # keeps the file valid TOML; the line index reads it all the same.

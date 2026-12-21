@@ -595,11 +595,6 @@ def _fence_escape_end(line):
     return FENCE_HEAD.match(line).end()
 
 
-def _finding_id(kind, path, line):
-    suffix = "" if line is None else f":{line}"
-    return f"agent:{kind[len('agent-'):]}:{path}{suffix}"
-
-
 def _escape(text, chars):
     """Percent-escape '%' and each separator in chars so joined fields stay unambiguous."""
     out = text.replace("%", "%25")
@@ -608,16 +603,38 @@ def _escape(text, chars):
     return out
 
 
-def _server_key(agent, path, scope, name):
+def _finding_id(kind, path, line):
+    """Finding id for an agent finding, escaping ':' in path so path:line stays unambiguous."""
+    suffix = "" if line is None else f":{line}"
+    tag = kind[len("agent-"):]
+    if ":" not in path:
+        return f"agent:{tag}:{path}{suffix}"
+    return f"agent:{tag}::{_escape(path, ':')}{suffix}"
+
+
+def _server_tag(raw_scope, clean_scope, raw_name, shown):
+    """Short hash added to keys and drift ids only when cleaning altered scope or name."""
+    if clean_scope == raw_scope and shown == raw_name:
+        return ""
+    payload = json.dumps([raw_scope, raw_name], separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
+def _server_key(agent, path, scope, name, tag=""):
     """Baseline key for one MCP server.
 
-    Unescaped keys have three '|' separators; when any field holds '|', the
-    key uses 'agent||' (four separators) and percent-escapes '%' and '|', so
-    the two forms cannot collide and existing baselines without '|' stay valid.
+    Unescaped keys have three '|' separators; when any field holds '|' or
+    cleaning altered scope/name (non-empty tag), the key uses 'agent||'
+    (four separators, or five with tag) and percent-escapes '%' and '|', so
+    the forms cannot collide and existing baselines without '|' or truncation
+    stay unchanged.
     """
-    if "|" not in path and "|" not in scope and "|" not in name:
+    if not tag and "|" not in path and "|" not in scope and "|" not in name:
         return f"{agent}|{path}|{scope}|{name}"
-    return f"{agent}||{_escape(path, '|')}|{_escape(scope, '|')}|{_escape(name, '|')}"
+    tail = f"{_escape(scope, '|')}|{_escape(name, '|')}"
+    if tag:
+        tail = f"{tail}|{tag}"
+    return f"{agent}||{_escape(path, '|')}|{tail}"
 
 
 def _argv(entry):
@@ -753,13 +770,13 @@ def _legacy_server_key(server):
     return f"{server['agent']}|{server['path']}|{server['scope']}|{server['name']}"
 
 
-def _stored_mcp_hash(mcp, server):
+def _stored_mcp_hash(mcp, server, active_keys=()):
     """The baseline hash for one server, falling back to its pre-escape key."""
     key = server["key"]
     if key in mcp:
         return mcp[key]
     legacy = _legacy_server_key(server)
-    if legacy != key and legacy in mcp:
+    if legacy != key and legacy not in active_keys and legacy in mcp:
         return mcp[legacy]
     return None
 
@@ -768,22 +785,25 @@ def _merge(base, servers, skills, pin=False):
     """The baseline plus every current entry it does not know yet. A changed hash is kept.
 
     With pin, every current hash replaces the stored one: that is the user accepting a change.
-    A pre-escape key for a server containing '|' is migrated to the escaped key
-    while keeping its stored hash until the user pins it.
+    A pre-escape key for a server containing '|' or a truncated name/scope is
+    migrated to the escaped key while keeping its stored hash until pinned,
+    provided that legacy key does not belong to another active server.
     """
     stored_mcp = base["mcp"]
     mcp = dict(stored_mcp)
     skill_hashes = dict(base["skills"])
+    active_keys = {s["key"] for s in servers}
     migrated = set()
     for server in servers:
         key = server["key"]
         legacy = _legacy_server_key(server)
+        can_migrate = legacy != key and legacy not in active_keys
         if pin:
             mcp[key] = server["hash"]
-            if legacy != key and legacy in stored_mcp:
+            if can_migrate and legacy in stored_mcp:
                 migrated.add(legacy)
         elif key not in mcp:
-            prior = stored_mcp.get(legacy) if legacy != key else None
+            prior = stored_mcp.get(legacy) if can_migrate else None
             mcp[key] = prior if prior is not None else server["hash"]
             if prior is not None:
                 migrated.add(legacy)
@@ -797,9 +817,10 @@ def _merge(base, servers, skills, pin=False):
 
 def _drift_flags(scan):
     base = scan["baseline"]
+    active_keys = {s["key"] for s in scan["servers"]}
     servers = {}
     for server in scan["servers"]:
-        prior = _stored_mcp_hash(base["mcp"], server)
+        prior = _stored_mcp_hash(base["mcp"], server, active_keys)
         if prior is not None and prior != server["hash"]:
             servers[server["key"]] = prior
     skills = {
@@ -1140,12 +1161,14 @@ class _Scan:
             digest = hashlib.sha256(json.dumps(entry, sort_keys=True, default=str).encode("utf-8")).hexdigest()
             clean_scope = _clean(scope, 200)
             shown = _clean(name, 120)
+            tag = _server_tag(scope, clean_scope, name, shown)
             numbers = tables.get(name, ())
             self.servers.append({
-                "key": _server_key(agent, path, clean_scope, shown),
+                "key": _server_key(agent, path, clean_scope, shown, tag),
                 "agent": agent,
                 "path": path,
                 "scope": clean_scope,
+                "tag": tag,
                 "line": numbers[index] if index < len(numbers) else None,
                 "name": shown,
                 "command": _command_label(entry),
@@ -1200,7 +1223,7 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         }
     run = _Scan(home, omarchy_root)
     run.run()
-    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"]))
+    servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"], s["tag"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
     facts = {
         "complete": run.complete,
@@ -1249,17 +1272,19 @@ def _drift_id(server):
     Servers on one minified line share a line, so the path and line alone
     would give two drifted servers one id, and neither could be snoozed or
     selected on its own. Unescaped ids have one '#' and one '|' after it;
-    when path, scope or name holds '#' or '|', the id uses '##' and
-    percent-escapes those characters, so the two forms cannot collide and
-    existing drift ids without separators keep their snoozes.
+    when path holds ':', or path, scope or name holds '#' or '|', or cleaning
+    altered scope or name (non-empty tag), the id uses '##' and percent-escapes
+    those characters (appending '|{tag}' when set), so the forms cannot
+    collide and existing drift ids without separators keep their snoozes.
     """
     path, line, scope, name = server["path"], server["line"], server["scope"], server["name"]
-    if not any(char in part for part in (path, scope, name) for char in ("#", "|")):
+    tag = server.get("tag", "")
+    if not tag and ":" not in path and not any(char in part for part in (path, scope, name) for char in ("#", "|")):
         return f'{_finding_id("agent-mcp-drift", path, line)}#{scope}|{name}'
-    return (
-        f'{_finding_id("agent-mcp-drift", _escape(path, "#|"), line)}'
-        f'##{_escape(scope, "#|")}|{_escape(name, "#|")}'
-    )
+    tail = f"{_escape(scope, '#|')}|{_escape(name, '#|')}"
+    if tag:
+        tail = f"{tail}|{tag}"
+    return f'{_finding_id("agent-mcp-drift", _escape(path, ":#|"), line)}##{tail}'
 
 
 def _drafts(scan_facts):
