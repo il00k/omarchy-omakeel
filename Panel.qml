@@ -722,7 +722,7 @@ Item {
         onWheel: function(wheel) { wheel.accepted = true }
       }
 
-      // Bottom-right grip: drag to draw the board out to any size that fits
+      // Bottom-right grip, or bottom-left in a right-to-left language: drag to draw the board out to any size that fits
       // the screen. The card is centered, so each pixel dragged moves the
       // edge by one pixel when the size grows by two.
       Item {
@@ -736,6 +736,9 @@ Item {
         z: 2
         readonly property bool hovered: gripMouse.containsMouse
         readonly property bool held: gripMouse.pressed
+        // The anchors mirror by themselves; the strokes are placed by x.
+        readonly property bool mirrored: resizeGrip.LayoutMirroring.enabled
+        transform: Scale { origin.x: resizeGrip.width / 2; xScale: resizeGrip.mirrored ? -1 : 1 }
 
         // Three short diagonal strokes, drawn as rotated thin rectangles in
         // the popup foreground so the grip follows every theme.
@@ -782,7 +785,7 @@ Item {
           id: gripMouse
           anchors.fill: parent
           hoverEnabled: true
-          cursorShape: Qt.SizeFDiagCursor
+          cursorShape: resizeGrip.mirrored ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
           preventStealing: true
           property real startX: 0
           property real startY: 0
@@ -801,7 +804,8 @@ Item {
           onPositionChanged: function(mouse) {
             if (!pressed || !root.boardSize.pressed) return
             var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
-            var nextWidth = root.clampWidth(startWidth + 2 * (p.x - startX))
+            var outward = resizeGrip.mirrored ? startX - p.x : p.x - startX
+            var nextWidth = root.clampWidth(startWidth + 2 * outward)
             var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
             // A press that never moves must not pin the default or expanded size.
             if (nextWidth === card.width && nextHeight === card.height) return
