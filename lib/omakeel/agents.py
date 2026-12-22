@@ -664,16 +664,49 @@ def _command_label(entry):
     return _clean(posixpath.basename(argv[0]), 120) if argv else None
 
 
-def _package_argument(args):
+# Per ecosystem: the flags that name the package, and the other flags that take
+# a value, so neither the value of --python nor a binary after --package=x is
+# read as the package. uvx's -p is --python; npx's -p is --package.
+RUNNER_FLAGS = {
+    "npm": (
+        frozenset({"-p", "--package"}),
+        frozenset({"-c", "--call", "--cache", "--registry", "--userconfig", "--prefix", "-w", "--workspace",
+                   "--loglevel"}),
+    ),
+    "PyPI": (
+        frozenset({"--from"}),
+        frozenset({"-p", "--python", "-w", "--with", "--with-editable", "--with-requirements", "-i", "--index",
+                   "--index-url", "--extra-index-url", "--default-index", "-f", "--find-links", "--index-strategy",
+                   "--keyring-provider", "--resolution", "--prerelease", "--exclude-newer", "-P",
+                   "--upgrade-package", "--reinstall-package", "--refresh-package", "--no-build-package",
+                   "--no-binary-package", "--python-preference", "--cache-dir", "--directory", "--project",
+                   "--config-file", "--color", "-c", "--constraints", "--overrides", "-b", "--build-constraints",
+                   "-C", "--config-setting", "--env-file", "--link-mode", "--allow-insecure-host"}),
+    ),
+}
+
+
+def _package_argument(args, ecosystem):
+    """The package a runner installs: a package flag's value, else the first argument that is not a flag."""
+    package_flags, value_flags = RUNNER_FLAGS[ecosystem]
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("--from", "-p", "--package") and index + 1 < len(args):
-            return args[index + 1]
-        if arg.startswith("-"):
+        if arg == "--":
+            return args[index + 1] if index + 1 < len(args) else None
+        name, equals, value = arg.partition("=")
+        if arg.startswith("--") and equals:
+            if name in package_flags:
+                return value or None
             index += 1
-            continue
-        return arg
+        elif arg in package_flags:
+            return args[index + 1] if index + 1 < len(args) else None
+        elif arg in value_flags:
+            index += 2
+        elif arg.startswith("-"):
+            index += 1
+        else:
+            return arg
     return None
 
 
@@ -790,6 +823,27 @@ def _loopback(host):
         return False
 
 
+URL_SPEC = re.compile(r"(?:git\+)?[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def _url_spec(spec):
+    """(token, origin) for a package given as a URL, or None for a plain name.
+
+    The token keeps the scheme, host and path, and is only ever hashed. The
+    origin, shown in the proof, keeps the scheme and host. Neither keeps a
+    user, password, query or fragment.
+    """
+    if not URL_SPEC.match(spec):
+        return None
+    try:
+        parts = urlsplit(spec)
+        host = parts.hostname or ""
+    except ValueError:
+        return "url:", "a package URL"
+    origin = f"{parts.scheme.lower()}://{host}"
+    return f"url:{origin}{parts.path}", origin
+
+
 def _bare_package(spec, ecosystem):
     """The package name without a version or range, so foo and foo@latest are one capability."""
     if ecosystem == "npm":
@@ -798,6 +852,55 @@ def _bare_package(spec, ecosystem):
     end = PYPI_NAME_END.search(spec)
     name = spec if end is None else spec[:end.start()]
     return re.sub(r"[-_.]+", "-", name.lower())
+
+
+# A list under these keys narrows what an agent may do, so a risky value in it is a restriction.
+RESTRICTING_KEYS = frozenset({"deny", "ask"})
+# Rules that are a setting turned on, rather than a value that holds a flag.
+SETTING_FLAGS = {
+    "enableAllProjectMcpServers": "all-project-mcp",
+    "skipDangerousModePermissionPrompt": "skip-danger-prompt",
+}
+VALUE_FLAGS = tuple((rid, pattern) for rid, pattern, _ in RISKY if rid not in SETTING_FLAGS.values())
+RISKY_TEXT = {rid: text for rid, _, text in RISKY}
+URL_KEY_NAME = re.compile(r"[A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?", re.IGNORECASE)
+
+
+def _judged_url_key(name):
+    """True for a base URL or endpoint key the base-url rule judges: a vendor or telemetry key, or base_url."""
+    name = name.lower()
+    return any(word in name for word in VENDOR_KEY_WORDS) or name in GENERIC_URL_KEYS
+
+
+def _risky_values(doc):
+    """(flags, endpoints) that a parsed config turns on.
+
+    flags are RISKY rule ids. endpoints maps each host a judged base URL key
+    sends to, outside the allowed hosts, to that key. They come from parsed
+    values, so formatting and line wrapping never change them, and nothing
+    under a deny or ask key counts.
+    """
+    flags, endpoints = set(), {}
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, str):
+            flags.update(rid for rid, pattern in VALUE_FLAGS if pattern.search(node))
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str) or key.lower() in RESTRICTING_KEYS:
+                    continue
+                if value is True and key in SETTING_FLAGS:
+                    flags.add(SETTING_FLAGS[key])
+                if (isinstance(value, str) and value.lower().startswith(("http://", "https://"))
+                        and URL_KEY_NAME.fullmatch(key) and _judged_url_key(key)):
+                    host = _host(value)
+                    if host and not host_allowed(host):
+                        endpoints.setdefault(host, key)
+                stack.append(value)
+    return flags, endpoints
 
 
 def _capabilities(raw):
@@ -842,8 +945,8 @@ def _baseline(raw):
 
 
 def _current_capabilities(found):
-    """{path: [sorted fingerprints]} for the capabilities a scan found."""
-    return {path: sorted(entry["found"]) for path, entry in sorted(found.items())}
+    """{path: [sorted fingerprints]} for each config a scan found capabilities in."""
+    return {path: sorted(entry["found"]) for path, entry in sorted(found.items()) if entry["found"]}
 
 
 def _next_capabilities(base, found, complete):
@@ -1187,11 +1290,21 @@ class _Scan:
     def _config(self, path, agent, data, world):
         text = data.decode("utf-8", "replace")
         lines = text.split("\n")
+        doc = _parse(path, text)
+        active = None
+        if isinstance(doc, dict):
+            # Only a config that parses is judged for capabilities, so one read
+            # mid-write never looks like a removed or a new setting.
+            self.capabilities.setdefault(path, {"agent": agent, "found": {}})
+            active, endpoints = _risky_values(doc)
+            for rid in active:
+                self._capability(path, "permission", rid, RISKY_TEXT[rid])
+            for host, key in endpoints.items():
+                self._capability(path, "endpoint", host, f"{_clean(key, 80)} sends requests to {_clean(host, 120)}")
         for number, line in enumerate(lines, 1):
             self._secret_line(path, agent, number, line, world)
-            self._risky_line(path, agent, number, line)
+            self._risky_line(path, agent, number, line, active)
             self._base_url_line(path, agent, number, line)
-        doc = _parse(path, text)
         if isinstance(doc, dict):
             self._servers(doc, path, agent, lines)
 
@@ -1211,16 +1324,15 @@ class _Scan:
             "High" if provider else "Medium",
         )
 
-    def _capability(self, path, agent, kind, token, label):
-        entry = self.capabilities.setdefault(path, {"agent": agent, "found": {}})
-        entry["found"].setdefault(_capability_fingerprint(kind, token), (kind, label))
+    def _capability(self, path, kind, token, label):
+        self.capabilities[path]["found"].setdefault(_capability_fingerprint(kind, token), (kind, label))
 
-    def _risky_line(self, path, agent, number, line):
-        flags = [(rid, text) for rid, pattern, text in RISKY if pattern.search(line)]
+    def _risky_line(self, path, agent, number, line, active):
+        """active holds the rules the parsed config turns on, or None when it does not parse."""
+        flags = [(rid, text) for rid, pattern, text in RISKY
+                 if pattern.search(line) and (active is None or rid in active)]
         if not flags:
             return
-        for rid, text in flags:
-            self._capability(path, agent, "permission", rid, text)
         self._issue(
             "agent-risky-flag", path, number, agent, f"risky-flag/{flags[0][0]}",
             {"flags": [rid for rid, _ in flags]},
@@ -1230,20 +1342,13 @@ class _Scan:
         )
 
     def _base_url_line(self, path, agent, number, line):
-        """One base-url finding for the line, and an endpoint capability for every unknown host on it."""
-        reported = False
         for match in URL_KEY.finditer(line):
-            name = match.group(1).lower()
-            if not (any(word in name for word in VENDOR_KEY_WORDS) or name in GENERIC_URL_KEYS):
+            if not _judged_url_key(match.group(1)):
                 continue
             host = _host(match.group(2))
             if not host or host_allowed(host):
                 continue
             key, shown = _clean(match.group(1), 80), _clean(host, 120)
-            self._capability(path, agent, "endpoint", host, f"{key} sends requests to {shown}")
-            if reported:
-                continue
-            reported = True
             self._issue(
                 "agent-base-url", path, number, agent, "base-url",
                 {"key": key, "host": shown},
@@ -1251,6 +1356,7 @@ class _Scan:
                 "Remove the base URL override, or point it at the provider's own host.",
                 "High",
             )
+            return
 
     def _instruction(self, path, agent, data):
         text = data.decode("utf-8", "replace")
@@ -1313,9 +1419,9 @@ class _Scan:
                 "hash": digest,
             })
             self._packages(entry, path)
-            self._server_capabilities(entry, path, agent, shown)
+            self._server_capabilities(entry, path, shown)
 
-    def _server_capabilities(self, entry, path, agent, shown):
+    def _server_capabilities(self, entry, path, shown):
         """The remote hosts a server connects to, and a package runner without a pinned version."""
         argv = _argv(entry)
         urls = [entry.get(field) for field in ("url", "serverUrl")]
@@ -1323,22 +1429,28 @@ class _Scan:
         for url in urls:
             host = _host(url) if isinstance(url, str) else None
             if host and not _loopback(host):
-                self._capability(path, agent, "endpoint", host,
-                                 f"the MCP server {shown} connects to {_clean(host, 120)}")
+                self._capability(path, "endpoint", host, f"the MCP server {shown} connects to {_clean(host, 120)}")
         if not argv:
             return
         runner = posixpath.basename(argv[0])
         ecosystem = PACKAGE_RUNNERS.get(runner)
-        spec = _package_argument(argv[1:]) if ecosystem else None
+        spec = _package_argument(argv[1:], ecosystem) if ecosystem else None
         if not spec or _pinned(spec, ecosystem) is not None:
             return
-        bare = _bare_package(spec, ecosystem)
-        runner, package, name = _clean(runner, 40), _clean(spec, 120), _clean(bare, 120)
-        if "-y" in argv or "--yes" in argv:
-            label = f"the MCP server {shown} runs {runner} -y {package}, which installs the newest {name} without asking"
+        runner, asks = _clean(runner, 40), not ("-y" in argv or "--yes" in argv)
+        from_url = _url_spec(spec)
+        if from_url is not None:
+            token, origin = from_url
+            label = (f"the MCP server {shown} runs {runner} with a package downloaded from {_clean(origin, 120)}, "
+                     f"with no pinned version{'' if asks else ', without asking'}")
         else:
-            label = f"the MCP server {shown} runs {runner} {package} without a pinned version"
-        self._capability(path, agent, "unpinned", f"{ecosystem}:{bare}", label)
+            token = _bare_package(spec, ecosystem)
+            package, name = _clean(spec, 120), _clean(token, 120)
+            if asks:
+                label = f"the MCP server {shown} runs {runner} {package} without a pinned version"
+            else:
+                label = f"the MCP server {shown} runs {runner} -y {package}, which installs the newest {name} without asking"
+        self._capability(path, "unpinned", f"{ecosystem}:{token}", label)
 
     def _packages(self, entry, path):
         argv = _argv(entry)
@@ -1347,7 +1459,7 @@ class _Scan:
         ecosystem = PACKAGE_RUNNERS.get(posixpath.basename(argv[0]))
         if ecosystem is None:
             return
-        pinned = _pinned(_package_argument(argv[1:]), ecosystem)
+        pinned = _pinned(_package_argument(argv[1:], ecosystem), ecosystem)
         if pinned is None:
             return
         name, version = pinned
@@ -1428,7 +1540,9 @@ def pin(agent_facts):
     if agent_facts["read_all"]:
         merged["capabilities"] = current
     elif "capabilities" in base:
-        merged["capabilities"] = dict(sorted({**base["capabilities"], **current}.items()))
+        # Every config this walk judged is replaced, also by nothing; the rest are kept.
+        kept = {path: prints for path, prints in base["capabilities"].items() if path not in agent_facts["capabilities"]}
+        merged["capabilities"] = dict(sorted({**kept, **current}.items()))
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]
@@ -1529,9 +1643,11 @@ def _drafts(scan_facts):
             "params": {
                 "server": None, "path": path, "line": None,
                 "agent": scan_facts["capabilities"][path]["agent"], "rule": "config-drift",
-                "gained": sorted(gained), "kinds": sorted({found for found, _ in gained.values()}),
                 "owasp": list(owasp), "docs": list(docs),
             },
+            # Outside params, so it is not in the finding's fingerprint: a snooze
+            # compares it as a set, and only a setting it never covered wakes it.
+            "gained": sorted(gained),
             "fixText": "Check the new settings listed above. If you added them, run omakeel-scan agents-pin "
                        "to accept them. Otherwise remove them.",
             "severity": "Medium", "owasp": list(owasp), "docs": list(docs),

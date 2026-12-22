@@ -41,7 +41,7 @@ A snooze holds only while the finding is the same. It ends early, and the findin
 | --- | --- | --- |
 | `fix-available` | a fix is now available | A package you snoozed now has a pacman fix |
 | `severity-changed` | its severity changed | The advisory's severity moved |
-| `changed` | it changed | Any other part of the finding changed (for example, ports or processes, or another risky setting added to a config) |
+| `changed` | it changed | Any other part of the finding changed (for example, ports or processes, or a config gained a risky setting the snooze did not cover; removing one does not wake it) |
 | `expired` | the snooze ended | The 7 or 30 days ran out |
 
 The board shows a line such as "exposure:tcp:9000 woke early: its severity changed." for each one, once, on the next scan.

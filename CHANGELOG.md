@@ -11,6 +11,8 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 
 ### Fixed
 
+- **`Bash(*)` under `deny` or `ask` is no longer a risky flag.** A rule in Claude's `permissions.deny` or `permissions.ask` restricts the agent, but it was reported as letting the agent run any shell command. Risky flags are now judged from the parsed config when it parses.
+- **Pinned MCP packages are read through runner flags.** `npx --package=foo@1.2.3`, `uvx --from=foo==1.2.3` and `uvx --python 3.12 foo==1.2.3` are now read as the pinned package `foo`, so the OSV check sees it, and the Python version is no longer taken for a package.
 - **A malformed MCP server URL no longer stops the agent audit.** A `url` such as `https://[x` in any MCP config made the whole scan fail. The server is now listed without a host.
 - **Dragging the grip resizes the board.** Dragging the bottom-right grip did nothing, because the pointer position was mapped against the overlay window, which Qt rejects, instead of the window's content item. The corner now follows the pointer, and a small pointer move during a double-click does not undo the reset to the default size. In right-to-left languages the grip is on the left, and dragging it outward now makes the board larger there too. See `docs/board.md`.
 - **The findings list stays usable on a short board.** Near the minimum size the list had no height left. A board under 640 px high now hides the change since the last scan, the count tiles, and the posture strip, and notices scroll instead of taking the last row of the list.

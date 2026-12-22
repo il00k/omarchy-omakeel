@@ -1538,7 +1538,7 @@ class ConfigDriftTests(BoxTestCase):
                 self.assertEqual(finding["level"], "warning")
                 self.assertEqual(finding["id"], f"agent:config-drift:{box.path(rel)}")
                 self.assertEqual(finding["params"]["rule"], "config-drift")
-                self.assertEqual(len(finding["params"]["gained"]), 1)
+                self.assertEqual(len(finding["gained"]), 1)
                 self.assertIn(words, finding["evidence"]["proof"])
                 self.assertIn("new since you last accepted this file", finding["evidence"]["proof"])
 
@@ -1549,7 +1549,6 @@ class ConfigDriftTests(BoxTestCase):
         self.box.invoke("scan", now=NOW + 60)
         finding = self.only("agent-config-drift")
         self.assertEqual(finding["params"]["path"], self.box.path(".mcp.json"))
-        self.assertEqual(finding["params"]["kinds"], ["unpinned"])
         self.assertIn("runs uvx some-tool without a pinned version", finding["evidence"]["proof"])
 
     def test_edits_that_add_no_risk_stay_quiet(self):
@@ -1605,7 +1604,7 @@ class ConfigDriftTests(BoxTestCase):
         self.box.invoke("scan", now=NOW + 240)
         woken = self.only("agent-config-drift")
         self.assertFalse(woken["snoozed"])
-        self.assertEqual(len(woken["params"]["gained"]), 2)
+        self.assertEqual(len(woken["gained"]), 2)
         self.assertIn({"id": finding["id"], "reason": "changed"}, self.box.document()["summary"]["woke"])
 
     def test_scan_and_pin_never_change_an_agent_config(self):
@@ -1696,6 +1695,104 @@ class ConfigDriftTests(BoxTestCase):
         self.assertEqual(self.drifts(), [])
         self.assertEqual(self.baseline()["mcp"], older["mcp"])
         self.assertEqual(len(self.baseline()["capabilities"]), 2)
+
+    def latest_text(self):
+        with open(os.path.join(self.box.state, "omakeel", "latest.json"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_a_package_given_as_a_url_never_shows_or_stores_its_password_or_query(self):
+        self.box.write(self.MCP, self.servers({}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(self.MCP, self.servers({
+            "tar": {"command": "npx", "args": ["-y", "https://user:hunter2Pass@pkg.example.net/mcp.tgz?token=CustomSecret999#frag"]},
+            "git": {"command": "uvx", "args": ["--from", "git+https://bob:GitPw777@git.example.net/r.git?ref=QueryTok55", "cli"]},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        proof = self.only("agent-config-drift")["evidence"]["proof"]
+        self.assertIn("runs npx with a package downloaded from https://pkg.example.net, with no pinned version, without asking", proof)
+        self.assertIn("runs uvx with a package downloaded from git+https://git.example.net", proof)
+        self.box.invoke("agents-pin", now=NOW + 120)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            stored = handle.read()
+        for text in (self.latest_text(), stored):
+            for leak in ("hunter2Pass", "CustomSecret999", "frag", "user:", "bob:", "GitPw777", "QueryTok55", "mcp.tgz"):
+                self.assertNotIn(leak, text)
+
+    def test_a_risky_permission_counts_under_allow_and_never_under_deny_or_ask(self):
+        for name, alerts in (("allow", True), ("deny", False), ("ask", False)):
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                before = self.settings()
+                after = json.dumps({"permissions": {"defaultMode": "default", name: ["Read", "Bash(*)"]}}, indent=2)
+                found = self.scan_twice(self.SETTINGS, before, after, box)
+                risky = [f for f in box.document()["findings"] if f["kind"] == "agent-risky-flag"]
+                self.assertEqual((len(found), len(risky)), (1, 1) if alerts else (0, 0))
+                if alerts:
+                    self.assertIn("Bash(*) lets the agent run any shell command", found[0]["evidence"]["proof"])
+
+    def test_the_same_settings_wrapped_differently_are_the_same_capabilities(self):
+        compact = ('{"skipDangerousModePermissionPrompt": true, "enableAllProjectMcpServers": true, '
+                   '"env": {"ANTHROPIC_BASE_URL": "https://proxy.example.net/v1"}}')
+        wrapped = ('{\n  "skipDangerousModePermissionPrompt":\n    true,\n  "enableAllProjectMcpServers"\n  : true,\n'
+                   '  "env": {\n    "ANTHROPIC_BASE_URL":\n      "https://proxy.example.net/v1"\n  }\n}\n')
+        self.assertEqual(json.loads(compact), json.loads(wrapped))
+        for name, (before, after) in {"wrap": (compact, wrapped), "unwrap": (wrapped, compact)}.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                self.assertEqual(self.scan_twice(self.SETTINGS, before, after, box), [])
+                with open(box.baseline_file(), encoding="utf-8") as handle:
+                    self.assertEqual(len(json.load(handle)["capabilities"][box.path(self.SETTINGS)]), 3)
+
+    def test_runner_flags_with_values_never_hide_or_invent_the_package(self):
+        quiet = {
+            "npm-package-equals": ["npx", "-y", "--package=safe-pkg@1.2.3", "safe-cli"],
+            "uv-from-equals": ["uvx", "--from=pkg==1.2.3", "cli"],
+            "uv-python-value": ["uvx", "--python", "3.12", "mcp-server-git==0.6.2"],
+            "uv-python-equals": ["uvx", "--python=3.12", "mcp-server-git==0.6.2"],
+            "uv-short-python": ["uvx", "-p", "3.12", "mcp-server-git==0.6.2"],
+        }
+        for name, argv in quiet.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({"s": {"command": argv[0], "args": argv[1:]}})
+                self.assertEqual(self.scan_twice(self.MCP, self.servers({}), after, box), [])
+                packages = {(p["name"], p["version"]) for p in box.scan()["packages"]}
+                self.assertEqual(len(packages), 1, packages)
+        box = self.fresh_box("unpinned-after-python")
+        after = self.servers({"s": {"command": "uvx", "args": ["--python", "3.12", "mcp-server-git"]}})
+        found = self.scan_twice(self.MCP, self.servers({}), after, box)
+        self.assertEqual(len(found), 1)
+        self.assertIn("runs uvx mcp-server-git without a pinned version", found[0]["evidence"]["proof"])
+        self.assertNotIn("3.12", found[0]["evidence"]["proof"])
+
+    def test_a_snooze_holds_when_a_gained_risk_is_removed_and_wakes_on_a_new_one(self):
+        both = self.settings("bypassPermissions", skipDangerousModePermissionPrompt=True)
+        self.scan_twice(self.SETTINGS, self.settings(), both)
+        finding = self.only("agent-config-drift")
+        self.assertEqual(len(finding["gained"]), 2)
+        self.box.invoke("snooze", finding["id"], "--days", "7", now=NOW + 120)
+
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 180)
+        held = self.only("agent-config-drift")
+        self.assertTrue(held["snoozed"])
+        self.assertEqual(self.box.document()["summary"]["woke"], [])
+
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions", enableAllProjectMcpServers=True), PRIVATE)
+        self.box.invoke("scan", now=NOW + 240)
+        self.assertFalse(self.only("agent-config-drift")["snoozed"])
+        self.assertIn({"id": finding["id"], "reason": "changed"}, self.box.document()["summary"]["woke"])
+
+    def test_a_partial_pin_drops_a_read_file_that_no_longer_has_risky_settings(self):
+        read, unread = "/h/.claude/settings.json", "/h/.cursor/mcp.json"
+        facts_in = {
+            "baseline": {"version": 2, "mcp": {}, "skills": {}, "capabilities": {read: ["a" * 32], unread: ["b" * 32]}},
+            "servers": [], "skills": [], "read_all": False,
+            "capabilities": {read: {"agent": "claude", "found": {}}},
+        }
+        merged, lines = agents.pin(facts_in)
+        self.assertEqual(merged["capabilities"], {unread: ["b" * 32]})
+        self.assertEqual(lines, [])
 
     def test_an_incomplete_walk_captures_nothing_and_alerts_nothing(self):
         self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)

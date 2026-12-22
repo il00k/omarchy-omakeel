@@ -133,10 +133,16 @@ existing setup that quietly gets riskier raises one `agent-config-drift`
 finding for that file. Three kinds count:
 
 - **Permission.** A bypass flag from the `agent-risky-flag` rule, such as `bypassPermissions` or `Bash(*)`.
+  It is read from the parsed config, so line wrapping never changes it, and a
+  rule under `permissions.deny` or `permissions.ask` restricts the agent, so it
+  never counts.
 - **Unpinned package.** An MCP server started by `npx`, `bunx`, `pnpx` or `uvx`
   with no exact version, such as `npx -y foo`. It installs the newest `foo` each
   run. `foo` and `foo@latest` are the same setting, so switching between them is
-  not flagged.
+  not flagged. `--package=foo@1.2.3`, `--from=foo==1.2.3` and the space-separated
+  forms all name the package, and the value of a flag such as `--python 3.12` is
+  never read as one. A package given as a URL is shown by its scheme and host
+  only, never its user, password, path or query.
 - **Remote server.** The host of an MCP server's `url` or `serverUrl`, of an
   `http(s)` argument such as `npx mcp-remote https://host/sse`, or of a base URL
   the `agent-base-url` rule flags. Loopback hosts do not count. Only the host
