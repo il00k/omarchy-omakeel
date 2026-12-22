@@ -117,7 +117,7 @@ READ_CHUNK = 256 * 1024
 
 
 def read_latest_bounded(path, limit=MAX_LATEST_BYTES):
-    """(status, data) for latest.json, reading at most limit + 1 bytes.
+    """(status, data) for latest.json or another state file, reading at most limit + 1 bytes.
 
     status is "ok", "missing" or "refused". A file over the limit, a symlink,
     or anything that is not a regular file is refused without reading it.
@@ -147,6 +147,21 @@ def read_latest_bounded(path, limit=MAX_LATEST_BYTES):
         return "refused", b""
     finally:
         os.close(fd)
+
+
+def read_json_bounded(path, default):
+    """The JSON at path, or default when it is missing, refused by read_latest_bounded, or not JSON.
+
+    Unlike read_json it never follows a symlink, so a link planted at a state
+    file cannot point the read at another file.
+    """
+    status, data = read_latest_bounded(path)
+    if status != "ok":
+        return default
+    try:
+        return parse_json(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return default
 
 
 def encode_json(data):

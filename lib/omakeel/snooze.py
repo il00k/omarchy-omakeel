@@ -3,7 +3,9 @@
 A snooze is keyed by finding id and remembers the finding's fingerprint, fixed
 version and severity at the time it was set. It stops hiding the finding when
 it expires, or when the finding changes in a way that matters: a fix appears,
-the severity moves, or anything else in the fingerprint changes.
+the severity moves, or anything else in the fingerprint changes. A finding
+that lists what it gained (a config drift) also wakes its snooze when it gains
+something the snooze did not cover, and not when it loses something.
 """
 
 from __future__ import annotations
@@ -34,6 +36,9 @@ def parse_store(raw):
             "until": until, "days": days, "created": created,
             "fingerprint": fingerprint, "severity": severity, "fixed": fixed,
         }
+        gained = record.get("gained")
+        if isinstance(gained, list) and all(isinstance(item, str) for item in gained):
+            records[finding_id]["gained"] = sorted(set(gained))
     return records
 
 
@@ -45,7 +50,7 @@ def make(finding, days, now):
     """A snooze record for one finding, lasting `days` from `now`."""
     if days not in ALLOWED_DAYS:
         raise ValueError(f"days must be one of {ALLOWED_DAYS}")
-    return {
+    record = {
         "until": now + days * DAY,
         "days": days,
         "created": now,
@@ -53,12 +58,17 @@ def make(finding, days, now):
         "severity": finding["severity"],
         "fixed": finding["fixed"],
     }
+    if isinstance(finding.get("gained"), list):
+        record["gained"] = sorted(set(finding["gained"]))
+    return record
 
 
 def wake_reason(record, finding):
     """Why a snooze must end early for this finding, or None if it still holds."""
     if record["fingerprint"] == finding["fingerprint"]:
-        return None
+        if set(finding.get("gained") or ()) <= set(record.get("gained") or ()):
+            return None
+        return "changed"
     if not record["fixed"] and finding["fixed"]:
         return "fix-available"
     if record["severity"] != finding["severity"]:

@@ -216,6 +216,8 @@
   "agent.mcp-drift.why": "Its command or settings differ from the version you last accepted. A server that changes after you approve it can run something new.",
   "agent.skill-drift.title": "The skill file %1 changed",
   "agent.skill-drift.why": "It differs from the copy you last accepted. Review the change, then pin it if you trust it.",
+  "agent.config-drift.title": "%1 gained a riskier setting",
+  "agent.config-drift.why": "Since you last accepted this file, it added a permission that skips approval, a package that installs its newest version each run, or a new remote server. OmaKeel changed nothing. Review it, then pin it if you trust it.",
   "intel.osv-malicious.title": "%1 is listed as malicious",
   "intel.osv-malicious.why": "OSV lists version %2 of %1 as a malicious package. Remove it, then rescan.",
   "intel.osv-malicious.fix": "Uninstall %1 %2 now. Then check what it could reach, rotate any keys it could read, and rescan to confirm it is gone.",

@@ -86,7 +86,7 @@ def _scan(paths, now, deps, if_missing=False):
 
 
 def _pin(paths, sources):
-    """Accept the current MCP servers and skills as the baseline. Writes only the baseline."""
+    """Accept the current MCP servers, skills and risky settings as the baseline. Writes only the baseline."""
     with state.locked(paths.state_dir):
         agent_facts = collect.agent_scan(paths, sources)
         merged, lines = agents.pin(agent_facts)
@@ -233,7 +233,7 @@ def build_parser():
                             + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS)
                             + "; board_expanded (on or off)")
 
-    commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
+    commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")

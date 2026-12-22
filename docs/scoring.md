@@ -100,7 +100,7 @@ Three of them mean a whole check is missing: arch-audit missing, arch-audit fail
 
 ## AI agent and MCP findings (`agent-*`)
 
-These come from the static audit of your agent and MCP setup. The rules, the OWASP mapping, the levels, and the redaction promise are in [agent-audit.md](agent-audit.md). In short, a plaintext key or a credential file readable by others is **Warning** (**Urgent** when the file is world-readable and the key looks live), a base URL that sends requests to an unknown host is **Urgent**, bypass flags and hidden or injected text are **Warning**, and a symlink that leaves your home folder is **Quiet**. A changed MCP server or skill is **Warning** when it is new, and **Quiet** after it has been seen.
+These come from the static audit of your agent and MCP setup. The rules, the OWASP mapping, the levels, and the redaction promise are in [agent-audit.md](agent-audit.md). In short, a plaintext key or a credential file readable by others is **Warning** (**Urgent** when the file is world-readable and the key looks live), a base URL that sends requests to an unknown host is **Urgent**, bypass flags and hidden or injected text are **Warning**, and a symlink that leaves your home folder is **Quiet**. A changed MCP server or skill is **Warning** when it is new, and **Quiet** after it has been seen. A config that gained a riskier setting since you last accepted it is **Warning** until you pin or snooze it.
 
 ## Opt-in intelligence (`osv-*`, `firmware-update`, `stale-app`)
 

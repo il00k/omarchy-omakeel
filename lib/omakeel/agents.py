@@ -24,6 +24,8 @@ import stat
 import tomllib
 from urllib.parse import urlsplit
 
+from . import state
+
 OMARCHY_ROOT = "/usr/share/omarchy"
 MAX_READ = 1024 * 1024
 MAX_ENTRIES = 4000
@@ -65,7 +67,6 @@ ROOTS = (
 # Files directly under HOME.
 FILES = (("claude", ".claude.json"), ("mcp", ".mcp.json"))
 
-PACKAGE_RUNNERS = {"npx": "npm", "bunx": "npm", "pnpx": "npm", "uvx": "PyPI"}
 # The model providers Omarchy's own agent launcher offers, plus the agents' own hosts.
 VENDOR_DOMAINS = (
     "anthropic.com", "openai.com", "googleapis.com", "x.ai", "grok.com", "cursor.sh", "cursor.com",
@@ -204,6 +205,7 @@ RULE_TAGS = {
     "symlink-escape": (["AST01"], SKILL_DOCS),
     "mcp-drift": (["MCP04"], MCP_DOCS),
     "skill-drift": (["AST07"], SKILL_DOCS),
+    "config-drift": (["MCP02", "MCP04"], MCP_DOCS),
 }
 KINDS = tuple(f"agent-{rule}" for rule in RULE_TAGS)
 
@@ -283,13 +285,31 @@ PREFIX_BREAK = ".!?;:"
 
 
 class _Spans:
-    """The non-overlapping matches of one pattern on a line, as sorted starts and ends."""
+    """Sorted, non-overlapping spans as starts and ends: one pattern's matches on a line, or merged pairs."""
 
-    def __init__(self, pattern, line):
+    def __init__(self, pattern=None, line=""):
         self.starts, self.ends = [], []
-        for match in pattern.finditer(line):
-            self.starts.append(match.start())
-            self.ends.append(match.end())
+        if pattern is not None:
+            for match in pattern.finditer(line):
+                self.starts.append(match.start())
+                self.ends.append(match.end())
+
+    @classmethod
+    def of(cls, pairs):
+        """Spans from (start, end) pairs in any order, merged where they overlap or nest."""
+        spans = cls()
+        for start, end in sorted(pairs):
+            if spans.ends and start < spans.ends[-1]:
+                spans.ends[-1] = max(spans.ends[-1], end)
+            else:
+                spans.starts.append(start)
+                spans.ends.append(end)
+        return spans
+
+    def covers(self, position):
+        """True when position lies inside a span, found by binary search."""
+        index = bisect.bisect_right(self.starts, position) - 1
+        return index >= 0 and position < self.ends[index]
 
     def within(self, low, high):
         """True when a match lies wholly inside line[low:high]."""
@@ -657,23 +677,107 @@ def _argv(entry):
 def _command_label(entry):
     url = entry.get("url") or entry.get("serverUrl")
     if isinstance(url, str):
-        host = urlsplit(url).hostname
+        host = _host(url)
         return _clean(host, 120) if host else None
     argv = _argv(entry)
     return _clean(posixpath.basename(argv[0]), 120) if argv else None
 
 
-def _package_argument(args):
+# The options npx, bunx, pnpx and uvx read before the package or command they
+# run. tools/runner-flags.py prints the npm and uv tables from the installed
+# tools; rerun it after an upgrade.
+# From npm 12.2.3.
+NPM_SWITCHES = frozenset({"all", "allow-same-version", "allow-scripts-pending", "allow-scripts-pin", "allow-unused-patches", "audit", "bin-links", "browser", "bypass-2fa", "color", "commit-hooks", "dangerously-allow-all-scripts", "description", "dev", "diff-ignore-all-space", "diff-name-only", "diff-no-prefix", "diff-text", "dry-run", "engine-strict", "expect-results", "force", "foreground-scripts", "format-package-lock", "fund", "git-tag-version", "global", "global-style", "if-present", "ignore-existing", "ignore-extension", "ignore-patch-failures", "ignore-scripts", "include-attestations", "include-staged", "include-workspace-root", "init-private", "install-links", "json", "keep-edit-dir", "legacy-bundling", "legacy-peer-deps", "link", "long", "offline", "omit-lockfile-registry-resolved", "optional", "package-lock", "package-lock-only", "packages-all", "parseable", "prefer-dedupe", "prefer-offline", "prefer-online", "production", "progress", "provenance", "read-only", "rebuild-bundle", "save", "save-bundle", "save-dev", "save-exact", "save-optional", "save-peer", "save-prod", "sign-git-commit", "sign-git-tag", "strict-allow-scripts", "strict-npmrc", "strict-peer-deps", "strict-ssl", "timing", "unicode", "update-notifier", "usage", "version", "versions", "workspaces", "workspaces-update", "yes"})
+NPM_VALUES = frozenset({"_auth", "access", "allow-directory", "allow-file", "allow-git", "allow-remote", "allow-scripts", "also", "audit-level", "auth-type", "before", "ca", "cache", "cache-max", "cache-min", "cafile", "call", "cert", "cidr", "cpu", "depth", "diff", "diff-dst-prefix", "diff-src-prefix", "diff-unified", "edit-dir", "editor", "expect-result-count", "expires", "extension-file", "fetch-retries", "fetch-retry-factor", "fetch-retry-maxtimeout", "fetch-retry-mintimeout", "fetch-timeout", "git", "global-ignore-file", "globalconfig", "heading", "https-proxy", "include", "init-author-email", "init-author-name", "init-author-url", "init-license", "init-module", "init-type", "init-version", "init.author.email", "init.author.name", "init.author.url", "init.license", "init.module", "init.version", "install-strategy", "key", "libc", "local-address", "location", "lockfile-version", "loglevel", "logs-dir", "logs-max", "maxsockets", "message", "min-release-age", "min-release-age-exclude", "name", "node-gyp", "node-options", "noproxy", "omit", "only", "orgs", "orgs-permission", "os", "otp", "pack-destination", "package", "packages", "packages-and-scopes-permission", "password", "patches-dir", "prefix", "preid", "provenance-file", "proxy", "registry", "replace-registry-host", "save-prefix", "sbom-format", "sbom-type", "scope", "scopes", "script-shell", "searchexclude", "searchlimit", "searchopts", "searchstaleness", "shell", "tag", "tag-version-prefix", "to", "token-description", "umask", "user-agent", "userconfig", "viewer", "which", "workspace"})
+NPM_SHORTHANDS = {"?": ["--usage"], "B": ["--save-bundle"], "C": ["--prefix"], "D": ["--save-dev"], "E": ["--save-exact"], "H": ["--usage"], "L": ["--location"], "O": ["--save-optional"], "P": ["--save-prod"], "S": ["--save"], "a": ["--all"], "c": ["--call"], "d": ["--loglevel", "info"], "dd": ["--loglevel", "verbose"], "ddd": ["--loglevel", "silly"], "desc": ["--description"], "enjoy-by": ["--before"], "f": ["--force"], "g": ["--global"], "h": ["--usage"], "help": ["--usage"], "iwr": ["--include-workspace-root"], "l": ["--long"], "local": ["--no-global"], "m": ["--message"], "n": ["--no-yes"], "no": ["--no-yes"], "p": ["--parseable"], "porcelain": ["--parseable"], "q": ["--loglevel", "warn"], "quiet": ["--loglevel", "warn"], "readonly": ["--read-only"], "reg": ["--registry"], "s": ["--loglevel", "silent"], "silent": ["--loglevel", "silent"], "v": ["--version"], "verbose": ["--loglevel", "verbose"], "w": ["--workspace"], "ws": ["--workspaces"], "y": ["--yes"]}
+# From uvx 0.13.12 (093e301bd 2026-12-01 x86_64-unknown-linux-gnu) --help.
+UVX_VALUES = frozenset({"--allow-insecure-host", "--build-constraints", "--cache-dir", "--color", "--config-file", "--config-setting", "--config-settings-package", "--constraints", "--default-index", "--directory", "--env-file", "--exclude-newer", "--exclude-newer-package", "--extra-index-url", "--find-links", "--fork-strategy", "--from", "--index", "--index-strategy", "--index-url", "--keyring-provider", "--link-mode", "--no-binary-package", "--no-build-isolation-package", "--no-build-package", "--no-sources-package", "--overrides", "--prerelease", "--prerelease-package", "--project", "--python", "--python-platform", "--refresh-package", "--reinstall-package", "--resolution", "--torch-backend", "--upgrade-group", "--upgrade-package", "--with", "--with-editable", "--with-requirements", "-C", "-P", "-b", "-c", "-f", "-i", "-p", "-w"})
+# npx's own wrapper (npm's bin/npx-cli.js) on top of npm's tables.
+NPX_SWITCHES = NPM_SWITCHES | {"always-spawn", "ignore-existing", "shell-auto-fallback", "no-install",
+                               "quiet", "q", "version", "v", "help", "h"}
+NPX_REMOVED = frozenset({"always-spawn", "ignore-existing", "shell-auto-fallback", "npm", "node-arg", "n"})
+NPX_VALUES = frozenset({"npm", "node-arg", "n", "package", "p", "cache", "userconfig", "call", "c", "shell"})
+
+
+class _Runner(collections.namedtuple("_Runner", "ecosystem package extra values npm_style")):
+    """How one runner reads its options.
+
+    package names the package it starts, and extra adds packages beside it.
+    values take a value. Any other runner rejects an option it does not know,
+    so one is read as a switch. npx is npm-style: see _package_specs.
+    """
+
+
+RUNNERS = {
+    "npx": _Runner("npm", frozenset({"package"}), frozenset(), NPX_VALUES | NPM_VALUES, True),
+    "bunx": _Runner("npm", frozenset({"-p", "--package"}), frozenset(), frozenset(), False),
+    "pnpx": _Runner("npm", frozenset({"--package"}), frozenset(),
+                    frozenset({"--allow-build", "--reporter", "--cpu", "--os", "--libc"}), False),
+    "uvx": _Runner("PyPI", frozenset({"--from"}), frozenset({"-w", "--with"}), UVX_VALUES, False),
+}
+
+
+def _npx_option(arg):
+    """(name, has_value, value) for one npx option, after npx's own renames and npm's shorthands."""
+    name, equals, value = arg.lstrip("-").partition("=")
+    renames = {"p": "package", "shell": "script-shell"}
+    if name in renames:
+        return renames[name], bool(equals), value
+    expansion = NPM_SHORTHANDS.get(name) if name not in NPX_REMOVED else None
+    if expansion is None:
+        return name, bool(equals), value
+    if len(expansion) > 1:
+        return expansion[0].lstrip("-"), True, expansion[1]
+    return expansion[0].lstrip("-"), bool(equals), value
+
+
+def _package_specs(args, runner):
+    """Every package a runner installs, in order.
+
+    That is each package option's value, or else the package or command the
+    runner starts (after a package option it is a binary, not a package),
+    and then each package added beside it, such as uvx --with. The runner
+    stops reading its own options there, or after --: everything after it
+    belongs to the command, so a -p there is not a package.
+
+    npx works in two steps. Its wrapper finds where the command starts: an
+    option that is not a switch takes the next argument, unless that starts
+    with a dash. npm then reads the options before that point, and reads an
+    option it does not define as a switch, so the argument the wrapper
+    skipped after one is the package.
+    """
+    named, extra, positional = [], [], None
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("--from", "-p", "--package") and index + 1 < len(args):
-            return args[index + 1]
-        if arg.startswith("-"):
+        if arg == "--":
+            if positional is None and index + 1 < len(args):
+                positional = args[index + 1]
+            break
+        if not arg.startswith("-") or arg == "-":
+            positional = arg if positional is None else positional
+            break
+        if runner.npm_style:
+            name, has_value, value = _npx_option(arg)
+        else:
+            name, equals, value = arg.partition("=") if arg.startswith("--") else (arg, "", "")
+            has_value = bool(equals)
+        following = args[index + 1] if index + 1 < len(args) else None
+        if name in runner.package or name in runner.extra:
+            if not has_value and following is not None:
+                value, index = following, index + 1
+            (named if name in runner.package else extra).append(value)
+        elif has_value or (runner.npm_style and name in NPX_SWITCHES):
+            pass
+        elif not runner.npm_style:
+            index += name in runner.values
+        elif following is not None and (name in NPX_VALUES or not following.startswith("-")):
+            if name not in runner.values and positional is None:
+                positional = following
             index += 1
-            continue
-        return arg
-    return None
+        index += 1
+    main = named or ([positional] if positional else [])
+    return [spec for spec in main + extra if spec]
 
 
 def _pinned(spec, ecosystem):
@@ -755,9 +859,150 @@ def _servers_in(container, scope):
 
 BASELINE_VERSION = 2
 
+# What each kind of capability is, for the config-drift proof. A capability is
+# kept as a fingerprint of its kind and normalized value, so the baseline never
+# holds a host, a package name or an argument.
+CAPABILITY_KINDS = {
+    "permission": "a permission that skips approval",
+    "unpinned": "a package that installs its newest version each run",
+    "endpoint": "a remote server",
+}
+FINGERPRINT = re.compile(r"[0-9a-f]{32}")
+PYPI_NAME_END = re.compile(r"[=<>!~\[;@ ]")
+
+
+def _capability_fingerprint(kind, token):
+    return hashlib.sha256(f"{kind}\0{token}".encode("utf-8")).hexdigest()[:32]
+
+
+def _host(url):
+    """The lowercased host of an http(s) URL without a trailing dot, or None. Never the path, query or user."""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return None
+    return (host or "").rstrip(".") or None
+
+
+def _loopback(host):
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+URL_SPEC = re.compile(r"(?:git\+)?[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def _url_spec(spec):
+    """(token, origin, host) for a package that holds a URL, or None for a plain name.
+
+    The URL may follow a name, as in PEP 508's "name @ https://..." or npm's
+    "alias@https://...". The token keeps the URL's scheme, host and path, and
+    is only ever hashed. The origin, shown in the proof, keeps the scheme and
+    host. Neither keeps a user, password, query or fragment. host is "" when
+    the URL names none, such as a file:// path.
+    """
+    match = URL_SPEC.search(spec)
+    if match is None:
+        return None
+    url = spec[match.start():].split(None, 1)[0]
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return "url:", "a package URL", ""
+    scheme = parts.scheme.lower()
+    if host:
+        origin = f"{scheme}://{host}"
+    else:
+        origin = "a local file" if scheme == "file" else "a package URL"
+    return f"url:{scheme}://{host}{parts.path}", origin, host
+
+
+def _bare_package(spec, ecosystem):
+    """The package name without a version or range, so foo and foo@latest are one capability."""
+    if ecosystem == "npm":
+        at = spec.find("@", 1)
+        return spec if at == -1 else spec[:at]
+    end = PYPI_NAME_END.search(spec)
+    name = spec if end is None else spec[:end.start()]
+    return re.sub(r"[-_.]+", "-", name.lower())
+
+
+# A list under these keys narrows what an agent may do, so a risky value in it is a restriction.
+RESTRICTING_KEYS = frozenset({"deny", "ask"})
+PERMISSION_TABLES = frozenset({"permissions", "permission"})
+# Rules that are a setting turned on, rather than a value that holds a flag.
+SETTING_FLAGS = {
+    "enableAllProjectMcpServers": "all-project-mcp",
+    "skipDangerousModePermissionPrompt": "skip-danger-prompt",
+}
+VALUE_FLAGS = tuple((rid, pattern) for rid, pattern, _ in RISKY if rid not in SETTING_FLAGS.values())
+RISKY_TEXT = {rid: text for rid, _, text in RISKY}
+URL_KEY_NAME = re.compile(r"[A-Za-z0-9_.\-]*(?:base_?url|endpoint)s?", re.IGNORECASE)
+
+
+def _judged_url_key(name):
+    """True for a base URL or endpoint key the base-url rule judges: a vendor or telemetry key, or base_url."""
+    name = name.lower()
+    return any(word in name for word in VENDOR_KEY_WORDS) or name in GENERIC_URL_KEYS
+
+
+def _risky_values(doc):
+    """(flags, endpoints) that a parsed config turns on.
+
+    flags are RISKY rule ids. endpoints maps each host a judged base URL key
+    sends to, outside the allowed hosts, to that key. They come from parsed
+    values, so formatting and line wrapping never change them. A deny or ask
+    list in a permissions table restricts the agent, so it never counts; a
+    deny or ask key anywhere else, such as an MCP server of that name, does.
+    """
+    flags, endpoints = set(), {}
+    stack = [(doc, False)]
+    while stack:
+        node, in_permissions = stack.pop()
+        if isinstance(node, list):
+            stack.extend((item, False) for item in node)
+        elif isinstance(node, str):
+            flags.update(rid for rid, pattern in VALUE_FLAGS if pattern.search(node))
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if not isinstance(key, str) or (in_permissions and key.lower() in RESTRICTING_KEYS):
+                    continue
+                if value is True and key in SETTING_FLAGS:
+                    flags.add(SETTING_FLAGS[key])
+                if (isinstance(value, str) and value.lower().startswith(("http://", "https://"))
+                        and URL_KEY_NAME.fullmatch(key) and _judged_url_key(key)):
+                    host = _host(value)
+                    if host and not host_allowed(host):
+                        endpoints.setdefault(host, key)
+                stack.append((value, key.lower() in PERMISSION_TABLES))
+    return flags, endpoints
+
+
+def _capabilities(raw):
+    """{path: [fingerprints]} from a stored baseline, or None when it is absent or malformed."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for path, prints in raw.items():
+        if not isinstance(path, str) or not isinstance(prints, list):
+            return None
+        if not all(isinstance(item, str) and FINGERPRINT.fullmatch(item) for item in prints):
+            return None
+        out[path] = sorted(set(prints))
+    return out
+
 
 def _baseline(raw):
-    """The baseline with only the fields OmaKeel writes. Anything else is ignored."""
+    """The baseline with only the fields OmaKeel writes. Anything else is ignored.
+
+    capabilities is present only once a scan has captured it. A malformed value
+    counts as never captured, so the next complete scan captures it again.
+    """
     if not isinstance(raw, dict):
         raw = {}
 
@@ -772,7 +1017,72 @@ def _baseline(raw):
         version = raw_version
     else:
         version = 1 if (mcp or skills) else BASELINE_VERSION
-    return {"version": version, "mcp": mcp, "skills": skills}
+    base = {"version": version, "mcp": mcp, "skills": skills}
+    capabilities = _capabilities(raw.get("capabilities"))
+    pending = raw.get("pending", [])
+    if capabilities is not None and isinstance(pending, list) and all(isinstance(p, str) for p in pending):
+        base["capabilities"] = capabilities
+        base["pending"] = sorted(set(pending))
+    return base
+
+
+def _current_capabilities(found):
+    """{path: [sorted fingerprints]} for each config a scan found capabilities in."""
+    return {path: sorted(entry["found"]) for path, entry in sorted(found.items()) if entry["found"]}
+
+
+def _next_capabilities(base, found, unparsed, complete):
+    """(capabilities, pending) a scan stores, or None while nothing is captured.
+
+    The first complete walk captures every config that parses, and marks each
+    one it read that did not parse as pending. After that a scan changes
+    nothing but the pending configs: one that parses now is captured as it
+    is, without an alert, since its settings were there before the capture.
+    A file that fails to parse for a moment must not reset what was accepted,
+    and an incomplete walk captures nothing.
+    """
+    if "capabilities" in base:
+        adopted = _current_capabilities({path: found[path] for path in base["pending"] if path in found})
+        capabilities = dict(sorted({**base["capabilities"], **adopted}.items()))
+        return capabilities, _still_pending(base, found, unparsed, complete, capabilities)
+    if not complete:
+        return None
+    return _current_capabilities(found), sorted(unparsed)
+
+
+def _still_pending(base, judged, unparsed, complete, capabilities):
+    """The configs that stay pending after a walk.
+
+    Only the first capture makes a config pending: once a baseline exists, a
+    config caught mid-write keeps what was accepted for it, also nothing, so
+    a risk added to it alerts. A pending config leaves the list once it is
+    judged, or once a complete walk no longer finds it, so a file made later
+    at that path is judged like any new one.
+    """
+    if "capabilities" not in base:
+        pending = set(unparsed)
+    elif complete:
+        pending = set(base["pending"]) & set(unparsed)
+    else:
+        pending = set(base["pending"]) - judged.keys()
+    return sorted(pending - capabilities.keys())
+
+
+def _gained(scan_facts):
+    """{path: {fingerprint: (kind, label)}} for capabilities the accepted baseline does not hold."""
+    base = scan_facts["baseline"].get("capabilities")
+    if base is None:
+        return {}
+    pending = set(scan_facts["baseline"]["pending"])
+    out = {}
+    for path, entry in scan_facts["capabilities"].items():
+        if path in pending:
+            continue
+        known = set(base.get(path, ()))
+        gained = {fp: capability for fp, capability in entry["found"].items() if fp not in known}
+        if gained:
+            out[path] = gained
+    return out
 
 
 def _legacy_server_key(server):
@@ -876,6 +1186,8 @@ class _Scan:
         self.servers = []
         self.skills = []
         self.packages = {}
+        self.capabilities = {}
+        self.unparsed = set()
 
     def run(self):
         for agent, rel in FILES:
@@ -1090,11 +1402,27 @@ class _Scan:
     def _config(self, path, agent, data, world):
         text = data.decode("utf-8", "replace")
         lines = text.split("\n")
+        doc = _parse(path, text)
+        active, restricted = None, None
+        if doc is UNPARSED:
+            self.unparsed.add(path)
+        else:
+            # Only a config that parses is judged for capabilities, so one read
+            # mid-write never looks like a removed or a new setting.
+            self.capabilities.setdefault(path, {"agent": agent, "found": {}})
+            active, endpoints = _risky_values(doc)
+            for rid in active:
+                self._capability(path, "permission", rid, RISKY_TEXT[rid])
+            for host, key in endpoints.items():
+                self._capability(path, "endpoint", host, f"{_clean(key, 80)} sends requests to {_clean(host, 120)}")
+            if active and not path.endswith(".toml"):
+                restricted = _Spans.of(_restricted_spans(text))
+        offset = 0
         for number, line in enumerate(lines, 1):
             self._secret_line(path, agent, number, line, world)
-            self._risky_line(path, agent, number, line)
+            self._risky_line(path, agent, number, line, active, restricted, offset)
             self._base_url_line(path, agent, number, line)
-        doc = _parse(path, text)
+            offset += len(line) + 1
         if isinstance(doc, dict):
             self._servers(doc, path, agent, lines)
 
@@ -1114,8 +1442,18 @@ class _Scan:
             "High" if provider else "Medium",
         )
 
-    def _risky_line(self, path, agent, number, line):
-        flags = [(rid, text) for rid, pattern, text in RISKY if pattern.search(line)]
+    def _capability(self, path, kind, token, label):
+        self.capabilities[path]["found"].setdefault(_capability_fingerprint(kind, token), (kind, label))
+
+    def _risky_line(self, path, agent, number, line, active, restricted, offset):
+        """active holds the rules the parsed config turns on, or None when it does not parse.
+
+        restricted holds the spans of the file inside a deny or ask list, where
+        a match restricts the agent, or None. offset is where the line starts.
+        """
+        flags = [(rid, text) for rid, pattern, text in RISKY
+                 if (active is None or rid in active)
+                 and any(restricted is None or not restricted.covers(offset + m.start()) for m in pattern.finditer(line))]
         if not flags:
             return
         self._issue(
@@ -1128,10 +1466,9 @@ class _Scan:
 
     def _base_url_line(self, path, agent, number, line):
         for match in URL_KEY.finditer(line):
-            name = match.group(1).lower()
-            if not (any(word in name for word in VENDOR_KEY_WORDS) or name in GENERIC_URL_KEYS):
+            if not _judged_url_key(match.group(1)):
                 continue
-            host = urlsplit(match.group(2)).hostname
+            host = _host(match.group(2))
             if not host or host_allowed(host):
                 continue
             key, shown = _clean(match.group(1), 80), _clean(host, 120)
@@ -1205,28 +1542,107 @@ class _Scan:
                 "hash": digest,
             })
             self._packages(entry, path)
+            self._server_capabilities(entry, path, shown)
+
+    def _server_capabilities(self, entry, path, shown):
+        """The remote hosts a server connects to, and a package runner without a pinned version."""
+        argv = _argv(entry)
+        urls = [entry.get(field) for field in ("url", "serverUrl")]
+        urls += [item for item in argv if item.lower().startswith(("http://", "https://"))]
+        for url in urls:
+            host = _host(url) if isinstance(url, str) else None
+            if host and not _loopback(host):
+                self._capability(path, "endpoint", host, f"the MCP server {shown} connects to {_clean(host, 120)}")
+        if not argv:
+            return
+        runner = posixpath.basename(argv[0])
+        if runner not in RUNNERS:
+            return
+        asks = not ("-y" in argv or "--yes" in argv)
+        for spec in _package_specs(argv[1:], RUNNERS[runner]):
+            self._package_capabilities(path, shown, _clean(runner, 40), RUNNERS[runner].ecosystem, spec, asks)
+
+    def _package_capabilities(self, path, shown, runner, ecosystem, spec, asks):
+        """An unpinned package, and the host a package URL downloads from. A URL is never shown whole."""
+        from_url = _url_spec(spec)
+        if from_url is not None:
+            token, origin, host = from_url
+            if host and not _loopback(host):
+                self._capability(path, "endpoint", host,
+                                 f"the MCP server {shown} downloads a package from {_clean(host, 120)}")
+            label = (f"the MCP server {shown} runs {runner} with a package downloaded from {_clean(origin, 120)}, "
+                     f"with no pinned version{'' if asks else ', without asking'}")
+        elif _pinned(spec, ecosystem) is not None:
+            return
+        else:
+            token = _bare_package(spec, ecosystem)
+            package, name = _clean(spec, 120), _clean(token, 120)
+            if asks:
+                label = f"the MCP server {shown} runs {runner} {package} without a pinned version"
+            else:
+                label = f"the MCP server {shown} runs {runner} -y {package}, which installs the newest {name} without asking"
+        self._capability(path, "unpinned", f"{ecosystem}:{token}", label)
 
     def _packages(self, entry, path):
         argv = _argv(entry)
         if not argv:
             return
-        ecosystem = PACKAGE_RUNNERS.get(posixpath.basename(argv[0]))
-        if ecosystem is None:
+        runner = RUNNERS.get(posixpath.basename(argv[0]))
+        if runner is None:
             return
-        pinned = _pinned(_package_argument(argv[1:]), ecosystem)
-        if pinned is None:
-            return
-        name, version = pinned
-        self.packages[(ecosystem, name, version, path)] = {
-            "name": name, "version": version, "ecosystem": ecosystem, "path": path,
-        }
+        ecosystem = runner.ecosystem
+        for spec in _package_specs(argv[1:], runner):
+            pinned = _pinned(spec, ecosystem)
+            if pinned is None:
+                continue
+            name, version = pinned
+            self.packages[(ecosystem, name, version, path)] = {
+                "name": name, "version": version, "ecosystem": ecosystem, "path": path,
+            }
+
+
+UNPARSED = object()
 
 
 def _parse(path, text):
+    """The parsed config, or UNPARSED. A file whose JSON is null still parsed."""
     try:
-        return tomllib.loads(text) if path.endswith(".toml") else json.loads(text)
+        # parse_json, as Node does, keeps a document with an integer past Python's digit limit.
+        return tomllib.loads(text) if path.endswith(".toml") else state.parse_json(text)
     except (ValueError, RecursionError):
-        return None
+        return UNPARSED
+
+
+# A key with its colon, any other string, or a bracket. Commas are skipped:
+# a key is always followed by its colon, and a bracket clears the key.
+JSON_TOKEN = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"\s*:|"[^"\\]*(?:\\.[^"\\]*)*"|[{}\[\]]')
+
+
+def _restricted_spans(text):
+    """The character spans of each deny or ask list directly in a permissions table of a JSON text.
+
+    A match inside one restricts the agent rather than grants anything. JSON
+    reports no positions, so this reads only keys, strings and brackets, which
+    is enough to know which key opened each list, in one pass.
+    """
+    spans, stack = [], []
+    key = None
+    for token in JSON_TOKEN.finditer(text):
+        name = token.group(1)
+        if name is not None:
+            key = name.lower()
+            continue
+        char = token.group()
+        if char in "{[":
+            stack.append((char, key, token.start()))
+        elif char in "}]" and stack:
+            opener, name, start = stack.pop()
+            if (opener == "[" and name in RESTRICTING_KEYS and stack and stack[-1][0] == "{"
+                    and stack[-1][1] in PERMISSION_TABLES):
+                spans.append((start, token.end()))
+        if not char.startswith('"'):
+            key = None
+    return spans
 
 
 def _root_accept(names):
@@ -1249,12 +1665,16 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
     if not _local(home):
         return {
             "complete": False, "read_all": False, "paths": [], "issues": [], "servers": [], "skills": [],
-            "packages": [], "baseline": base, "baseline_next": base,
+            "packages": [], "capabilities": {}, "unparsed": [], "baseline": base, "baseline_next": base,
         }
     run = _Scan(home, omarchy_root)
     run.run()
     servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"], s["tag"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
+    baseline_next = _merge(base, servers, skills, complete=run.complete)
+    captured = _next_capabilities(base, run.capabilities, run.unparsed, run.complete)
+    if captured is not None:
+        baseline_next["capabilities"], baseline_next["pending"] = captured
     # read_all: the walk read every file, so the baseline may move to the new
     # key format. complete also needs every finding listed; findings left out
     # by _limit keep snoozes but say nothing about which servers were read.
@@ -1266,23 +1686,59 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         "servers": servers,
         "skills": skills,
         "packages": [run.packages[key] for key in sorted(run.packages)],
+        "capabilities": run.capabilities,
+        "unparsed": sorted(run.unparsed),
         "baseline": base,
-        "baseline_next": _merge(base, servers, skills, complete=run.complete),
+        "baseline_next": baseline_next,
     }
-    if _limit(_drafts(facts))[1]:
+    # A config that did not parse cannot show its drift, so this scan must not
+    # drop a snooze on it, as it would for a drift that is really gone.
+    if _limit(_drafts(facts))[1] or run.unparsed:
         facts["complete"] = False
     return facts
 
 
 def pin(agent_facts):
-    """The baseline with every current server and skill accepted, and one line per entry."""
-    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"],
+    """The baseline with every current server, skill and risky setting accepted, and one line per entry.
+
+    A pin after a full walk stores the current capabilities exactly, so a risk
+    removed since is gone from the baseline and alerts again if it comes back.
+    After a partial walk only the files it read are replaced, and a baseline
+    never captured stays uncaptured, so a file it missed does not alert later.
+    A config that did not parse keeps what was accepted for it; if nothing
+    was, it is pending, and is captured quietly once it parses.
+    """
+    base = agent_facts["baseline"]
+    merged = _merge(base, agent_facts["servers"], agent_facts["skills"],
                     pin=True, complete=agent_facts["read_all"])
+    judged, unparsed = agent_facts["capabilities"], set(agent_facts["unparsed"])
+    current = _current_capabilities(judged)
+    stored = base.get("capabilities", {})
+    if agent_facts["read_all"] or "capabilities" in base:
+        # Every config this walk judged is replaced, also by nothing. After a
+        # full walk only the unparsed ones keep what was stored; after a
+        # partial walk every config it did not judge does.
+        keep = unparsed if agent_facts["read_all"] else stored.keys() - judged.keys()
+        capabilities = dict(sorted({**{p: stored[p] for p in keep if p in stored}, **current}.items()))
+        merged["capabilities"] = capabilities
+        merged["pending"] = _still_pending(base, judged, unparsed, agent_facts["read_all"], capabilities)
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]
     ]
     lines += [f"pinned skill {skill['path']}" for skill in agent_facts["skills"]]
+    if "capabilities" in merged:
+        lines += [
+            f"pinned settings {path} ({len(prints)} risky setting{'' if len(prints) == 1 else 's'})"
+            for path, prints in current.items()
+        ]
+        for path in sorted(unparsed):
+            if path in merged["pending"]:
+                lines.append(f"pending settings {path} (it does not parse; its settings are recorded the first time it does)")
+            elif path in merged["capabilities"]:
+                lines.append(f"kept settings {path} (it does not parse, so what you accepted before stays)")
+            else:
+                lines.append(f"kept settings {path} (it does not parse, and no risky setting was accepted for it)")
     return merged, lines
 
 
@@ -1299,6 +1755,8 @@ def candidate_paths(agent_facts):
 # that leaves any out is incomplete, so no snooze is dropped for it.
 FINDINGS_PER_FILE = 10
 AGENT_FINDINGS_MAX = 200
+# model.py keeps six proof lines, so a drift lists five settings and a count of the rest.
+GAINED_PROOF_LINES = 5
 
 
 def _drift_id(server):
@@ -1322,9 +1780,39 @@ def _drift_id(server):
     return f'{_finding_id("agent-mcp-drift", _escape(path, ":#|"), line)}##{tail}'
 
 
+def _gained_proof(gained):
+    """One proof line per gained setting, and a count of the rest past what the board shows."""
+    lines = [f"new since you last accepted this file: {label} ({CAPABILITY_KINDS[found]})"
+             for found, label in sorted(gained.values())]
+    if len(lines) <= GAINED_PROOF_LINES + 1:
+        return lines
+    rest = len(lines) - GAINED_PROOF_LINES
+    return lines[:GAINED_PROOF_LINES] + [f"and {rest} more new settings in this file; agents-pin accepts all of them"]
+
+
 def _drafts(scan_facts):
-    """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order."""
+    """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order.
+
+    Config drift comes first, at most one per file, so the findings cap never drops it.
+    """
     out = []
+    owasp, docs = RULE_TAGS["config-drift"]
+    for path, gained in sorted(_gained(scan_facts).items()):
+        kind = "agent-config-drift"
+        out.append([path, kind, {
+            "id": _finding_id(kind, path, None),
+            "params": {
+                "server": None, "path": path, "line": None,
+                "agent": scan_facts["capabilities"][path]["agent"], "rule": "config-drift",
+                "owasp": list(owasp), "docs": list(docs),
+            },
+            # Outside params, so it is not in the finding's fingerprint: a snooze
+            # compares it as a set, and only a setting it never covered wakes it.
+            "gained": sorted(gained),
+            "fixText": "Check the new settings listed above. If you added them, run omakeel-scan agents-pin "
+                       "to accept them. Otherwise remove them.",
+            "severity": "Medium", "owasp": list(owasp), "docs": list(docs),
+        }, _gained_proof(gained)])
     for issue in scan_facts["issues"]:
         out.append([issue["path"], issue["kind"], {
             "id": issue["id"], "params": issue["params"], "fix": issue["fix"], "fixText": issue["fixText"],

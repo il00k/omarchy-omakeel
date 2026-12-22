@@ -32,13 +32,14 @@ and its target is never read. A link into Omarchy's own skill folder
 | --- | --- | --- | --- |
 | `agent-credential-perms` | A credential file is readable by your group or other users | MCP07 | Warning. Urgent when other users can read it and it holds a key with a known provider shape |
 | `agent-plaintext-secret` | A key or token is written in an agent or MCP config (a known provider shape, or a long value under a key named like `api_key`, `token`, `secret`, `password`) | MCP01 | Warning. Urgent when other users can read the file and the key has a known provider shape |
-| `agent-risky-flag` | `bypassPermissions`, `--yolo`, `--dangerously-skip-permissions`, `Bash(*)`, `enableAllProjectMcpServers: true`, or skipping the dangerous-mode prompt | MCP07, AST03 | Warning |
+| `agent-risky-flag` | `bypassPermissions`, `--yolo`, `--dangerously-skip-permissions`, `Bash(*)`, `enableAllProjectMcpServers: true`, or skipping the dangerous-mode prompt. Never a rule in a `permissions.deny` or `permissions.ask` list | MCP07, AST03 | Warning |
 | `agent-base-url` | A model or telemetry base URL points at a host that is not a model vendor, loopback, or Tailscale | MCP01 | Urgent |
 | `agent-hidden-unicode` | Bidi overrides, zero-width characters, a byte order mark in the middle of a line, or Unicode tag characters in an instruction or skill file. A zero width space that only breaks up a Markdown code fence (written in front of or inside a fence of three or more backticks or tildes, after any indentation, shown in a fenced example) and a zero width joiner between two emoji (a family or flag sequence) are not reported | AST01 | Warning |
 | `agent-injection` | An instruction file tells an agent to ignore its rules, hide actions from you, exfiltrate data, or pipe `curl` or `wget` into a shell | AST01 | Warning |
 | `agent-symlink-escape` | A link under an agent or skill folder resolves outside your home folder | AST01 | Quiet |
 | `agent-mcp-drift` | An MCP server's command or settings changed since you last accepted them | MCP04 | Warning when new, quiet after |
 | `agent-skill-drift` | A skill file changed since you last accepted it | AST07 | Warning when new, quiet after |
+| `agent-config-drift` | A config gained a riskier setting since you last accepted it (see [Riskier settings](#riskier-settings)) | MCP02, MCP04 | Warning until pinned or snoozed |
 
 The exposure check also marks a listening port as `mcp` when the program behind
 it is an AI agent or MCP server (`claude`, `codex`, `gemini`, `grok`, `opencode`,
@@ -118,8 +119,79 @@ omakeel-scan agents-pin
 ```
 
 It writes only `agents-baseline.json` in the OmaKeel state folder. It prints one
-line per server or skill it accepted. It does not rescan and does not change
-`latest.json`.
+line per server or skill it accepted, and one per config with risky settings. It
+does not rescan and does not change `latest.json`.
+
+The baseline is read without following a symlink. A baseline that is missing,
+not JSON, or not a regular file counts as no baseline, and the next scan
+replaces it with a file only you can read.
+
+## Riskier settings
+
+The baseline also records which risky settings each config file has, so an
+existing setup that quietly gets riskier raises one `agent-config-drift`
+finding for that file. Three kinds count:
+
+- **Permission.** A bypass flag from the `agent-risky-flag` rule, such as `bypassPermissions` or `Bash(*)`.
+  It is read from the parsed config, so line wrapping never changes it, and a
+  rule under `permissions.deny` or `permissions.ask` restricts the agent, so it
+  never counts. A `deny` or `ask` key anywhere else, such as an MCP server of
+  that name, is judged like any other. A number too long for Python's own JSON
+  reader does not stop the file from being read. In a JSON config, a line whose
+  only match sits inside such a `deny` or `ask` list is not reported as an
+  `agent-risky-flag` either. A TOML config is not checked that way, so a deny
+  line in TOML can still be reported; no supported agent keeps permission
+  lists in TOML, and the drift check reads TOML from its parsed values.
+- **Unpinned package.** An MCP server started by `npx`, `bunx`, `pnpx` or `uvx`
+  with no exact version, such as `npx -y foo`. It installs the newest `foo` each
+  run. `foo` and `foo@latest` are the same setting, so switching between them is
+  not flagged. `--package=foo@1.2.3`, `--from=foo==1.2.3` and the space-separated
+  forms all name the package, and the value of a flag such as `--python 3.12` is
+  never read as one. Every package is judged: each `-p`, and `uvx --with`
+  beside the tool. The runner's own flags end at the first argument that is
+  not a flag (the package or command), or at `--`. A `-p` or `--from` after
+  that belongs to the command, as in `npx -y server@1.0.0 -p 8080`, so it is
+  never read as a package. Every option that takes a value is skipped with its
+  value, in both `--option value` and `--option=value` forms: for `npx`, every
+  npm config that is not a switch, read with npm's own tables and shorthands,
+  as `npx` does; for `uvx`, every option its help lists with a value.
+  `tools/runner-flags.py` prints both tables from the installed npm and uv. A package that holds a URL, alone or after a name as in
+  `name @ https://...` or `alias@https://...`, is shown by its scheme and host
+  only, never its user, password, path or query, and its host also counts as
+  a remote server. A URL with no host is shown as a local file or a package URL.
+- **Remote server.** The host of an MCP server's `url` or `serverUrl`, of an
+  `http(s)` argument such as `npx mcp-remote https://host/sse`, or of a base URL
+  the `agent-base-url` rule flags. Loopback hosts do not count. Only the host
+  is compared, never the path or query.
+
+The first complete scan records the current settings and flags nothing. After
+that, a scan never changes what was recorded: a setting a file did not have
+when you last accepted it is flagged, and a config file that appears later is
+judged the same way. Formatting, key order, server renames, other fields and
+removed settings are never flagged. A scan that could not read every file
+records nothing.
+
+A config that does not parse, for example while an agent is rewriting it, is
+not judged. What you accepted for it stays, also through `agents-pin`, and for
+a config you accepted with no risky settings that is nothing, so a risk it
+gains still alerts once it parses. The scan keeps every agent snooze, since it
+cannot tell whether that file's drift is gone. Only a config that did not
+parse when the baseline was first recorded (by the first scan or the first
+pin) is listed as pending in `agents-baseline.json`. The first scan that can
+parse it records its settings without an alert. A pending config that a
+complete scan no longer finds leaves the list, so a file made later at that
+path is judged like any new one.
+
+The finding lists each new setting in plain words, one per line. With seven or
+more, it lists five and then a count of the rest, so the proof never passes six
+lines. It stays until you pin or snooze it. It is listed before the other agent
+findings, so the cap on how many are listed never drops it. A snooze wakes when
+the file gains a setting the snooze did not cover, and not when one is removed. `agents-pin`
+records the current settings exactly, so a removed setting that comes back is
+flagged again.
+
+Only a fingerprint of each setting (a hash of its kind and value) is stored,
+never the host, package name, URL or arguments.
 
 ## Packages for the intel check
 

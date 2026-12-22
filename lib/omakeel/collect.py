@@ -436,7 +436,7 @@ def collect_facts(config, now, paths, deps):
 
 def agent_scan(paths, sources):
     """The read-only AI agent and MCP facts, against the stored pin baseline."""
-    baseline = state.read_json(paths.agents_baseline, {})
+    baseline = state.read_json_bounded(paths.agents_baseline, {})
     return agents.scan(paths.home, baseline, omarchy_root=sources.omarchy_root)
 
 

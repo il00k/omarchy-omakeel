@@ -746,6 +746,9 @@ def level_of(finding):
         return URGENT
     if kind in ("agent-risky-flag", "agent-hidden-unicode", "agent-injection"):
         return WARNING
+    if kind == "agent-config-drift":
+        # Unlike hash drift it lists only risks gained since the last pin, so it stays until pinned or snoozed.
+        return WARNING
     if kind in ("agent-mcp-drift", "agent-skill-drift"):
         return WARNING if finding["new"] else QUIET
     if kind == "osv-malicious":

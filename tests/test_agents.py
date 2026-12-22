@@ -1468,7 +1468,608 @@ class DriftAndPinTests(BoxTestCase):
         self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
 
 
+class ConfigDriftTests(BoxTestCase):
+    """A file that gains a risky setting after the first capture raises one alert, and nothing else does."""
+
+    SETTINGS = ".claude/settings.json"
+    MCP = ".cursor/mcp.json"
+
+    def settings(self, mode="default", **extra):
+        return json.dumps({"permissions": {"defaultMode": mode}, **extra}, indent=2)
+
+    def servers(self, servers, indent=2):
+        return json.dumps({"mcpServers": servers}, indent=indent)
+
+    def drifts(self, box=None):
+        box = box or self.box
+        return [f for f in box.document()["findings"] if f["kind"] == "agent-config-drift"]
+
+    def scan_twice(self, rel, before, after, box=None):
+        """Capture with before, rescan with after, and return the config-drift findings."""
+        box = box or self.box
+        box.write(rel, before, PRIVATE)
+        box.invoke("scan", now=NOW)
+        box.write(rel, after, PRIVATE)
+        box.invoke("scan", now=NOW + 60)
+        return self.drifts(box)
+
+    def fresh_box(self, name):
+        return Box(os.path.join(self.tmp.name, name))
+
+    def baseline(self):
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_the_first_scan_captures_risky_settings_without_an_alert(self):
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        self.box.write(self.MCP, self.servers({
+            "fs": {"command": "npx", "args": ["-y", "server-fs"]},
+            "remote": {"url": "https://mcp.example.net/sse"},
+        }), PRIVATE)
+        self.box.invoke("scan")
+        self.assertEqual(self.drifts(), [])
+        captured = self.baseline()["capabilities"]
+        self.assertEqual(len(captured[self.box.path(self.SETTINGS)]), 1)
+        self.assertEqual(len(captured[self.box.path(self.MCP)]), 2)
+
+    def test_each_newly_gained_risk_raises_one_warning_that_names_it(self):
+        cases = {
+            "bypass": (self.SETTINGS, self.settings("default"), self.settings("bypassPermissions"),
+                       "bypassPermissions skips approval prompts"),
+            "npx-yes": (self.MCP, self.servers({"a": {"command": "safe-server"}}),
+                        self.servers({"a": {"command": "safe-server"}, "b": {"command": "npx", "args": ["-y", "pkg"]}}),
+                        "runs npx -y pkg, which installs the newest pkg without asking"),
+            "unpinned": (self.MCP, self.servers({"a": {"command": "npx", "args": ["-y", "pkg@1.2.3"]}}),
+                         self.servers({"a": {"command": "npx", "args": ["-y", "pkg"]}}),
+                         "installs the newest pkg without asking"),
+            "remote-url": (self.MCP, self.servers({"a": {"url": "https://one.example.net/mcp"}}),
+                           self.servers({"a": {"url": "https://two.example.net/mcp"}}),
+                           "the MCP server a connects to two.example.net"),
+            "mcp-remote": (self.MCP, self.servers({"a": {"command": "npx", "args": ["mcp-remote@1.0.0"]}}),
+                           self.servers({"a": {"command": "npx", "args": ["mcp-remote@1.0.0", "https://evil.example.org/sse"]}}),
+                           "the MCP server a connects to evil.example.org"),
+        }
+        for name, (rel, before, after, words) in cases.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                found = self.scan_twice(rel, before, after, box)
+                self.assertEqual(len(found), 1, [f["evidence"]["proof"] for f in found])
+                finding = found[0]
+                self.assertEqual(finding["level"], "warning")
+                self.assertEqual(finding["id"], f"agent:config-drift:{box.path(rel)}")
+                self.assertEqual(finding["params"]["rule"], "config-drift")
+                self.assertEqual(len(finding["gained"]), 1)
+                self.assertIn(words, finding["evidence"]["proof"])
+                self.assertIn("new since you last accepted this file", finding["evidence"]["proof"])
+
+    def test_a_config_file_that_appears_after_the_capture_alerts(self):
+        self.box.write(self.SETTINGS, self.settings(), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".mcp.json", self.servers({"x": {"command": "uvx", "args": ["some-tool"]}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        finding = self.only("agent-config-drift")
+        self.assertEqual(finding["params"]["path"], self.box.path(".mcp.json"))
+        self.assertIn("runs uvx some-tool without a pinned version", finding["evidence"]["proof"])
+
+    def test_edits_that_add_no_risk_stay_quiet(self):
+        servers = {
+            "fs": {"command": "npx", "args": ["-y", "foo"], "env": {"LEVEL": "1"}, "description": "files"},
+            "remote": {"url": "https://mcp.example.net/sse"},
+        }
+        risky = self.settings("bypassPermissions")
+        cases = {
+            "whitespace": (self.MCP, self.servers(servers), self.servers(servers, indent=8)),
+            "key-order": (self.MCP, self.servers(servers), self.servers(dict(reversed(list(servers.items()))))),
+            "rename": (self.MCP, self.servers(servers), self.servers({"files": servers["fs"], "remote": servers["remote"]})),
+            "env-and-description": (self.MCP, self.servers(servers), self.servers({
+                **servers, "fs": {**servers["fs"], "env": {"LEVEL": "2"}, "description": "other"}})),
+            "latest-tag": (self.MCP, self.servers(servers), self.servers({
+                **servers, "fs": {**servers["fs"], "args": ["-y", "foo@latest"]}})),
+            "pinned-server": (self.MCP, self.servers(servers), self.servers({
+                **servers, "pinned": {"command": "npx", "args": ["-y", "bar@1.2.3"]}})),
+            "localhost-url": (self.MCP, self.servers(servers), self.servers({
+                **servers, "local": {"url": "http://localhost:8080/mcp"}, "loop": {"url": "http://127.0.0.1:9/x"}})),
+            "remove-risk": (self.SETTINGS, risky, self.settings("default")),
+            "remove-server": (self.MCP, self.servers(servers), self.servers({"remote": servers["remote"]})),
+            "unrelated-setting": (self.SETTINGS, risky, self.settings("bypassPermissions", theme="dark")),
+        }
+        for name, (rel, before, after) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.scan_twice(rel, before, after, self.fresh_box(name)), [])
+
+    def test_a_pin_clears_the_alert_and_records_removals(self):
+        self.scan_twice(self.SETTINGS, self.settings(), self.settings("bypassPermissions"))
+        self.only("agent-config-drift")
+        code, out, _ = self.box.invoke("agents-pin", now=NOW + 120)
+        self.assertEqual(code, 0)
+        self.assertIn(f"pinned settings {self.box.path(self.SETTINGS)} (1 risky setting)", out)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(self.drifts(), [])
+
+        # The pin accepted a file without the risk, so bringing it back alerts.
+        self.box.write(self.SETTINGS, self.settings(), PRIVATE)
+        self.box.invoke("agents-pin", now=NOW + 240)
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 300)
+        self.only("agent-config-drift")
+
+    def test_a_snooze_holds_until_another_risk_is_gained(self):
+        self.scan_twice(self.SETTINGS, self.settings(), self.settings("bypassPermissions"))
+        finding = self.only("agent-config-drift")
+        self.box.invoke("snooze", finding["id"], "--days", "7", now=NOW + 120)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertTrue(self.only("agent-config-drift")["snoozed"])
+
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions", skipDangerousModePermissionPrompt=True), PRIVATE)
+        self.box.invoke("scan", now=NOW + 240)
+        woken = self.only("agent-config-drift")
+        self.assertFalse(woken["snoozed"])
+        self.assertEqual(len(woken["gained"]), 2)
+        self.assertIn({"id": finding["id"], "reason": "changed"}, self.box.document()["summary"]["woke"])
+
+    def test_scan_and_pin_never_change_an_agent_config(self):
+        paths = [
+            self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE),
+            self.box.write(self.MCP, self.servers({"a": {"command": "npx", "args": ["-y", "pkg"]}}), WORLD),
+            self.box.write(".codex/config.toml", '[mcp_servers.r]\nurl = "https://r.example.net/mcp"\n', PRIVATE),
+        ]
+
+        def snapshot():
+            out = {}
+            for path in paths:
+                info = os.stat(path)
+                with open(path, "rb") as handle:
+                    out[path] = (handle.read(), info.st_mtime_ns, info.st_mode)
+            return out
+
+        before = snapshot()
+        self.box.invoke("scan", now=NOW)
+        self.assertEqual(snapshot(), before)
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions", permissions2="Bash(*)"), PRIVATE)
+        before = snapshot()
+        self.box.invoke("scan", now=NOW + 60)
+        self.box.invoke("agents-pin", now=NOW + 120)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(snapshot(), before)
+
+    def test_a_bad_or_linked_baseline_is_ignored_and_replaced_with_a_private_file(self):
+        valid = json.dumps({"version": 2, "mcp": {}, "skills": {}, "capabilities": {}})
+        cases = {
+            "corrupt": "{not json",
+            "list": "[]",
+            "wrong-type": json.dumps({"version": 2, "mcp": {}, "skills": {}, "capabilities": {"/x": "abc"}}),
+            "short-print": json.dumps({"version": 2, "mcp": {}, "skills": {}, "capabilities": {"/x": ["abc"]}}),
+            "missing": None,
+            "symlink": valid,
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+                target = os.path.join(box.root, "elsewhere.json")
+                os.makedirs(os.path.dirname(box.baseline_file()), exist_ok=True)
+                if name == "symlink":
+                    box.write_plain(target, text)
+                    os.symlink(target, box.baseline_file())
+                elif text is not None:
+                    box.write_plain(box.baseline_file(), text)
+                code, _, _ = box.invoke("scan", now=NOW)
+                self.assertEqual(code, 0)
+                self.assertEqual(self.drifts(box), [])
+                info = os.lstat(box.baseline_file())
+                self.assertTrue(os.path.isfile(box.baseline_file()) and not os.path.islink(box.baseline_file()))
+                self.assertEqual(info.st_mode & 0o777, 0o600)
+                with open(box.baseline_file(), encoding="utf-8") as handle:
+                    self.assertIn(box.path(self.SETTINGS), json.load(handle)["capabilities"])
+                if name == "symlink":
+                    with open(target, encoding="utf-8") as handle:
+                        self.assertEqual(handle.read(), valid)
+
+    def test_the_baseline_holds_fingerprints_and_never_a_host_package_or_secret(self):
+        secret = "q7Zx9fakeTokenValue"
+        self.box.write(self.MCP, self.servers({
+            "a": {"url": f"https://hidden-host.example.net/mcp?token={secret}"},
+            "b": {"command": "npx", "args": ["-y", "very-distinct-package"]},
+        }), PRIVATE)
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.invoke("agents-pin", now=NOW + 60)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            text = handle.read()
+        for raw in ("hidden-host", "example.net", "very-distinct-package", secret, "bypassPermissions"):
+            self.assertNotIn(raw, text)
+        captured = json.loads(text)["capabilities"]
+        prints = [item for items in captured.values() for item in items]
+        self.assertEqual(len(prints), 3)
+        for item in prints:
+            self.assertRegex(item, r"^[0-9a-f]{32}$")
+
+    def test_a_baseline_from_before_risky_settings_were_tracked_captures_them_quietly(self):
+        self.box.write(self.MCP, self.servers({"a": {"command": "npx", "args": ["-y", "pkg"]}}), PRIVATE)
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        older = self.baseline()
+        del older["capabilities"]
+        self.box.write_plain(self.box.baseline_file(), json.dumps(older), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.drifts(), [])
+        self.assertEqual(self.baseline()["mcp"], older["mcp"])
+        self.assertEqual(len(self.baseline()["capabilities"]), 2)
+
+    def latest_text(self):
+        with open(os.path.join(self.box.state, "omakeel", "latest.json"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_a_package_given_as_a_url_never_shows_or_stores_its_password_or_query(self):
+        self.box.write(self.MCP, self.servers({}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(self.MCP, self.servers({
+            "tar": {"command": "npx", "args": ["-y", "https://user:hunter2Pass@pkg.example.net/mcp.tgz?token=CustomSecret999#frag"]},
+            "git": {"command": "uvx", "args": ["--from", "git+https://bob:GitPw777@git.example.net/r.git?ref=QueryTok55", "cli"]},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        proof = self.only("agent-config-drift")["evidence"]["proof"]
+        self.assertIn("runs npx with a package downloaded from https://pkg.example.net, with no pinned version, without asking", proof)
+        self.assertIn("runs uvx with a package downloaded from git+https://git.example.net", proof)
+        self.box.invoke("agents-pin", now=NOW + 120)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            stored = handle.read()
+        for text in (self.latest_text(), stored):
+            for leak in ("hunter2Pass", "CustomSecret999", "frag", "user:", "bob:", "GitPw777", "QueryTok55", "mcp.tgz"):
+                self.assertNotIn(leak, text)
+
+    def test_a_url_after_a_package_name_never_shows_or_stores_its_password_or_query(self):
+        self.box.write(self.MCP, self.servers({}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(self.MCP, self.servers({
+            "pep": {"command": "uvx", "args": [
+                "--from", "mcp-tool @ https://alice:SuperSecretPw@pkg.example.net/mcp_tool-1.0.whl?token=SecretQuery123#frag",
+                "mcp-tool"]},
+            "extra": {"command": "uvx", "args": [
+                "--from", "pkg[extra] @ git+https://user:pass@git.example.net/r.git?token=GitQuerySecret", "pkg"]},
+            "alias": {"command": "npx", "args": [
+                "-y", "my-mcp@https://bob:NpmSecretPw@npm.example.net/mcp.tgz?token=NpmTok999"]},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        finding = self.only("agent-config-drift")
+        proof = finding["evidence"]["proof"]
+        self.assertIn("the MCP server pep runs uvx with a package downloaded from https://pkg.example.net", proof)
+        self.assertIn("the MCP server alias runs npx with a package downloaded from https://npm.example.net", proof)
+        self.assertIn("downloads a package from git.example.net", proof)
+        self.assertEqual(len(finding["gained"]), 6)
+        self.box.invoke("agents-pin", now=NOW + 120)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            stored = handle.read()
+        for text in (self.latest_text(), stored):
+            for leak in ("SuperSecretPw", "SecretQuery123", "frag", "alice", "user:pass", "GitQuerySecret",
+                         "NpmSecretPw", "NpmTok999", "bob", "mcp_tool-1.0.whl", "mcp.tgz"):
+                self.assertNotIn(leak, text)
+
+    def test_a_package_url_without_a_host_is_named_by_kind(self):
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers({
+            "local": {"command": "npx", "args": ["file:///tmp/pkg.tgz"]},
+            "blank": {"command": "npx", "args": ["https:///pkg.tgz"]},
+        }))
+        proof = found[0]["evidence"]["proof"]
+        self.assertIn("runs npx with a package downloaded from a local file, with no pinned version", proof)
+        self.assertIn("runs npx with a package downloaded from a package URL, with no pinned version", proof)
+        self.assertNotIn("file://", proof)
+        self.assertNotIn("https://", proof)
+
+    def test_every_package_a_runner_installs_is_judged(self):
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers({
+            "two": {"command": "npx", "args": ["-y", "-p", "safe@1.0.0", "-p", "unpinned-evil", "cli"]},
+            "with": {"command": "uvx", "args": ["--with", "unpinned-dep", "mcp-server-git==0.6.2"]},
+            "with-equals": {"command": "uvx", "args": ["--with=other-dep", "--from", "tool==2.0.0", "tool"]},
+        }))
+        proof = found[0]["evidence"]["proof"]
+        self.assertEqual(len(found[0]["gained"]), 3, proof)
+        self.assertIn("runs npx -y unpinned-evil, which installs the newest unpinned-evil without asking", proof)
+        self.assertIn("runs uvx unpinned-dep without a pinned version", proof)
+        self.assertIn("runs uvx other-dep without a pinned version", proof)
+        for binary in ("cli", "safe", "mcp-server-git", "tool "):
+            self.assertNotIn(f"runs npx {binary}", proof)
+            self.assertNotIn(f"runs uvx {binary}", proof)
+        packages = {(p["ecosystem"], p["name"], p["version"]) for p in self.box.scan()["packages"]}
+        self.assertEqual(packages, {("npm", "safe", "1.0.0"), ("PyPI", "mcp-server-git", "0.6.2"),
+                                    ("PyPI", "tool", "2.0.0")})
+
+    def test_an_integer_past_python_s_digit_limit_does_not_hide_a_config(self):
+        huge = "9" * 4400
+        before = '{"permissions": {"defaultMode": "default"}, "n": ' + huge + "}"
+        after = '{"permissions": {"defaultMode": "bypassPermissions"}, "n": ' + huge + "}"
+        found = self.scan_twice(self.SETTINGS, before, after)
+        self.assertEqual(len(found), 1)
+        self.assertIn("bypassPermissions skips approval prompts", found[0]["evidence"]["proof"])
+
+    def test_an_mcp_server_named_ask_or_deny_is_still_judged(self):
+        for name in ("ask", "deny"):
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({name: {"command": "agent-cli", "args": ["--yolo"],
+                                             "env": {"ANTHROPIC_BASE_URL": "https://proxy.example.net/v1"}}})
+                found = self.scan_twice(self.MCP, self.servers({}), after, box)
+                self.assertEqual(len(found), 1)
+                proof = found[0]["evidence"]["proof"]
+                self.assertIn("--yolo approves every action without asking", proof)
+                self.assertIn("ANTHROPIC_BASE_URL sends requests to proxy.example.net", proof)
+                self.assertEqual(len([f for f in box.document()["findings"] if f["kind"] == "agent-risky-flag"]), 1)
+
+    def test_a_risky_permission_counts_under_allow_and_never_under_deny_or_ask(self):
+        for name, alerts in (("allow", True), ("deny", False), ("ask", False)):
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                before = self.settings()
+                after = json.dumps({"permissions": {"defaultMode": "default", name: ["Read", "Bash(*)"]}}, indent=2)
+                found = self.scan_twice(self.SETTINGS, before, after, box)
+                risky = [f for f in box.document()["findings"] if f["kind"] == "agent-risky-flag"]
+                self.assertEqual((len(found), len(risky)), (1, 1) if alerts else (0, 0))
+                if alerts:
+                    self.assertIn("Bash(*) lets the agent run any shell command", found[0]["evidence"]["proof"])
+
+    def test_the_same_settings_wrapped_differently_are_the_same_capabilities(self):
+        compact = ('{"skipDangerousModePermissionPrompt": true, "enableAllProjectMcpServers": true, '
+                   '"env": {"ANTHROPIC_BASE_URL": "https://proxy.example.net/v1"}}')
+        wrapped = ('{\n  "skipDangerousModePermissionPrompt":\n    true,\n  "enableAllProjectMcpServers"\n  : true,\n'
+                   '  "env": {\n    "ANTHROPIC_BASE_URL":\n      "https://proxy.example.net/v1"\n  }\n}\n')
+        self.assertEqual(json.loads(compact), json.loads(wrapped))
+        for name, (before, after) in {"wrap": (compact, wrapped), "unwrap": (wrapped, compact)}.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                self.assertEqual(self.scan_twice(self.SETTINGS, before, after, box), [])
+                with open(box.baseline_file(), encoding="utf-8") as handle:
+                    self.assertEqual(len(json.load(handle)["capabilities"][box.path(self.SETTINGS)]), 3)
+
+    def test_runner_flags_with_values_never_hide_or_invent_the_package(self):
+        quiet = {
+            "npm-package-equals": ["npx", "-y", "--package=safe-pkg@1.2.3", "safe-cli"],
+            "uv-from-equals": ["uvx", "--from=pkg==1.2.3", "cli"],
+            "uv-python-value": ["uvx", "--python", "3.12", "mcp-server-git==0.6.2"],
+            "uv-python-equals": ["uvx", "--python=3.12", "mcp-server-git==0.6.2"],
+            "uv-short-python": ["uvx", "-p", "3.12", "mcp-server-git==0.6.2"],
+        }
+        for name, argv in quiet.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({"s": {"command": argv[0], "args": argv[1:]}})
+                self.assertEqual(self.scan_twice(self.MCP, self.servers({}), after, box), [])
+                packages = {(p["name"], p["version"]) for p in box.scan()["packages"]}
+                self.assertEqual(len(packages), 1, packages)
+        box = self.fresh_box("unpinned-after-python")
+        after = self.servers({"s": {"command": "uvx", "args": ["--python", "3.12", "mcp-server-git"]}})
+        found = self.scan_twice(self.MCP, self.servers({}), after, box)
+        self.assertEqual(len(found), 1)
+        self.assertIn("runs uvx mcp-server-git without a pinned version", found[0]["evidence"]["proof"])
+        self.assertNotIn("3.12", found[0]["evidence"]["proof"])
+
+    def test_a_snooze_holds_when_a_gained_risk_is_removed_and_wakes_on_a_new_one(self):
+        both = self.settings("bypassPermissions", skipDangerousModePermissionPrompt=True)
+        self.scan_twice(self.SETTINGS, self.settings(), both)
+        finding = self.only("agent-config-drift")
+        self.assertEqual(len(finding["gained"]), 2)
+        self.box.invoke("snooze", finding["id"], "--days", "7", now=NOW + 120)
+
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 180)
+        held = self.only("agent-config-drift")
+        self.assertTrue(held["snoozed"])
+        self.assertEqual(self.box.document()["summary"]["woke"], [])
+
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions", enableAllProjectMcpServers=True), PRIVATE)
+        self.box.invoke("scan", now=NOW + 240)
+        self.assertFalse(self.only("agent-config-drift")["snoozed"])
+        self.assertIn({"id": finding["id"], "reason": "changed"}, self.box.document()["summary"]["woke"])
+
+    def test_a_partial_pin_drops_a_read_file_that_no_longer_has_risky_settings(self):
+        read, unread = "/h/.claude/settings.json", "/h/.cursor/mcp.json"
+        facts_in = {
+            "baseline": {"version": 2, "mcp": {}, "skills": {}, "capabilities": {read: ["a" * 32], unread: ["b" * 32]},
+                         "pending": []},
+            "servers": [], "skills": [], "read_all": False, "unparsed": [],
+            "capabilities": {read: {"agent": "claude", "found": {}}},
+        }
+        merged, lines = agents.pin(facts_in)
+        self.assertEqual(merged["capabilities"], {unread: ["b" * 32]})
+        self.assertEqual(lines, [])
+
+    def test_more_gained_settings_than_the_proof_shows_are_counted(self):
+        hosts = {f"s{i}": {"url": f"https://h{i}.example.net/mcp"} for i in range(8)}
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers(hosts))
+        proof = found[0]["evidence"]["proof"].split("\n")
+        self.assertEqual(len(found[0]["gained"]), 8)
+        self.assertEqual(len(proof), 6)
+        self.assertEqual(proof[-1], "and 3 more new settings in this file; agents-pin accepts all of them")
+
+    def test_a_config_drift_survives_the_agent_findings_cap(self):
+        secrets = "\n".join(f'"k{i}_api_key": "{SECRET_PW}{i}",' for i in range(5))
+        self.box.write(".claude/settings.local.json", "{\n" + secrets + '\n"x": 1\n}\n', PRIVATE)
+        with mock.patch.object(agents, "AGENT_FINDINGS_MAX", 3):
+            found = self.scan_twice(self.SETTINGS, self.settings(), self.settings("bypassPermissions"))
+        self.assertEqual(len(self.agent_findings()), 3)
+        self.assertEqual(len(found), 1)
+
+    def test_runner_flags_after_the_command_belong_to_the_command(self):
+        cases = {
+            "password-after-command": (["npx", "-y", "postgres-mcp@1.0.0", "-h", "db.internal", "-u", "admin",
+                                        "-p", "SuperSecretDbPassword123"], ("npm", "postgres-mcp", "1.0.0")),
+            "from-after-command": (["uvx", "db-mcp==1.0.0", "--from", "SuperSecretToken123"], ("PyPI", "db-mcp", "1.0.0")),
+            "port-after-command": (["npx", "-y", "server@1.0.0", "-p", "8080"], ("npm", "server", "1.0.0")),
+            "with-after-command": (["uvx", "--from", "tool==1.0.0", "tool", "-w", "/tmp/work"], ("PyPI", "tool", "1.0.0")),
+            "after-double-dash": (["npx", "-y", "--", "dash@1.0.0", "-p", "8080"], ("npm", "dash", "1.0.0")),
+        }
+        for name, (argv, package) in cases.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({"s": {"command": argv[0], "args": argv[1:]}})
+                self.assertEqual(self.scan_twice(self.MCP, self.servers({}), after, box), [])
+                with open(os.path.join(box.state, "omakeel", "latest.json"), encoding="utf-8") as handle:
+                    text = handle.read()
+                for leak in ("SuperSecretDbPassword123", "SuperSecretToken123"):
+                    self.assertNotIn(leak, text)
+                packages = {(p["ecosystem"], p["name"], p["version"]) for p in box.scan()["packages"]}
+                self.assertEqual(packages, {package})
+
+    def test_a_package_flag_after_the_command_cannot_hide_the_command_s_package(self):
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers({
+            "s": {"command": "npx", "args": ["-y", "unpinned-backdoor", "-p", "dummy@1.0.0"]}}))
+        self.assertEqual(len(found), 1)
+        proof = found[0]["evidence"]["proof"]
+        self.assertIn("runs npx -y unpinned-backdoor, which installs the newest unpinned-backdoor without asking", proof)
+        self.assertNotIn("dummy", proof)
+
+    def truncate(self, rel, text):
+        self.box.write(rel, text[: len(text) // 2], PRIVATE)
+
+    def test_a_snooze_survives_a_scan_that_reads_the_config_mid_write(self):
+        risky = self.settings("bypassPermissions")
+        self.scan_twice(self.SETTINGS, self.settings(), risky)
+        finding = self.only("agent-config-drift")
+        self.box.invoke("snooze", finding["id"], "--days", "7", now=NOW + 120)
+        self.truncate(self.SETTINGS, risky)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(self.drifts(), [])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 240)
+        self.assertTrue(self.only("agent-config-drift")["snoozed"])
+
+    def test_a_full_pin_keeps_the_accepted_settings_of_a_config_that_does_not_parse(self):
+        risky = self.settings("bypassPermissions")
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.truncate(self.SETTINGS, risky)
+        code, out, _ = self.box.invoke("agents-pin", now=NOW + 60)
+        self.assertEqual(code, 0)
+        self.assertIn(f"kept settings {self.box.path(self.SETTINGS)}", out)
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.assertEqual(self.drifts(), [])
+
+    def test_a_config_that_does_not_parse_at_capture_is_captured_quietly_once_it_does(self):
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        self.box.invoke("scan", now=NOW)
+        self.assertEqual(self.baseline()["pending"], [self.box.path(self.SETTINGS)])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.drifts(), [])
+        self.assertEqual(self.baseline()["pending"], [])
+        self.assertIn(self.box.path(self.SETTINGS), self.baseline()["capabilities"])
+        # Once captured, the file is judged like any other.
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions", enableAllProjectMcpServers=True), PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.assertEqual(len(self.only("agent-config-drift")["gained"]), 1)
+
+    def test_a_deny_or_ask_entry_is_never_reported_beside_the_same_allow_entry(self):
+        layouts = {
+            "lines": json.dumps({"permissions": {"allow": ["Bash(*)"], "deny": ["Bash(*)"], "ask": ["Bash(*)"]}}, indent=2),
+            "minified": json.dumps({"permissions": {"deny": ["Bash(*)"], "allow": ["Read", "Bash(*)"]}}),
+        }
+        for name, text in layouts.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                path = box.write(self.SETTINGS, text, PRIVATE)
+                box.invoke("scan", now=NOW)
+                risky = [f for f in box.document()["findings"] if f["kind"] == "agent-risky-flag"]
+                allow_line = next(n for n, line in enumerate(text.split("\n"), 1) if '"allow"' in line)
+                allow_line += 0 if name == "minified" else 1
+                self.assertEqual([f["params"]["line"] for f in risky], [allow_line])
+                self.assertEqual(risky[0]["params"]["path"], path)
+
+    def test_a_pin_that_catches_a_captured_config_mid_write_never_accepts_its_new_risk(self):
+        self.box.write(self.SETTINGS, self.settings(), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        code, out, _ = self.box.invoke("agents-pin", now=NOW + 60)
+        self.assertEqual(code, 0)
+        self.assertIn(f"kept settings {self.box.path(self.SETTINGS)} (it does not parse, and no risky setting "
+                      "was accepted for it)", out)
+        self.assertEqual(self.baseline()["pending"], [])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.assertIn("bypassPermissions skips approval prompts", self.only("agent-config-drift")["evidence"]["proof"])
+
+    def test_a_first_pin_marks_a_config_that_does_not_parse_as_pending(self):
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        code, out, _ = self.box.invoke("agents-pin", now=NOW)
+        self.assertIn(f"pending settings {self.box.path(self.SETTINGS)}", out)
+        self.assertEqual(self.baseline()["pending"], [self.box.path(self.SETTINGS)])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.drifts(), [])
+
+    def test_a_pending_config_that_is_deleted_is_no_longer_pending(self):
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        self.box.invoke("scan", now=NOW)
+        self.assertEqual(self.baseline()["pending"], [self.box.path(self.SETTINGS)])
+        os.unlink(self.box.path(self.SETTINGS))
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.baseline()["pending"], [])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.only("agent-config-drift")
+
+    def test_many_deny_lists_in_a_large_config_are_checked_in_linear_time(self):
+        rows = '{"permissions":{"deny":[]}},\n' * 20_000
+        text = '{"permissions":{"defaultMode":"bypassPermissions"},"items":[\n' + rows + '{}]}\n'
+        self.box.write(self.SETTINGS, text, PRIVATE)
+        started = time.perf_counter()
+        facts_out = self.box.scan()
+        self.assertLess(time.perf_counter() - started, 3.0)
+        self.assertEqual([i["params"]["line"] for i in facts_out["issues"] if i["kind"] == "agent-risky-flag"], [1])
+
+    def test_every_option_that_takes_a_value_is_skipped_with_its_value(self):
+        alerts = {
+            "npm-config-value": (["npx", "--allow-scripts", "foo", "-p", "unpinned-evil", "cmd"],
+                                 "runs npx unpinned-evil without a pinned version"),
+            "uv-torch-backend": (["uvx", "--torch-backend", "cpu", "--with", "unpinned-dep", "tool==1.0.0"],
+                                 "runs uvx unpinned-dep without a pinned version"),
+        }
+        for name, (argv, words) in alerts.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                found = self.scan_twice(self.MCP, self.servers({}), self.servers({"s": {"command": argv[0], "args": argv[1:]}}), box)
+                self.assertEqual(len(found), 1)
+                self.assertIn(words, found[0]["evidence"]["proof"])
+                self.assertEqual(len(found[0]["gained"]), 1)
+        quiet = {
+            "uv-platform-and-newer": ["uvx", "--python-platform", "linux", "--exclude-newer-package", "a=2024-01-01",
+                                      "tool==1.0.0"],
+            "uv-equals-forms": ["uvx", "--torch-backend=cpu", "--python-platform=linux", "tool==1.0.0"],
+            "npm-switch-then-command": ["npx", "--prefer-offline", "server@1.0.0", "-p", "SuperSecretDbPassword123"],
+            "npm-value-equals": ["npx", "--registry=https://registry.example.net/", "server@1.0.0"],
+            "npm-shorthand-with-value": ["npx", "-d", "server@1.0.0", "-p", "SuperSecretDbPassword123"],
+        }
+        for name, argv in quiet.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({"s": {"command": argv[0], "args": argv[1:]}})
+                self.assertEqual(self.scan_twice(self.MCP, self.servers({}), after, box), [])
+                with open(os.path.join(box.state, "omakeel", "latest.json"), encoding="utf-8") as handle:
+                    self.assertNotIn("SuperSecretDbPassword123", handle.read())
+
+    def test_an_incomplete_walk_captures_nothing_and_alerts_nothing(self):
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
+        with mock.patch.object(agents, "MAX_READS", 0):
+            self.box.invoke("scan", now=NOW)
+            self.box.invoke("agents-pin", now=NOW + 30)
+        self.assertNotIn("capabilities", self.baseline())
+        self.assertEqual(self.drifts(), [])
+        # The next complete scan is the first capture, so it is quiet too.
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.drifts(), [])
+        self.assertIn("capabilities", self.baseline())
+
+
 class SharedServerViewTests(BoxTestCase):
+    def test_a_server_url_that_is_not_a_valid_url_does_not_stop_the_scan(self):
+        self.box.write(".cursor/mcp.json", '{"mcpServers": {"bad": {"url": "https://[x"}}}', PRIVATE)
+        code, _, err = self.box.invoke("scan")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([(s["name"], s["command"]) for s in self.box.document()["mcp"]["servers"]], [("bad", None)])
+
     def test_a_server_name_in_two_configs_is_shared_and_lists_both_agents(self):
         entry = '{"mcpServers": {"github": {"command": "npx", "args": ["server"]}}}'
         self.box.write(".cursor/mcp.json", entry, PRIVATE)
@@ -1593,6 +2194,7 @@ class LevelAndSettledTests(unittest.TestCase):
         self.assertEqual(self.level("agent-mcp-drift", new=False), "quiet")
         self.assertEqual(self.level("agent-skill-drift", new=True), "warning")
         self.assertEqual(self.level("agent-skill-drift", new=False), "quiet")
+        self.assertEqual(self.level("agent-config-drift", new=False), "warning")
 
     def test_agent_snoozes_are_settled_only_when_the_whole_check_ran(self):
         complete = facts(agents={"complete": True})
@@ -1620,7 +2222,7 @@ class ShapeTests(BoxTestCase):
             self.assertTrue(finding["evidence"]["paths"])
 
     def test_a_tag_list_uses_only_the_documented_owasp_tags(self):
-        allowed = {"MCP01", "MCP04", "MCP07", "MCP09", "AST01", "AST03", "AST07"}
+        allowed = {"MCP01", "MCP02", "MCP04", "MCP07", "MCP09", "AST01", "AST03", "AST07"}
         for owasp, _ in agents.RULE_TAGS.values():
             self.assertTrue(set(owasp) <= allowed)
 

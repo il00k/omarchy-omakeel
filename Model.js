@@ -17,7 +17,8 @@ var NVD_CVE = "https://nvd.nist.gov/vuln/detail/"
 // keys, where <short> is the kind without its "agent-" prefix.
 var AGENT_KINDS = [
   "agent-credential-perms", "agent-plaintext-secret", "agent-risky-flag", "agent-base-url",
-  "agent-hidden-unicode", "agent-injection", "agent-symlink-escape", "agent-mcp-drift", "agent-skill-drift"
+  "agent-hidden-unicode", "agent-injection", "agent-symlink-escape", "agent-mcp-drift", "agent-skill-drift",
+  "agent-config-drift"
 ]
 // Opt-in intel kinds. Their text comes from intel.<kind>.* keys.
 var INTEL_KINDS = [

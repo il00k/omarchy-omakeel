@@ -115,14 +115,12 @@ On the **MCP servers** and **Checks** tabs, `j`, `k`, and the arrow keys do not 
 | Click outside the peek card | Closes it |
 | Click a finding | Selects it, and moves the keyboard from the search box to the list |
 | Click the dimmed backdrop | Closes the board |
-| Drag the grip in the bottom-right corner | Nothing in 1.4.2. See [Board size](#board-size) |
-| Double-click the grip | Returns an expanded board to the default size |
+| Drag the grip in the bottom-right corner | Resizes the board. See [Board size](#board-size) |
+| Double-click the grip | Returns the board to the default size and clears the saved size |
 
 ### Board size
 
-The board opens at up to 980×680. Use **Expand** or `F11` to make it larger.
-
-Version 1.4.2 has two known faults here. Dragging the grip does not resize the board, and the board returns to the default size each time you close it. Other pages describe the intended behavior, where the grip resizes the board and the size is kept until the shell reloads.
+The board opens at up to 980×680. Use **Expand** or `F11` to make it larger, or drag the grip in the bottom-right corner (bottom-left in a right-to-left language). The board remembers the size you drag it to and whether it was expanded, also after the shell restarts. Double-click the grip to return to the default size. You can also set the size from a terminal, as shown below. See [board.md](board.md#board-size) for the details.
 
 ## Command line
 
@@ -145,7 +143,10 @@ python3 bin/omakeel-scan snooze exposure:tcp:9000 --days 7 # hide one finding fo
 python3 bin/omakeel-scan unsnooze exposure:tcp:9000        # show it again
 python3 bin/omakeel-scan config                            # show the check switches
 python3 bin/omakeel-scan config --set kernel=off           # switch a check on or off
-python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers and skills
+python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  # save a board size in pixels
+python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
+python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded
+python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers, skills and risky settings
 python3 bin/omakeel-scan read-latest                       # print latest.json, for the bar and the board
 python3 bin/omakeel-scan open-check -- /etc/pacman.conf    # print the folder or text file that is safe to open
 python3 bin/omakeel-scan --help                            # list the commands
