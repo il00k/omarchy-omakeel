@@ -167,6 +167,10 @@ OmaKeel reports the setting name and the line number, never the value. Move the 
 
 The scanner pins each server and skill the first time it sees it. A change after that is drift. If you made the change on purpose, run `omakeel-scan agents-pin` to accept the current state. Otherwise restore the previous version.
 
+## A config "gained a riskier setting"
+
+The first scan records which risky settings each agent and MCP config has. A file that later adds one, such as `bypassPermissions`, an `npx -y` package without a version, or a new remote MCP host, is flagged until you accept it. Formatting, renames and removed risks are never flagged. If you added the setting, run `omakeel-scan agents-pin`. Otherwise remove it. OmaKeel never edits the file.
+
 ## Reset everything
 
 ```bash

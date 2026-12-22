@@ -112,7 +112,7 @@ Scans, snoozes, and switch changes go through one queue on each surface. Rapid c
 | `~/.local/state/omakeel/snoozes.json` | scanner | scanner | Snooze records |
 | `~/.config/omakeel/config.json` | scanner (`config`) | scanner | Category switches and the saved board size (the UI reads them from `latest.json`) |
 | `~/.cache/omakeel/kev.json` | scanner | scanner | CISA KEV cache (24 hours) |
-| `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin` | scanner | Pinned hashes of MCP servers and skills, for drift |
+| `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin` | scanner | Pinned hashes of MCP servers and skills, and fingerprints of each config's risky settings, for drift. Read without following a symlink |
 | `~/.local/state/omakeel/notified.json` | scanner (`kev_notify`) | scanner | CVE ids already sent as desktop alerts |
 | `~/.cache/omakeel/osv.json`, `circl.json` | scanner (`osv`, `circl`) | scanner | Opt-in lookup caches (24 hours) |
 

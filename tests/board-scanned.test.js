@@ -37,7 +37,7 @@ function intel(kind, params, overrides) {
 
 test("every agent and intel kind is a known kind, so parseDocument keeps it", () => {
   for (const kind of M.AGENT_KINDS.concat(M.INTEL_KINDS)) assert.ok(M.KINDS.indexOf(kind) >= 0, kind)
-  assert.equal(M.AGENT_KINDS.length, 9)
+  assert.equal(M.AGENT_KINDS.length, 10)
   assert.equal(M.INTEL_KINDS.length, 9)
   const doc = {
     schema: M.SCHEMA, scannedAt: 1, summary: { urgent: 0, warning: 0, quiet: 0, snoozed: 0 },
@@ -522,6 +522,19 @@ test("describe fills the catalog placeholders from the finding, so no title show
   assert.match(advisory.why, /0\.3\.1/)
   assert.match(advisory.why, /0\.3\.2/)
   for (const f of [credential, drift, base, advisory]) assert.doesNotMatch(f.title + " " + f.why, /%\d/)
+})
+
+test("a config-drift finding parses and shows its title and why in plain words", () => {
+  const finding = scanned({
+    id: "agent:config-drift:/home/alice/.claude/settings.json", kind: "agent-config-drift",
+    params: { path: "/home/alice/.claude/settings.json", line: null, agent: "claude", rule: "config-drift", gained: ["0".repeat(32)], kinds: ["permission"] },
+  })
+  const doc = { schema: M.SCHEMA, scannedAt: 1, summary: { urgent: 0, warning: 1, quiet: 0, snoozed: 0 }, findings: [finding] }
+  assert.deepEqual(M.parseDocument(JSON.stringify(doc)).findings.map((f) => f.id), [finding.id])
+  const shown = M.describe(finding, t)
+  assert.equal(shown.title, "settings.json gained a riskier setting")
+  assert.equal(shown.why, en["agent.config-drift.why"])
+  assert.match(shown.why, /pin it if you trust it/)
 })
 
 test("describe maps intel tool notices to intel.tool.* and AppImage stale apps to their own keys", () => {

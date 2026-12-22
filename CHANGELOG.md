@@ -6,6 +6,7 @@ All notable changes to OmaKeel. The format follows [Keep a Changelog](https://ke
 
 ### Added
 
+- **Alerts when an AI agent or MCP setup gets riskier.** OmaKeel remembers which risky settings each agent and MCP config has. When an existing setup gains a bypass permission, an MCP server that runs `npx -y` without a pinned version, or a new remote server, the board shows one warning for that file, in plain words. The first scan, formatting, renames, and removed risks stay quiet. Run `omakeel-scan agents-pin` to accept the change. Only fingerprints are stored, never hosts, package names or arguments, and OmaKeel never edits the file. See `docs/agent-audit.md`.
 - **The board remembers its size.** The size you drag the board to is saved when the drag ends, and the board opens at it next time, also after the shell restarts. A board left expanded opens expanded, until you press **Restore**, drag the grip, or double-click it. Closing the board in the middle of a drag or a save still saves. A saved size larger than the screen is fitted to it. Double-clicking the grip returns to the default size and clears what was saved. The keys are `board_width`, `board_height`, and `board_expanded` in `~/.config/omakeel/config.json`, set through `omakeel-scan config --set`, and saving them starts no scan. See `docs/board.md`.
 
 ### Fixed

@@ -39,6 +39,7 @@ and its target is never read. A link into Omarchy's own skill folder
 | `agent-symlink-escape` | A link under an agent or skill folder resolves outside your home folder | AST01 | Quiet |
 | `agent-mcp-drift` | An MCP server's command or settings changed since you last accepted them | MCP04 | Warning when new, quiet after |
 | `agent-skill-drift` | A skill file changed since you last accepted it | AST07 | Warning when new, quiet after |
+| `agent-config-drift` | A config gained a riskier setting since you last accepted it (see [Riskier settings](#riskier-settings)) | MCP02, MCP04 | Warning until pinned or snoozed |
 
 The exposure check also marks a listening port as `mcp` when the program behind
 it is an AI agent or MCP server (`claude`, `codex`, `gemini`, `grok`, `opencode`,
@@ -118,8 +119,43 @@ omakeel-scan agents-pin
 ```
 
 It writes only `agents-baseline.json` in the OmaKeel state folder. It prints one
-line per server or skill it accepted. It does not rescan and does not change
-`latest.json`.
+line per server or skill it accepted, and one per config with risky settings. It
+does not rescan and does not change `latest.json`.
+
+The baseline is read without following a symlink. A baseline that is missing,
+not JSON, or not a regular file counts as no baseline, and the next scan
+replaces it with a file only you can read.
+
+## Riskier settings
+
+The baseline also records which risky settings each config file has, so an
+existing setup that quietly gets riskier raises one `agent-config-drift`
+finding for that file. Three kinds count:
+
+- **Permission.** A bypass flag from the `agent-risky-flag` rule, such as `bypassPermissions` or `Bash(*)`.
+- **Unpinned package.** An MCP server started by `npx`, `bunx`, `pnpx` or `uvx`
+  with no exact version, such as `npx -y foo`. It installs the newest `foo` each
+  run. `foo` and `foo@latest` are the same setting, so switching between them is
+  not flagged.
+- **Remote server.** The host of an MCP server's `url` or `serverUrl`, of an
+  `http(s)` argument such as `npx mcp-remote https://host/sse`, or of a base URL
+  the `agent-base-url` rule flags. Loopback hosts do not count. Only the host
+  is compared, never the path or query.
+
+The first complete scan records the current settings and flags nothing. After
+that, a scan never changes what was recorded: a setting a file did not have
+when you last accepted it is flagged, and a config file that appears later is
+judged the same way. Formatting, key order, server renames, other fields and
+removed settings are never flagged. A scan that could not read every file
+records nothing.
+
+The finding lists each new setting in plain words and stays until you pin or
+snooze it. A snooze wakes when the file gains another setting. `agents-pin`
+records the current settings exactly, so a removed setting that comes back is
+flagged again.
+
+Only a fingerprint of each setting (a hash of its kind and value) is stored,
+never the host, package name, URL or arguments.
 
 ## Packages for the intel check
 

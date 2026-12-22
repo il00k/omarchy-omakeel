@@ -145,7 +145,7 @@ python3 bin/omakeel-scan snooze exposure:tcp:9000 --days 7 # hide one finding fo
 python3 bin/omakeel-scan unsnooze exposure:tcp:9000        # show it again
 python3 bin/omakeel-scan config                            # show the check switches
 python3 bin/omakeel-scan config --set kernel=off           # switch a check on or off
-python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers and skills
+python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers, skills and risky settings
 python3 bin/omakeel-scan read-latest                       # print latest.json, for the bar and the board
 python3 bin/omakeel-scan open-check -- /etc/pacman.conf    # print the folder or text file that is safe to open
 python3 bin/omakeel-scan --help                            # list the commands

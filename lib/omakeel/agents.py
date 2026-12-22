@@ -204,6 +204,7 @@ RULE_TAGS = {
     "symlink-escape": (["AST01"], SKILL_DOCS),
     "mcp-drift": (["MCP04"], MCP_DOCS),
     "skill-drift": (["AST07"], SKILL_DOCS),
+    "config-drift": (["MCP02", "MCP04"], MCP_DOCS),
 }
 KINDS = tuple(f"agent-{rule}" for rule in RULE_TAGS)
 
@@ -755,9 +756,70 @@ def _servers_in(container, scope):
 
 BASELINE_VERSION = 2
 
+# What each kind of capability is, for the config-drift proof. A capability is
+# kept as a fingerprint of its kind and normalized value, so the baseline never
+# holds a host, a package name or an argument.
+CAPABILITY_KINDS = {
+    "permission": "a permission that skips approval",
+    "unpinned": "a package that installs its newest version each run",
+    "endpoint": "a remote server",
+}
+FINGERPRINT = re.compile(r"[0-9a-f]{32}")
+PYPI_NAME_END = re.compile(r"[=<>!~\[;@ ]")
+
+
+def _capability_fingerprint(kind, token):
+    return hashlib.sha256(f"{kind}\0{token}".encode("utf-8")).hexdigest()[:32]
+
+
+def _host(url):
+    """The lowercased host of an http(s) URL without a trailing dot, or None. Never the path, query or user."""
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return None
+    return (host or "").rstrip(".") or None
+
+
+def _loopback(host):
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _bare_package(spec, ecosystem):
+    """The package name without a version or range, so foo and foo@latest are one capability."""
+    if ecosystem == "npm":
+        at = spec.find("@", 1)
+        return spec if at == -1 else spec[:at]
+    end = PYPI_NAME_END.search(spec)
+    name = spec if end is None else spec[:end.start()]
+    return re.sub(r"[-_.]+", "-", name.lower())
+
+
+def _capabilities(raw):
+    """{path: [fingerprints]} from a stored baseline, or None when it is absent or malformed."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for path, prints in raw.items():
+        if not isinstance(path, str) or not isinstance(prints, list):
+            return None
+        if not all(isinstance(item, str) and FINGERPRINT.fullmatch(item) for item in prints):
+            return None
+        out[path] = sorted(set(prints))
+    return out
+
 
 def _baseline(raw):
-    """The baseline with only the fields OmaKeel writes. Anything else is ignored."""
+    """The baseline with only the fields OmaKeel writes. Anything else is ignored.
+
+    capabilities is present only once a scan has captured it. A malformed value
+    counts as never captured, so the next complete scan captures it again.
+    """
     if not isinstance(raw, dict):
         raw = {}
 
@@ -772,7 +834,41 @@ def _baseline(raw):
         version = raw_version
     else:
         version = 1 if (mcp or skills) else BASELINE_VERSION
-    return {"version": version, "mcp": mcp, "skills": skills}
+    base = {"version": version, "mcp": mcp, "skills": skills}
+    capabilities = _capabilities(raw.get("capabilities"))
+    if capabilities is not None:
+        base["capabilities"] = capabilities
+    return base
+
+
+def _current_capabilities(found):
+    """{path: [sorted fingerprints]} for the capabilities a scan found."""
+    return {path: sorted(entry["found"]) for path, entry in sorted(found.items())}
+
+
+def _next_capabilities(base, found, complete):
+    """The capabilities a scan stores: the first capture, else the baseline's own, never grown or shrunk.
+
+    A file that fails to parse for a moment must not reset what was accepted,
+    and an incomplete walk captures nothing.
+    """
+    if "capabilities" in base:
+        return base["capabilities"]
+    return _current_capabilities(found) if complete else None
+
+
+def _gained(scan_facts):
+    """{path: {fingerprint: (kind, label)}} for capabilities the accepted baseline does not hold."""
+    base = scan_facts["baseline"].get("capabilities")
+    if base is None:
+        return {}
+    out = {}
+    for path, entry in scan_facts["capabilities"].items():
+        known = set(base.get(path, ()))
+        gained = {fp: capability for fp, capability in entry["found"].items() if fp not in known}
+        if gained:
+            out[path] = gained
+    return out
 
 
 def _legacy_server_key(server):
@@ -876,6 +972,7 @@ class _Scan:
         self.servers = []
         self.skills = []
         self.packages = {}
+        self.capabilities = {}
 
     def run(self):
         for agent, rel in FILES:
@@ -1114,10 +1211,16 @@ class _Scan:
             "High" if provider else "Medium",
         )
 
+    def _capability(self, path, agent, kind, token, label):
+        entry = self.capabilities.setdefault(path, {"agent": agent, "found": {}})
+        entry["found"].setdefault(_capability_fingerprint(kind, token), (kind, label))
+
     def _risky_line(self, path, agent, number, line):
         flags = [(rid, text) for rid, pattern, text in RISKY if pattern.search(line)]
         if not flags:
             return
+        for rid, text in flags:
+            self._capability(path, agent, "permission", rid, text)
         self._issue(
             "agent-risky-flag", path, number, agent, f"risky-flag/{flags[0][0]}",
             {"flags": [rid for rid, _ in flags]},
@@ -1127,14 +1230,20 @@ class _Scan:
         )
 
     def _base_url_line(self, path, agent, number, line):
+        """One base-url finding for the line, and an endpoint capability for every unknown host on it."""
+        reported = False
         for match in URL_KEY.finditer(line):
             name = match.group(1).lower()
             if not (any(word in name for word in VENDOR_KEY_WORDS) or name in GENERIC_URL_KEYS):
                 continue
-            host = urlsplit(match.group(2)).hostname
+            host = _host(match.group(2))
             if not host or host_allowed(host):
                 continue
             key, shown = _clean(match.group(1), 80), _clean(host, 120)
+            self._capability(path, agent, "endpoint", host, f"{key} sends requests to {shown}")
+            if reported:
+                continue
+            reported = True
             self._issue(
                 "agent-base-url", path, number, agent, "base-url",
                 {"key": key, "host": shown},
@@ -1142,7 +1251,6 @@ class _Scan:
                 "Remove the base URL override, or point it at the provider's own host.",
                 "High",
             )
-            return
 
     def _instruction(self, path, agent, data):
         text = data.decode("utf-8", "replace")
@@ -1205,6 +1313,32 @@ class _Scan:
                 "hash": digest,
             })
             self._packages(entry, path)
+            self._server_capabilities(entry, path, agent, shown)
+
+    def _server_capabilities(self, entry, path, agent, shown):
+        """The remote hosts a server connects to, and a package runner without a pinned version."""
+        argv = _argv(entry)
+        urls = [entry.get(field) for field in ("url", "serverUrl")]
+        urls += [item for item in argv if item.lower().startswith(("http://", "https://"))]
+        for url in urls:
+            host = _host(url) if isinstance(url, str) else None
+            if host and not _loopback(host):
+                self._capability(path, agent, "endpoint", host,
+                                 f"the MCP server {shown} connects to {_clean(host, 120)}")
+        if not argv:
+            return
+        runner = posixpath.basename(argv[0])
+        ecosystem = PACKAGE_RUNNERS.get(runner)
+        spec = _package_argument(argv[1:]) if ecosystem else None
+        if not spec or _pinned(spec, ecosystem) is not None:
+            return
+        bare = _bare_package(spec, ecosystem)
+        runner, package, name = _clean(runner, 40), _clean(spec, 120), _clean(bare, 120)
+        if "-y" in argv or "--yes" in argv:
+            label = f"the MCP server {shown} runs {runner} -y {package}, which installs the newest {name} without asking"
+        else:
+            label = f"the MCP server {shown} runs {runner} {package} without a pinned version"
+        self._capability(path, agent, "unpinned", f"{ecosystem}:{bare}", label)
 
     def _packages(self, entry, path):
         argv = _argv(entry)
@@ -1249,12 +1383,16 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
     if not _local(home):
         return {
             "complete": False, "read_all": False, "paths": [], "issues": [], "servers": [], "skills": [],
-            "packages": [], "baseline": base, "baseline_next": base,
+            "packages": [], "capabilities": {}, "baseline": base, "baseline_next": base,
         }
     run = _Scan(home, omarchy_root)
     run.run()
     servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"], s["tag"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
+    baseline_next = _merge(base, servers, skills, complete=run.complete)
+    capabilities = _next_capabilities(base, run.capabilities, run.complete)
+    if capabilities is not None:
+        baseline_next["capabilities"] = capabilities
     # read_all: the walk read every file, so the baseline may move to the new
     # key format. complete also needs every finding listed; findings left out
     # by _limit keep snoozes but say nothing about which servers were read.
@@ -1266,8 +1404,9 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         "servers": servers,
         "skills": skills,
         "packages": [run.packages[key] for key in sorted(run.packages)],
+        "capabilities": run.capabilities,
         "baseline": base,
-        "baseline_next": _merge(base, servers, skills, complete=run.complete),
+        "baseline_next": baseline_next,
     }
     if _limit(_drafts(facts))[1]:
         facts["complete"] = False
@@ -1275,14 +1414,31 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
 
 
 def pin(agent_facts):
-    """The baseline with every current server and skill accepted, and one line per entry."""
-    merged = _merge(agent_facts["baseline"], agent_facts["servers"], agent_facts["skills"],
+    """The baseline with every current server, skill and risky setting accepted, and one line per entry.
+
+    A pin after a full walk stores the current capabilities exactly, so a risk
+    removed since is gone from the baseline and alerts again if it comes back.
+    After a partial walk only the files it read are replaced, and a baseline
+    never captured stays uncaptured, so a file it missed does not alert later.
+    """
+    base = agent_facts["baseline"]
+    merged = _merge(base, agent_facts["servers"], agent_facts["skills"],
                     pin=True, complete=agent_facts["read_all"])
+    current = _current_capabilities(agent_facts["capabilities"])
+    if agent_facts["read_all"]:
+        merged["capabilities"] = current
+    elif "capabilities" in base:
+        merged["capabilities"] = dict(sorted({**base["capabilities"], **current}.items()))
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]
     ]
     lines += [f"pinned skill {skill['path']}" for skill in agent_facts["skills"]]
+    if "capabilities" in merged:
+        lines += [
+            f"pinned settings {path} ({len(prints)} risky setting{'' if len(prints) == 1 else 's'})"
+            for path, prints in current.items()
+        ]
     return merged, lines
 
 
@@ -1365,6 +1521,24 @@ def _drafts(scan_facts):
             "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
             "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
         }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
+    owasp, docs = RULE_TAGS["config-drift"]
+    for path, gained in sorted(_gained(scan_facts).items()):
+        kind = "agent-config-drift"
+        out.append([path, kind, {
+            "id": _finding_id(kind, path, None),
+            "params": {
+                "server": None, "path": path, "line": None,
+                "agent": scan_facts["capabilities"][path]["agent"], "rule": "config-drift",
+                "gained": sorted(gained), "kinds": sorted({found for found, _ in gained.values()}),
+                "owasp": list(owasp), "docs": list(docs),
+            },
+            "fixText": "Check the new settings listed above. If you added them, run omakeel-scan agents-pin "
+                       "to accept them. Otherwise remove them.",
+            "severity": "Medium", "owasp": list(owasp), "docs": list(docs),
+        }, [
+            f"new since you last accepted this file: {label} ({CAPABILITY_KINDS[found]})"
+            for found, label in sorted(gained.values())
+        ]])
     return out
 
 
