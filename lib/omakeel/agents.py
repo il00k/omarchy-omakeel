@@ -24,6 +24,8 @@ import stat
 import tomllib
 from urllib.parse import urlsplit
 
+from . import state
+
 OMARCHY_ROOT = "/usr/share/omarchy"
 MAX_READ = 1024 * 1024
 MAX_ENTRIES = 4000
@@ -664,18 +666,21 @@ def _command_label(entry):
     return _clean(posixpath.basename(argv[0]), 120) if argv else None
 
 
-# Per ecosystem: the flags that name the package, and the other flags that take
-# a value, so neither the value of --python nor a binary after --package=x is
-# read as the package. uvx's -p is --python; npx's -p is --package.
+# Per ecosystem: the flags that name the package the runner starts, the flags
+# that add more packages beside it, and the other flags that take a value, so
+# neither the value of --python nor a binary after --package=x is read as a
+# package. uvx's -p is --python; npx's -p is --package.
 RUNNER_FLAGS = {
     "npm": (
         frozenset({"-p", "--package"}),
+        frozenset(),
         frozenset({"-c", "--call", "--cache", "--registry", "--userconfig", "--prefix", "-w", "--workspace",
                    "--loglevel"}),
     ),
     "PyPI": (
         frozenset({"--from"}),
-        frozenset({"-p", "--python", "-w", "--with", "--with-editable", "--with-requirements", "-i", "--index",
+        frozenset({"-w", "--with"}),
+        frozenset({"-p", "--python", "--with-editable", "--with-requirements", "-i", "--index",
                    "--index-url", "--extra-index-url", "--default-index", "-f", "--find-links", "--index-strategy",
                    "--keyring-provider", "--resolution", "--prerelease", "--exclude-newer", "-P",
                    "--upgrade-package", "--reinstall-package", "--refresh-package", "--no-build-package",
@@ -686,28 +691,40 @@ RUNNER_FLAGS = {
 }
 
 
-def _package_argument(args, ecosystem):
-    """The package a runner installs: a package flag's value, else the first argument that is not a flag."""
-    package_flags, value_flags = RUNNER_FLAGS[ecosystem]
+def _package_specs(args, ecosystem):
+    """Every package a runner installs, in order.
+
+    That is each package flag's value, or else the first argument that is not
+    a flag (after package flags it is the binary to run, not a package), and
+    then each package added beside it, such as uvx --with.
+    """
+    package_flags, extra_flags, value_flags = RUNNER_FLAGS[ecosystem]
+    named, extra, positional = [], [], None
     index = 0
     while index < len(args):
         arg = args[index]
         if arg == "--":
-            return args[index + 1] if index + 1 < len(args) else None
+            if positional is None and index + 1 < len(args):
+                positional = args[index + 1]
+            break
         name, equals, value = arg.partition("=")
         if arg.startswith("--") and equals:
-            if name in package_flags:
-                return value or None
+            if value and name in package_flags | extra_flags:
+                (named if name in package_flags else extra).append(value)
             index += 1
-        elif arg in package_flags:
-            return args[index + 1] if index + 1 < len(args) else None
+        elif arg in package_flags | extra_flags:
+            if index + 1 < len(args):
+                (named if arg in package_flags else extra).append(args[index + 1])
+            index += 2
         elif arg in value_flags:
             index += 2
         elif arg.startswith("-"):
             index += 1
         else:
-            return arg
-    return None
+            positional = arg if positional is None else positional
+            index += 1
+    main = named or ([positional] if positional else [])
+    return [spec for spec in main + extra if spec]
 
 
 def _pinned(spec, ecosystem):
@@ -827,21 +844,29 @@ URL_SPEC = re.compile(r"(?:git\+)?[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def _url_spec(spec):
-    """(token, origin) for a package given as a URL, or None for a plain name.
+    """(token, origin, host) for a package that holds a URL, or None for a plain name.
 
-    The token keeps the scheme, host and path, and is only ever hashed. The
-    origin, shown in the proof, keeps the scheme and host. Neither keeps a
-    user, password, query or fragment.
+    The URL may follow a name, as in PEP 508's "name @ https://..." or npm's
+    "alias@https://...". The token keeps the URL's scheme, host and path, and
+    is only ever hashed. The origin, shown in the proof, keeps the scheme and
+    host. Neither keeps a user, password, query or fragment. host is "" when
+    the URL names none, such as a file:// path.
     """
-    if not URL_SPEC.match(spec):
+    match = URL_SPEC.search(spec)
+    if match is None:
         return None
+    url = spec[match.start():].split(None, 1)[0]
     try:
-        parts = urlsplit(spec)
-        host = parts.hostname or ""
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".")
     except ValueError:
-        return "url:", "a package URL"
-    origin = f"{parts.scheme.lower()}://{host}"
-    return f"url:{origin}{parts.path}", origin
+        return "url:", "a package URL", ""
+    scheme = parts.scheme.lower()
+    if host:
+        origin = f"{scheme}://{host}"
+    else:
+        origin = "a local file" if scheme == "file" else "a package URL"
+    return f"url:{scheme}://{host}{parts.path}", origin, host
 
 
 def _bare_package(spec, ecosystem):
@@ -856,6 +881,7 @@ def _bare_package(spec, ecosystem):
 
 # A list under these keys narrows what an agent may do, so a risky value in it is a restriction.
 RESTRICTING_KEYS = frozenset({"deny", "ask"})
+PERMISSION_TABLES = frozenset({"permissions", "permission"})
 # Rules that are a setting turned on, rather than a value that holds a flag.
 SETTING_FLAGS = {
     "enableAllProjectMcpServers": "all-project-mcp",
@@ -877,20 +903,21 @@ def _risky_values(doc):
 
     flags are RISKY rule ids. endpoints maps each host a judged base URL key
     sends to, outside the allowed hosts, to that key. They come from parsed
-    values, so formatting and line wrapping never change them, and nothing
-    under a deny or ask key counts.
+    values, so formatting and line wrapping never change them. A deny or ask
+    list in a permissions table restricts the agent, so it never counts; a
+    deny or ask key anywhere else, such as an MCP server of that name, does.
     """
     flags, endpoints = set(), {}
-    stack = [doc]
+    stack = [(doc, False)]
     while stack:
-        node = stack.pop()
+        node, in_permissions = stack.pop()
         if isinstance(node, list):
-            stack.extend(node)
+            stack.extend((item, False) for item in node)
         elif isinstance(node, str):
             flags.update(rid for rid, pattern in VALUE_FLAGS if pattern.search(node))
         elif isinstance(node, dict):
             for key, value in node.items():
-                if not isinstance(key, str) or key.lower() in RESTRICTING_KEYS:
+                if not isinstance(key, str) or (in_permissions and key.lower() in RESTRICTING_KEYS):
                     continue
                 if value is True and key in SETTING_FLAGS:
                     flags.add(SETTING_FLAGS[key])
@@ -899,7 +926,7 @@ def _risky_values(doc):
                     host = _host(value)
                     if host and not host_allowed(host):
                         endpoints.setdefault(host, key)
-                stack.append(value)
+                stack.append((value, key.lower() in PERMISSION_TABLES))
     return flags, endpoints
 
 
@@ -1434,15 +1461,24 @@ class _Scan:
             return
         runner = posixpath.basename(argv[0])
         ecosystem = PACKAGE_RUNNERS.get(runner)
-        spec = _package_argument(argv[1:], ecosystem) if ecosystem else None
-        if not spec or _pinned(spec, ecosystem) is not None:
+        if ecosystem is None:
             return
-        runner, asks = _clean(runner, 40), not ("-y" in argv or "--yes" in argv)
+        asks = not ("-y" in argv or "--yes" in argv)
+        for spec in _package_specs(argv[1:], ecosystem):
+            self._package_capabilities(path, shown, _clean(runner, 40), ecosystem, spec, asks)
+
+    def _package_capabilities(self, path, shown, runner, ecosystem, spec, asks):
+        """An unpinned package, and the host a package URL downloads from. A URL is never shown whole."""
         from_url = _url_spec(spec)
         if from_url is not None:
-            token, origin = from_url
+            token, origin, host = from_url
+            if host and not _loopback(host):
+                self._capability(path, "endpoint", host,
+                                 f"the MCP server {shown} downloads a package from {_clean(host, 120)}")
             label = (f"the MCP server {shown} runs {runner} with a package downloaded from {_clean(origin, 120)}, "
                      f"with no pinned version{'' if asks else ', without asking'}")
+        elif _pinned(spec, ecosystem) is not None:
+            return
         else:
             token = _bare_package(spec, ecosystem)
             package, name = _clean(spec, 120), _clean(token, 120)
@@ -1459,18 +1495,20 @@ class _Scan:
         ecosystem = PACKAGE_RUNNERS.get(posixpath.basename(argv[0]))
         if ecosystem is None:
             return
-        pinned = _pinned(_package_argument(argv[1:], ecosystem), ecosystem)
-        if pinned is None:
-            return
-        name, version = pinned
-        self.packages[(ecosystem, name, version, path)] = {
-            "name": name, "version": version, "ecosystem": ecosystem, "path": path,
-        }
+        for spec in _package_specs(argv[1:], ecosystem):
+            pinned = _pinned(spec, ecosystem)
+            if pinned is None:
+                continue
+            name, version = pinned
+            self.packages[(ecosystem, name, version, path)] = {
+                "name": name, "version": version, "ecosystem": ecosystem, "path": path,
+            }
 
 
 def _parse(path, text):
     try:
-        return tomllib.loads(text) if path.endswith(".toml") else json.loads(text)
+        # parse_json, as Node does, keeps a document with an integer past Python's digit limit.
+        return tomllib.loads(text) if path.endswith(".toml") else state.parse_json(text)
     except (ValueError, RecursionError):
         return None
 

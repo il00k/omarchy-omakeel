@@ -1718,6 +1718,83 @@ class ConfigDriftTests(BoxTestCase):
             for leak in ("hunter2Pass", "CustomSecret999", "frag", "user:", "bob:", "GitPw777", "QueryTok55", "mcp.tgz"):
                 self.assertNotIn(leak, text)
 
+    def test_a_url_after_a_package_name_never_shows_or_stores_its_password_or_query(self):
+        self.box.write(self.MCP, self.servers({}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(self.MCP, self.servers({
+            "pep": {"command": "uvx", "args": [
+                "--from", "mcp-tool @ https://alice:SuperSecretPw@pkg.example.net/mcp_tool-1.0.whl?token=SecretQuery123#frag",
+                "mcp-tool"]},
+            "extra": {"command": "uvx", "args": [
+                "--from", "pkg[extra] @ git+https://user:pass@git.example.net/r.git?token=GitQuerySecret", "pkg"]},
+            "alias": {"command": "npx", "args": [
+                "-y", "my-mcp@https://bob:NpmSecretPw@npm.example.net/mcp.tgz?token=NpmTok999"]},
+        }), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        finding = self.only("agent-config-drift")
+        proof = finding["evidence"]["proof"]
+        self.assertIn("the MCP server pep runs uvx with a package downloaded from https://pkg.example.net", proof)
+        self.assertIn("the MCP server alias runs npx with a package downloaded from https://npm.example.net", proof)
+        self.assertIn("downloads a package from git.example.net", proof)
+        self.assertEqual(len(finding["gained"]), 6)
+        self.box.invoke("agents-pin", now=NOW + 120)
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            stored = handle.read()
+        for text in (self.latest_text(), stored):
+            for leak in ("SuperSecretPw", "SecretQuery123", "frag", "alice", "user:pass", "GitQuerySecret",
+                         "NpmSecretPw", "NpmTok999", "bob", "mcp_tool-1.0.whl", "mcp.tgz"):
+                self.assertNotIn(leak, text)
+
+    def test_a_package_url_without_a_host_is_named_by_kind(self):
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers({
+            "local": {"command": "npx", "args": ["file:///tmp/pkg.tgz"]},
+            "blank": {"command": "npx", "args": ["https:///pkg.tgz"]},
+        }))
+        proof = found[0]["evidence"]["proof"]
+        self.assertIn("runs npx with a package downloaded from a local file, with no pinned version", proof)
+        self.assertIn("runs npx with a package downloaded from a package URL, with no pinned version", proof)
+        self.assertNotIn("file://", proof)
+        self.assertNotIn("https://", proof)
+
+    def test_every_package_a_runner_installs_is_judged(self):
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers({
+            "two": {"command": "npx", "args": ["-y", "-p", "safe@1.0.0", "-p", "unpinned-evil", "cli"]},
+            "with": {"command": "uvx", "args": ["--with", "unpinned-dep", "mcp-server-git==0.6.2"]},
+            "with-equals": {"command": "uvx", "args": ["--with=other-dep", "--from", "tool==2.0.0", "tool"]},
+        }))
+        proof = found[0]["evidence"]["proof"]
+        self.assertEqual(len(found[0]["gained"]), 3, proof)
+        self.assertIn("runs npx -y unpinned-evil, which installs the newest unpinned-evil without asking", proof)
+        self.assertIn("runs uvx unpinned-dep without a pinned version", proof)
+        self.assertIn("runs uvx other-dep without a pinned version", proof)
+        for binary in ("cli", "safe", "mcp-server-git", "tool "):
+            self.assertNotIn(f"runs npx {binary}", proof)
+            self.assertNotIn(f"runs uvx {binary}", proof)
+        packages = {(p["ecosystem"], p["name"], p["version"]) for p in self.box.scan()["packages"]}
+        self.assertEqual(packages, {("npm", "safe", "1.0.0"), ("PyPI", "mcp-server-git", "0.6.2"),
+                                    ("PyPI", "tool", "2.0.0")})
+
+    def test_an_integer_past_python_s_digit_limit_does_not_hide_a_config(self):
+        huge = "9" * 4400
+        before = '{"permissions": {"defaultMode": "default"}, "n": ' + huge + "}"
+        after = '{"permissions": {"defaultMode": "bypassPermissions"}, "n": ' + huge + "}"
+        found = self.scan_twice(self.SETTINGS, before, after)
+        self.assertEqual(len(found), 1)
+        self.assertIn("bypassPermissions skips approval prompts", found[0]["evidence"]["proof"])
+
+    def test_an_mcp_server_named_ask_or_deny_is_still_judged(self):
+        for name in ("ask", "deny"):
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({name: {"command": "agent-cli", "args": ["--yolo"],
+                                             "env": {"ANTHROPIC_BASE_URL": "https://proxy.example.net/v1"}}})
+                found = self.scan_twice(self.MCP, self.servers({}), after, box)
+                self.assertEqual(len(found), 1)
+                proof = found[0]["evidence"]["proof"]
+                self.assertIn("--yolo approves every action without asking", proof)
+                self.assertIn("ANTHROPIC_BASE_URL sends requests to proxy.example.net", proof)
+                self.assertEqual(len([f for f in box.document()["findings"] if f["kind"] == "agent-risky-flag"]), 1)
+
     def test_a_risky_permission_counts_under_allow_and_never_under_deny_or_ask(self):
         for name, alerts in (("allow", True), ("deny", False), ("ask", False)):
             with self.subTest(name):

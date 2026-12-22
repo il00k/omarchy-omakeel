@@ -135,14 +135,19 @@ finding for that file. Three kinds count:
 - **Permission.** A bypass flag from the `agent-risky-flag` rule, such as `bypassPermissions` or `Bash(*)`.
   It is read from the parsed config, so line wrapping never changes it, and a
   rule under `permissions.deny` or `permissions.ask` restricts the agent, so it
-  never counts.
+  never counts. A `deny` or `ask` key anywhere else, such as an MCP server of
+  that name, is judged like any other. A number too long for Python's own JSON
+  reader does not stop the file from being read.
 - **Unpinned package.** An MCP server started by `npx`, `bunx`, `pnpx` or `uvx`
   with no exact version, such as `npx -y foo`. It installs the newest `foo` each
   run. `foo` and `foo@latest` are the same setting, so switching between them is
   not flagged. `--package=foo@1.2.3`, `--from=foo==1.2.3` and the space-separated
   forms all name the package, and the value of a flag such as `--python 3.12` is
-  never read as one. A package given as a URL is shown by its scheme and host
-  only, never its user, password, path or query.
+  never read as one. Every package is judged: each `-p`, and `uvx --with`
+  beside the tool. A package that holds a URL, alone or after a name as in
+  `name @ https://...` or `alias@https://...`, is shown by its scheme and host
+  only, never its user, password, path or query, and its host also counts as
+  a remote server. A URL with no host is shown as a local file or a package URL.
 - **Remote server.** The host of an MCP server's `url` or `serverUrl`, of an
   `http(s)` argument such as `npx mcp-remote https://host/sse`, or of a base URL
   the `agent-base-url` rule flags. Loopback hosts do not count. Only the host
@@ -155,9 +160,11 @@ judged the same way. Formatting, key order, server renames, other fields and
 removed settings are never flagged. A scan that could not read every file
 records nothing.
 
-The finding lists each new setting in plain words, up to five and then a count
-of the rest, and stays until you pin or snooze it. It is listed before the other
-agent findings, so the cap on how many are listed never drops it. A snooze wakes when the file gains another setting. `agents-pin`
+The finding lists each new setting in plain words, one per line. With seven or
+more, it lists five and then a count of the rest, so the proof never passes six
+lines. It stays until you pin or snooze it. It is listed before the other agent
+findings, so the cap on how many are listed never drops it. A snooze wakes when
+the file gains a setting the snooze did not cover, and not when one is removed. `agents-pin`
 records the current settings exactly, so a removed setting that comes back is
 flagged again.
 
