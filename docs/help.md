@@ -53,7 +53,7 @@ Many quiet package findings are normal on any Arch system. [Scoring rules](scori
 
 A port finding (an id such as `exposure:tcp:9000`) means a program is listening on every network interface, so other machines can try to connect to it.
 
-1. Look at **Proof & location**. It names the port, the program behind it (for example `sshd` or `node`), and any Docker container.
+1. Look at **Proof & location**. It names the port and, when OmaKeel can see them, the program behind it (for example `sshd` or `node`) and any Docker container.
 2. Decide whether you know that program:
    - **You started it on purpose**, such as a development server you are testing: it is expected. If only this computer needs it, set the program to listen on `127.0.0.1` instead, and the finding goes away. If other machines must reach it, check that the firewall allows only what you mean to allow. Snooze it with **Acknowledge 7d** or **Acknowledge 30d** only when you accept that it can be reached.
    - **You do not recognize it**: stop or remove the program, or turn the firewall on (see the next part).
@@ -74,7 +74,7 @@ The **System posture** strip and these findings cover how the machine as a whole
     1. Find the port SSH listens on: `sudo ss -tlnp | grep ssh`. The number after the last `:` in the address is the port, usually `22`.
     2. If ufw is missing, install it, but do not turn it on yet: `sudo pacman -Syu --needed ufw`.
     3. Allow that port: `sudo ufw allow 22/tcp`, with your own port in place of `22`. For port 22, `sudo ufw allow SSH`, Omarchy's name for it, does the same.
-    4. Turn the firewall on: `sudo ufw enable`.
+    4. Turn the firewall on: `sudo ufw enable`. Over SSH it asks "Command may disrupt existing ssh connections. Proceed with operation (y|n)?". Type `y` and press Enter. Any other answer leaves the firewall off.
     5. Open a second SSH session from the other computer. Close the first one only once the second one logs in.
 - **Reboot needed** (`kernel-reboot`, Urgent): a newer kernel is installed, and its fixes start only after a reboot. Save your work and reboot when it suits you.
 
