@@ -1,0 +1,94 @@
+# Quick Start: your first 5 minutes
+
+This page takes you from install to your first reviewed finding on OmaKeel 1.4.2. For every control, key, and command, see [Help](help.md).
+
+## 1. Check the requirements
+
+You need Omarchy 4.6.1 or later and Python 3. There is nothing to `pip install`.
+
+Three optional packages turn on more checks:
+
+| Package | What it adds |
+| --- | --- |
+| `arch-audit` | Known CVEs in your installed packages |
+| `pacman-contrib` | `checkupdates`, which checks whether your mirror has a fix yet |
+| `iproute2` | `ss`, which lists listening ports |
+
+Install them with:
+
+```bash
+sudo pacman -Syu --needed arch-audit pacman-contrib iproute2
+```
+
+OmaKeel never runs this for you. The full list is in [Installation](installation.md#requirements).
+
+## 2. Install the plugin
+
+```bash
+omarchy plugin add https://github.com/il00k/omarchy-omakeel --enable
+```
+
+In a terminal, Omarchy asks you to confirm the repository and to pick a section of the bar. The default section is `right`.
+
+## 3. Let the first scan run
+
+The first scan starts by itself when no scan exists yet. While it runs, the bar shows a shield with **…**, and the card says "Scanning this machine".
+
+The result is saved to `~/.local/state/omakeel/latest.json`. After this first scan, OmaKeel scans only when you ask, unless you set up the optional [daily timer or pacman hook](installation.md#optional-daily-scan-with-a-systemd-user-timer).
+
+## 4. Read the bar shield
+
+| Bar | Meaning |
+| --- | --- |
+| No icon | The last scan found nothing urgent and no warnings |
+| Shield and a number | That many urgent and warning findings |
+| Shield and **?** | OmaKeel cannot say the machine is clear, for example because `arch-audit` is not installed |
+| Shield and **…** | The first scan is running |
+| Shield alone | Nothing is urgent or a warning, and **Always show icon in bar** is on |
+
+Click the shield to open the peek card. It shows one headline, the time of the last scan, and up to three urgent or warning titles. Below them are **Rescan** and **Open board**. Click the shield again, or click anywhere outside the card, to close it.
+
+## 5. Keep the shield visible (optional)
+
+On a clean machine the shield is hidden, so there is nothing to click. To keep it on the bar, turn on `alwaysShow`:
+
+```bash
+omarchy bar set io.github.il00k.omakeel alwaysShow true --json
+```
+
+To go back to the default:
+
+```bash
+omarchy bar set io.github.il00k.omakeel alwaysShow false --json
+```
+
+Keep `--json`, so the value is saved as a boolean. The running bar picks up the change.
+
+## 6. Open the board
+
+Press **Open board** on the peek card, or run one of these from a terminal or a keybinding:
+
+```bash
+omarchy-shell shell summon io.github.il00k.omakeel '{}'   # open the board
+omarchy-shell shell toggle io.github.il00k.omakeel '{}'   # open it, or close it if it is open
+```
+
+These commands work while the shield is hidden.
+
+The findings are on the left. Press `j` and `k` to move through them, and read the selected one on the right. **Overview** says why it matters, and **Recommended fix** says what to do. OmaKeel never runs a fix for you. Press `Esc` to close the board.
+
+## 7. Rescan after a fix
+
+Press **Rescan** on the peek card or the board. From a terminal:
+
+```bash
+python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan
+```
+
+There is one kind of scan: it runs every check that is switched on. `arch-audit` downloads fresh data each time, which can take up to two minutes on a slow connection. The card and the board update when the scan ends. If the fix worked, the finding is gone from the list.
+
+## Where to go next
+
+- [Help](help.md): every view, button, key, and command
+- [Troubleshooting](troubleshooting.md): what the messages mean and how to fix them
+- [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki): the same topics as wiki pages
