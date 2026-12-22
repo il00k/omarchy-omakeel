@@ -1711,6 +1711,12 @@ class ConfigDriftTests(BoxTestCase):
 
 
 class SharedServerViewTests(BoxTestCase):
+    def test_a_server_url_that_is_not_a_valid_url_does_not_stop_the_scan(self):
+        self.box.write(".cursor/mcp.json", '{"mcpServers": {"bad": {"url": "https://[x"}}}', PRIVATE)
+        code, _, err = self.box.invoke("scan")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([(s["name"], s["command"]) for s in self.box.document()["mcp"]["servers"]], [("bad", None)])
+
     def test_a_server_name_in_two_configs_is_shared_and_lists_both_agents(self):
         entry = '{"mcpServers": {"github": {"command": "npx", "args": ["server"]}}}'
         self.box.write(".cursor/mcp.json", entry, PRIVATE)

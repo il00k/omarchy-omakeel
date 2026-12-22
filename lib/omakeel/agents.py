@@ -658,7 +658,7 @@ def _argv(entry):
 def _command_label(entry):
     url = entry.get("url") or entry.get("serverUrl")
     if isinstance(url, str):
-        host = urlsplit(url).hostname
+        host = _host(url)
         return _clean(host, 120) if host else None
     argv = _argv(entry)
     return _clean(posixpath.basename(argv[0]), 120) if argv else None
