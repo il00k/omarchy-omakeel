@@ -76,7 +76,7 @@ omarchy-shell shell toggle io.github.il00k.omakeel '{}'
 omarchy-shell shell hide io.github.il00k.omakeel
 ```
 
-Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the **Findings** tab, `j`/`k` and the arrow keys move through findings (in the search box, only the arrows do), Escape or a click on the dimmed backdrop closes it. Press **?** in the header for a short Quick Start, with a link to the full Help.
+Because the plugin declares both `bar-widget` and `panel`, those shell commands open the review board, not the bar card. Click the bar icon for the compact peek. On the **Findings** tab, `j`/`k` and the arrow keys move through findings (in the search box, only the arrows do), and `Page Up`/`Page Down` or `Shift` with an arrow scroll the selected finding down to its fix and buttons. On **MCP servers** and **Checks**, `j`/`k`, the arrows and `Page Up`/`Page Down` scroll the tab. Every pane that has more than fits shows a scroll bar you can drag, and the mouse wheel and touchpad scroll it. Escape or a click on the dimmed backdrop closes the board. Press **?** in the header for a short Quick Start, with a link to the full Help.
 
 ### Board size
 

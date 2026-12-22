@@ -205,3 +205,93 @@ test("in a right-to-left layout the Quick Start's scroll bar and gutter move to 
     for (const side of ["left", "right", "bottom"]) assert.ok(cover[side] >= 1, `the Quick Start covers the board's ${side} edge: ${JSON.stringify(cover)}`)
   })
 })
+
+// The scroll bar's own width, its gutter, and the bar beside the content: the
+// content stops short of the bar on its trailing side, by the gutter at least.
+function assertGutter(state, name, mirrored) {
+  if (mirrored) {
+    assert.ok(state.textLeft - state.barRight >= GUTTER, `${name}: a gutter keeps the bar off the content: ${JSON.stringify(state)}`)
+    assert.ok(state.barLeft >= 0 && state.textRight <= state.width, name)
+  } else {
+    assert.ok(state.barLeft - state.textRight >= GUTTER, `${name}: a gutter keeps the bar off the content: ${JSON.stringify(state)}`)
+    assert.ok(state.barRight <= state.width && state.textLeft >= 0, name)
+  }
+}
+
+test("on a short laptop board the findings list and the detail show scroll bars, and the detail scrolls by wheel, keys and bar to its buttons", { skip }, () => {
+  withBoard(shortBoard(), ({ play }) => {
+    const p = play("panes-small")
+    assert.equal(p.card.height, 460)
+    for (const name of ["list", "detail"]) {
+      assert.equal(p[name].overflows, true, `${name} overflows on the short board`)
+      assert.equal(p[name].shown, true, `${name} shows its scroll bar`)
+      assertGutter(p[name], name, false)
+    }
+    assert.ok(p.detailWheelY > 0, "a wheel notch scrolls the detail")
+    assert.equal(p.listYAfterDetailWheel, 0, "the wheel over the detail leaves the list")
+    assert.equal(p.detailPageY, p.detail.height, "Page Down scrolls the detail a page")
+    assert.ok(p.detailShiftY > p.detailPageY, "Shift+Down scrolls the detail a line")
+    assert.equal(p.detailShiftUpY, p.detailPageY, "Shift+Up scrolls it back")
+    assert.equal(p.selectedAfterScrollKeys, p.selected, "the detail keys leave the list's selection")
+    assert.equal(p.detailEnd.contentY, p.detailEnd.maxY, "Page Down stops at the end")
+    assert.equal(p.last.buttons, true, "the detail ends with its action buttons")
+    assert.ok(p.last.top >= 0 && p.last.bottom <= p.last.height, `the buttons are in view at the end: ${JSON.stringify(p.last)}`)
+    assertGutter(p.detailEnd, "detail at the end", false)
+    assert.ok(p.detailDragY > 0, "dragging the detail's scroll bar scrolls it")
+    assert.equal(p.selectedAfterJ, p.selected + 1, "j still moves the list")
+    assert.equal(p.detailYAfterJ, 0, "a new finding's detail starts at its top")
+    assert.ok(p.listWheelY > 0, "a wheel notch scrolls the findings list")
+    assert.equal(p.searchFocused, true)
+    assert.equal(p.detailPageFromSearchY, p.detail.height, "Page Down scrolls the detail from the search box")
+    assert.equal(p.selectedAfterSearchPage, p.selectedAfterJ)
+    assert.equal(p.searchText, "j", "j still types in the search box")
+    assert.equal(p.filteredRows, 1)
+    assert.deepEqual([p.listFiltered.overflows, p.listFiltered.shown], [false, false], "the bar hides once the list fits")
+    assert.deepEqual([p.listFiltered.textRight, p.listFiltered.barLeft], [p.list.textRight, p.list.barLeft], "the rows keep their width when the bar hides")
+  })
+})
+
+test("on a short laptop board the Checks and MCP tabs show a scroll bar and scroll by keys and wheel, after the search box had the keys", { skip }, () => {
+  withBoard(shortBoard(), ({ play }) => {
+    const p = play("panes-small")
+    assert.equal(p.searchFocusedBeforeTab, true, "the search box had the keys when Checks was clicked")
+    const line = 54
+    for (const view of ["checks", "mcp"]) {
+      const tab = p[view]
+      assert.equal(tab.view, view)
+      assert.equal(tab.rest.contentY, 0, `${view} opens at its top`)
+      assert.equal(tab.rest.shown, true, `${view} shows its scroll bar`)
+      assertGutter(tab.rest, view, false)
+      assert.equal(tab.jY, Math.min(line, tab.rest.maxY), `j scrolls ${view} a line`)
+      assert.equal(tab.pageY, Math.min(tab.jY + tab.rest.height, tab.rest.maxY), `Page Down scrolls ${view} a page, never past the end`)
+      assert.equal(tab.kY, Math.max(0, tab.pageY - line), `k scrolls ${view} back a line`)
+      assert.ok(tab.wheelY > 0, `a wheel notch scrolls ${view}`)
+      assert.equal(tab.selectedAfterJ, p.selectedBeforeTabs, `j on ${view} leaves the findings list`)
+      assert.equal(tab.selected, p.selectedBeforeTabs, `the keys on ${view} leave the findings list`)
+    }
+  })
+})
+
+test("in a right-to-left layout the board's scroll bars and gutters move to the left", { skip }, () => {
+  withBoard(shortBoard(), ({ play }) => {
+    const p = play("panes-rtl")
+    assert.ok(p.list.pieces > 1, "every row the list has made is measured")
+    for (const name of ["list", "detail", "checks"]) {
+      assert.equal(p[name].shown, true, name)
+      assertGutter(p[name], name, true)
+    }
+  })
+})
+
+test("on a tall board a pane whose content fits hides its scroll bar and keeps its gutter", { skip }, () => {
+  const document = lastScan()
+  document.config = { ...document.config, board_width: 1000, board_height: 2000 }
+  withBoard(document, ({ play }) => {
+    const p = play("panes-fit")
+    assert.equal(p.selected, "stale-app-1")
+    for (const name of ["detail", "mcp"]) {
+      assert.deepEqual([p[name].overflows, p[name].shown], [false, false], `${name} fits and hides its bar: ${JSON.stringify(p[name])}`)
+      assertGutter(p[name], name, false)
+    }
+  })
+})

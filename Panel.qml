@@ -266,20 +266,29 @@ Item {
   // the document, so the tab cannot open without them, and a rescan that
   // removes them moves the board back to findings.
   function setView(next) {
-    root.view = Model.boardView(next, root.mcp)
+    var target = Model.boardView(next, root.mcp)
+    if (target === root.view) return
+    root.view = target
+    // The search box hides with the findings tab and takes the keys with it.
+    keyCatcher.forceActiveFocus()
   }
 
   onMcpChanged: root.view = Model.boardView(root.view, root.mcp)
+  // MCP and Checks share one pane, so each tab starts at its top.
+  onViewChanged: otherFlick.contentY = 0
 
-  function keyName(key) {
+  function keyName(key, modifiers) {
+    var shift = (modifiers & Qt.ShiftModifier) !== 0
     if (key === Qt.Key_J) return "j"
     if (key === Qt.Key_K) return "k"
-    if (key === Qt.Key_Down) return "down"
-    if (key === Qt.Key_Up) return "up"
+    if (key === Qt.Key_Down) return shift ? "shiftdown" : "down"
+    if (key === Qt.Key_Up) return shift ? "shiftup" : "up"
     if (key === Qt.Key_PageDown) return "pagedown"
     if (key === Qt.Key_PageUp) return "pageup"
     return ""
   }
+
+  readonly property var scrollPanes: ({ quickstart: quickStartFlick, detail: detailFlick, other: otherFlick })
 
   function selectDelta(delta) {
     if (root.rows.length === 0) return
@@ -570,6 +579,44 @@ Item {
   component Caption: Label {
     color: root.secondaryText
     font.pixelSize: Style.font.bodySmall
+  }
+
+  // The scroll bar on every pane that scrolls. It is always on while there is
+  // more below, so a short board shows at a glance what scrolls, and it can be
+  // dragged. It keeps one width, and its pane keeps room clear beside the
+  // content whether it shows or not, so the text never moves or rewraps. The
+  // handle inside widens and brightens under the pointer and in a drag.
+  component PaneBar: Controls.ScrollBar {
+    id: paneBar
+    required property Flickable pane
+    readonly property bool overflows: paneBar.pane.contentHeight > paneBar.pane.height + 1
+    readonly property bool hot: paneBar.pressed || paneBar.hovered
+    // The bar and a gutter beside it, on the right, or the left in a right-to-left language.
+    readonly property real room: paneBar.width + Style.space(12)
+    policy: paneBar.overflows ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+    padding: 0
+    hoverEnabled: true
+    contentItem: Item {
+      implicitWidth: Style.space(10)
+
+      Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: paneBar.hot ? parent.width : Style.space(6)
+        height: parent.height
+        radius: width / 2
+        color: paneBar.hot ? root.foreground : root.tinted(root.foreground, Model.SCROLL_HANDLE_ALPHA)
+        Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+      }
+    }
+    background: Item {
+      Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Style.space(6)
+        height: parent.height
+        radius: width / 2
+        color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)
+      }
+    }
   }
 
   // A count tile for the header: a bold number over its label, tinted by level.
@@ -865,10 +912,11 @@ Item {
         focus: true
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
-          // List keys move the findings list only, so the MCP and Checks tabs
-          // keep their own scrolling and the search box keeps j and k.
-          var key = root.keyName(event.key)
+          // List keys move the findings list only, so the search box keeps j
+          // and k. Scroll keys scroll the pane scrollPane names.
+          var key = root.keyName(event.key, event.modifiers)
           var step = Model.listStep(root.view, key, searchField.activeFocus, root.quickStart)
+          var pane = root.scrollPanes[Model.scrollPane(root.view, key, root.quickStart)]
           if (event.key === Qt.Key_Escape) {
             // Escape closes the Quick Start first, so it never closes the board under it.
             if (root.quickStart) root.toggleQuickStart()
@@ -878,9 +926,8 @@ Item {
             // F11 expands or restores the board, as in most desktop apps.
             root.toggleExpanded()
             event.accepted = true
-          } else if (root.quickStart && key !== "") {
-            quickStartFlick.contentY = Model.quickStartScroll(quickStartFlick.contentY, key,
-              quickStartFlick.height, quickStartFlick.contentHeight, root.findingRowHeight)
+          } else if (pane) {
+            pane.contentY = Model.scrollTo(pane.contentY, key, pane.height, pane.contentHeight, root.findingRowHeight)
             event.accepted = true
           } else if (step !== 0) {
             root.selectDelta(step)
@@ -1119,7 +1166,10 @@ Item {
             contentWidth: width
             contentHeight: noticeColumn.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
+            interactive: noticesBar.overflows
+
+            Controls.ScrollBar.vertical: PaneBar { id: noticesBar; pane: notices }
+            WheelScroll { flickable: notices }
 
             // A failed scan is the first notice. Show it even if the user had
             // scrolled down, or the old findings would look like a fresh scan.
@@ -1130,7 +1180,8 @@ Item {
 
             Column {
               id: noticeColumn
-              width: notices.width
+              x: noticeColumn.LayoutMirroring.enabled ? noticesBar.room : 0
+              width: notices.width - noticesBar.room
               spacing: boardColumn.spacing
 
               Rectangle {
@@ -1259,7 +1310,12 @@ Item {
                 spacing: Style.space(4)
                 boundsBehavior: Flickable.StopAtBounds
 
-                delegate: Rectangle {
+                Controls.ScrollBar.vertical: PaneBar { id: findingBar; pane: findingList }
+                WheelScroll { flickable: findingList }
+
+                // The list sets each row's x itself, so the row fills the
+                // width and its card leaves the bar's room. Anchors mirror it.
+                delegate: Item {
                   id: row
                   required property int index
                   required property var modelData
@@ -1268,52 +1324,57 @@ Item {
                   readonly property bool current: index === root.selectedIndex
                   width: ListView.view.width
                   height: root.findingRowHeight
-                  radius: root.cornerRadius
-                  color: current
-                    ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
-                    : "transparent"
 
                   Rectangle {
-                    id: rowDot
-                    anchors.left: parent.left
-                    anchors.leftMargin: Style.space(10)
-                    anchors.top: parent.top
-                    anchors.topMargin: Style.space(12)
-                    width: Style.space(8)
-                    height: Style.space(8)
-                    radius: width / 2
-                    color: root.levelColor(row.modelData.snoozed ? "quiet" : row.modelData.level)
-                  }
-                  Column {
-                    anchors.left: rowDot.right
-                    anchors.leftMargin: Style.space(8)
-                    anchors.right: parent.right
-                    anchors.rightMargin: Style.space(8)
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Style.space(2)
-
-                    Label {
-                      width: parent.width
-                      text: row.described.title
-                      maximumLineCount: 1
-                      elide: Text.ElideRight
-                      wrapMode: Text.NoWrap
-                      font.bold: row.current
-                    }
-                    Caption {
-                      width: parent.width
-                      visible: text !== ""
-                      text: row.subtitle
-                      elide: Text.ElideRight
-                    }
-                  }
-
-                  MouseArea {
                     anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                      root.selectIndex(row.index)
-                      keyCatcher.forceActiveFocus()
+                    anchors.rightMargin: findingBar.room
+                    radius: root.cornerRadius
+                    color: row.current
+                      ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+                      : "transparent"
+
+                    Rectangle {
+                      id: rowDot
+                      anchors.left: parent.left
+                      anchors.leftMargin: Style.space(10)
+                      anchors.top: parent.top
+                      anchors.topMargin: Style.space(12)
+                      width: Style.space(8)
+                      height: Style.space(8)
+                      radius: width / 2
+                      color: root.levelColor(row.modelData.snoozed ? "quiet" : row.modelData.level)
+                    }
+                    Column {
+                      anchors.left: rowDot.right
+                      anchors.leftMargin: Style.space(8)
+                      anchors.right: parent.right
+                      anchors.rightMargin: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: Style.space(2)
+
+                      Label {
+                        width: parent.width
+                        text: row.described.title
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        font.bold: row.current
+                      }
+                      Caption {
+                        width: parent.width
+                        visible: text !== ""
+                        text: row.subtitle
+                        elide: Text.ElideRight
+                      }
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        root.selectIndex(row.index)
+                        keyCatcher.forceActiveFocus()
+                      }
                     }
                   }
                 }
@@ -1328,12 +1389,16 @@ Item {
               contentWidth: width
               contentHeight: detailColumn.implicitHeight
               boundsBehavior: Flickable.StopAtBounds
-              interactive: contentHeight > height
+              interactive: detailBar.overflows
               onVisibleChanged: if (visible) contentY = 0
+
+              Controls.ScrollBar.vertical: PaneBar { id: detailBar; pane: detailFlick }
+              WheelScroll { flickable: detailFlick }
 
               Column {
                 id: detailColumn
-                width: detailFlick.width
+                x: detailColumn.LayoutMirroring.enabled ? detailBar.room : 0
+                width: detailFlick.width - detailBar.room
                 spacing: Style.space(10)
 
                 Label {
@@ -1800,12 +1865,16 @@ Item {
             contentWidth: width
             contentHeight: otherColumn.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
+            interactive: otherBar.overflows
             onVisibleChanged: if (visible) contentY = 0
+
+            Controls.ScrollBar.vertical: PaneBar { id: otherBar; pane: otherFlick }
+            WheelScroll { flickable: otherFlick }
 
             Column {
               id: otherColumn
-              width: otherFlick.width
+              x: otherColumn.LayoutMirroring.enabled ? otherBar.room : 0
+              width: otherFlick.width - otherBar.room
               spacing: Style.space(10)
 
               Card {
@@ -1976,10 +2045,6 @@ Item {
 
           Flickable {
             id: quickStartFlick
-            readonly property bool overflows: contentHeight > height
-            // The scroll bar and a gutter beside it, so the text never runs
-            // under the bar or up to the card's edge while it shows.
-            readonly property real barRoom: overflows ? quickStartBar.width + Style.space(12) : 0
             anchors.fill: parent
             anchors.leftMargin: quickStartPane.overlap
             anchors.rightMargin: quickStartPane.overlap
@@ -1989,51 +2054,18 @@ Item {
             contentHeight: quickStartColumn.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
-            interactive: overflows
+            interactive: quickStartBar.overflows
             onVisibleChanged: if (visible) contentY = 0
 
-            // Always on while there is more below, so a short board shows at a
-            // glance that the Quick Start scrolls, and the bar can be dragged.
-            // The bar keeps one width, so the text never moves; the handle
-            // inside it widens and brightens under the pointer and in a drag.
-            Controls.ScrollBar.vertical: Controls.ScrollBar {
-              id: quickStartBar
-              readonly property bool hot: quickStartBar.pressed || quickStartBar.hovered
-              policy: quickStartFlick.overflows ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
-              padding: 0
-              hoverEnabled: true
-              contentItem: Item {
-                implicitWidth: Style.space(10)
-
-                Rectangle {
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  width: quickStartBar.hot ? parent.width : Style.space(6)
-                  height: parent.height
-                  radius: width / 2
-                  color: quickStartBar.hot ? root.foreground : root.tinted(root.foreground, Model.SCROLL_HANDLE_ALPHA)
-                  Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-                }
-              }
-              background: Item {
-                Rectangle {
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  width: Style.space(6)
-                  height: parent.height
-                  radius: width / 2
-                  color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)
-                }
-              }
-            }
-
+            Controls.ScrollBar.vertical: PaneBar { id: quickStartBar; pane: quickStartFlick }
             // Omarchy's wheel handler: steady steps for a mouse wheel and the
             // touchpad's own distance for two-finger scrolling.
             WheelScroll { flickable: quickStartFlick }
 
             Column {
               id: quickStartColumn
-              // The scroll bar sits on the right, or the left in a right-to-left language.
-              x: quickStartColumn.LayoutMirroring.enabled ? quickStartFlick.barRoom : 0
-              width: quickStartFlick.width - quickStartFlick.barRoom
+              x: quickStartColumn.LayoutMirroring.enabled ? quickStartBar.room : 0
+              width: quickStartFlick.width - quickStartBar.room
               spacing: Style.space(10)
 
               Label {

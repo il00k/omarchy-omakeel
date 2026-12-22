@@ -542,18 +542,30 @@ function listStep(view, key, searchFocused, quickStart) {
   return 0
 }
 
-// The Quick Start's scroll bar: its handle and track, as alphas of the popup
+// The board's scroll bars: their handle and track, as alphas of the popup
 // foreground. The handle clears 3:1 against the track on the stock themes.
 var SCROLL_HANDLE_ALPHA = 0.75
 var SCROLL_TRACK_ALPHA = 0.08
 
-// Where a key scrolls the Quick Start: a line for j, k and the arrows, a
-// page for Page Up and Page Down, never past either end. Other keys leave it.
-var QUICK_START_STEPS = { down: 1, j: 1, up: -1, k: -1 }
+// The pane a key scrolls, if any. The Quick Start, while open, takes every
+// scroll key. The MCP and Checks tabs have no list, so j, k and the arrows
+// scroll them. On the findings tab those move the list, so Page Up, Page Down
+// and Shift with an arrow scroll the finding's detail instead.
+var SCROLL_LINES = { down: 1, j: 1, up: -1, k: -1, shiftdown: 1, shiftup: -1 }
 
-function quickStartScroll(contentY, key, height, contentHeight, line) {
+function scrollPane(view, key, quickStart) {
+  var page = key === "pagedown" || key === "pageup"
+  if (!page && !SCROLL_LINES.hasOwnProperty(key)) return ""
+  if (quickStart === true) return "quickstart"
+  if (view !== "findings") return "other"
+  return page || key === "shiftdown" || key === "shiftup" ? "detail" : ""
+}
+
+// Where a key scrolls a pane: a line for j, k and the arrows, a page for
+// Page Up and Page Down, never past either end. Other keys leave it.
+function scrollTo(contentY, key, height, contentHeight, line) {
   var step = key === "pagedown" ? height : key === "pageup" ? -height
-    : QUICK_START_STEPS.hasOwnProperty(key) ? QUICK_START_STEPS[key] * line : 0
+    : SCROLL_LINES.hasOwnProperty(key) ? SCROLL_LINES[key] * line : 0
   return Math.max(0, Math.min(contentY + step, Math.max(0, contentHeight - height)))
 }
 
