@@ -327,6 +327,72 @@ class SnoozeCommandTests(CliTestCase):
         self.assertTrue(self.finding("firewall:ufw")["snoozed"])
 
 
+class DismissCommandTests(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.routes["ss -H"] = (0, fixture("ss.txt"), "")
+        self.machine.invoke("scan", now=NOW)
+
+    def test_a_dismissal_hides_a_warning_for_good_and_restore_brings_it_back(self):
+        code, out, _ = self.machine.invoke("dismiss", "firewall:ufw", now=NOW + 1)
+        self.assertEqual(code, 0)
+        self.assertIn("[dismissed] firewall:ufw", out)
+        self.assertIn("dismissed 1", out)
+        finding = self.finding("firewall:ufw")
+        self.assertEqual((finding["dismissed"], finding["snoozed"], finding["dismissedAt"]), (True, False, NOW + 1))
+        self.assertEqual(self.machine.document()["summary"]["dismissed"], 1)
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            record = json.load(handle)["snoozes"]["firewall:ufw"]
+        self.assertEqual((record["until"], record["days"]), (None, None))
+
+        # A year of scans later it is still dismissed.
+        self.machine.invoke("scan", now=NOW + 365 * 86400)
+        self.assertTrue(self.finding("firewall:ufw")["dismissed"])
+
+        code, out, _ = self.machine.invoke("unsnooze", "firewall:ufw", now=NOW + 365 * 86400 + 1)
+        self.assertEqual(code, 0)
+        self.assertIn("[warning] firewall:ufw", out)
+        self.assertFalse(self.finding("firewall:ufw")["dismissed"])
+        self.assertEqual(self.machine.document()["summary"]["dismissed"], 0)
+
+    def test_an_urgent_finding_is_refused_and_nothing_changes(self):
+        urgent = next(f for f in self.machine.document()["findings"] if f["level"] == "urgent")
+        self.assertEqual((urgent["canDismiss"], urgent["dismissBlock"]), (False, "urgent"))
+        before = self.machine.document()
+        code, _, err = self.machine.invoke("dismiss", urgent["id"], now=NOW + 1)
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("Urgent findings can't be dismissed for good", err)
+        self.assertEqual(self.machine.document(), before)
+        self.assertFalse(os.path.exists(self.machine.path("snoozes.json")))
+
+    def test_a_finding_that_does_not_exist_or_no_scan_yet_is_refused(self):
+        code, _, err = self.machine.invoke("dismiss", "pkg:nope")
+        self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+        self.assertIn("No finding named pkg:nope", err)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        code, _, err = Machine(scratch.name).invoke("dismiss", "firewall:ufw")
+        self.assertEqual(code, cli.EXIT_NO_SCAN)
+        self.assertIn("omakeel-scan scan", err)
+
+    def test_a_dismissed_package_comes_back_once_a_running_program_loads_it(self):
+        # Loading a package makes it urgent without changing its fingerprint.
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\n", "")
+        self.machine.invoke("scan", now=NOW + 1)
+        self.assertEqual(self.finding("pkg:openssl")["level"], "warning")
+        self.assertEqual(self.machine.invoke("dismiss", "pkg:openssl", now=NOW + 2)[0], 0)
+        pid_dir = os.path.join(self.machine.proc, "4242")
+        os.makedirs(pid_dir)
+        self.machine.write(os.path.join(pid_dir, "maps"), "7f00-7f10 r-xp 0 08:01 1 /usr/lib/libssl.so.3\n")
+        self.machine.invoke("scan", now=NOW + 3)
+        doc = self.machine.document()
+        self.assertEqual(self.finding("pkg:openssl", doc)["level"], "urgent")
+        self.assertFalse(self.finding("pkg:openssl", doc)["dismissed"])
+        self.assertIn({"id": "pkg:openssl", "reason": "urgent"}, doc["summary"]["woke"])
+
 OPENSSL_UNFIXED = json.dumps([{
     "name": "ASA-1", "packages": ["openssl"], "status": "Vulnerable", "type": "x",
     "severity": "High", "fixed": None, "issues": ["CVE-2026-0001"],

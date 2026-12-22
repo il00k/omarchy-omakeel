@@ -21,6 +21,16 @@ EXIT_UNKNOWN_FINDING = 2
 EXIT_NO_SCAN = 3
 EXIT_REFUSED = 4
 
+# The plain-words reason a finding cannot be dismissed for good, by snooze.dismiss_refusal.
+DISMISS_REFUSED = {
+    "secret": ("A key or password in a file can't be dismissed for good. Move it out of the file, "
+               "or snooze it for 7 or 30 days while you do."),
+    "drift": ("A changed AI agent setup can't be dismissed. If you trust the change, pin it: "
+              "omakeel-scan agents-pin"),
+    "urgent": "Urgent findings can't be dismissed for good. Fix it, or snooze it for 7 or 30 days.",
+}
+DISMISS = "dismiss"
+
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
 DEFAULT_SIZE_VALUES = {"default", "auto", "0"}
@@ -48,12 +58,13 @@ def _report(document):
     summary = document["summary"]
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(document["scannedAt"]))
     _say(f"OmaKeel, last scan {stamp}")
-    _say(f"  urgent {summary['urgent']}  warning {summary['warning']}  quiet {summary['quiet']}  snoozed {summary['snoozed']}")
+    _say(f"  urgent {summary['urgent']}  warning {summary['warning']}  quiet {summary['quiet']}  "
+         f"snoozed {summary['snoozed']}  dismissed {summary.get('dismissed', 0)}")
     if summary["drift"] is not None:
         drift = summary["drift"]
         _say(f"  since the previous scan: +{drift['newCount']} new, -{drift['resolvedCount']} resolved")
     for finding in document["findings"]:
-        marker = "snoozed" if finding["snoozed"] else finding["level"]
+        marker = "dismissed" if finding.get("dismissed") else "snoozed" if finding["snoozed"] else finding["level"]
         _say(f"  [{marker}] {finding['id']}")
 
 
@@ -94,8 +105,9 @@ def _pin(paths, sources):
     return lines
 
 
-def _change_snooze(paths, now, finding_id, days):
-    """Set a snooze (days is 7 or 30) or clear one (days is None), then refresh latest.json.
+def _change_snooze(paths, now, finding_id, mode):
+    """Set a snooze (mode 7 or 30), dismiss a finding (mode DISMISS) or clear either (mode None),
+    then refresh latest.json.
 
     Returns (document, exit_code, message). The document is None on failure.
     """
@@ -104,13 +116,18 @@ def _change_snooze(paths, now, finding_id, days):
         if document is None:
             return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
         finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
-        if finding is None and days is not None:
+        if finding is None and mode is not None:
             return None, EXIT_UNKNOWN_FINDING, f"No finding named {finding_id}."
         records = snooze.parse_store(state.read_json(paths.snoozes, {}))
-        if days is None:
+        if mode is None:
             records.pop(finding_id, None)
+        elif mode == DISMISS:
+            refusal = snooze.dismiss_refusal(finding)
+            if refusal is not None:
+                return None, EXIT_REFUSED, DISMISS_REFUSED[refusal].format(id=finding_id)
+            records[finding_id] = snooze.make_dismiss(finding, now)
         else:
-            records[finding_id] = snooze.make(finding, days, now)
+            records[finding_id] = snooze.make(finding, mode, now)
         refreshed, kept = model.refresh(document, records, now)
         state.write_json(paths.snoozes, snooze.dump_store(kept))
         state.write_json(paths.latest, _fit_board_size(refreshed))
@@ -224,8 +241,11 @@ def build_parser():
     snooze_cmd.add_argument("finding", help="finding id, such as pkg:openssl")
     snooze_cmd.add_argument("--days", type=int, choices=snooze.ALLOWED_DAYS, required=True)
 
-    unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed finding again")
+    unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed or dismissed finding again")
     unsnooze_cmd.add_argument("finding")
+
+    dismiss_cmd = commands.add_parser("dismiss", help="hide one expected finding until it changes")
+    dismiss_cmd.add_argument("finding", help="finding id, such as exposure:tcp:9000")
 
     config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
@@ -269,9 +289,9 @@ def main(argv=None, env=None, now=None, deps=None):
             _report(document)
         return EXIT_OK
 
-    if args.command in ("snooze", "unsnooze"):
-        days = args.days if args.command == "snooze" else None
-        document, code, message = _change_snooze(paths, now, args.finding, days)
+    if args.command in ("snooze", "unsnooze", "dismiss"):
+        mode = {"snooze": getattr(args, "days", None), "dismiss": DISMISS}.get(args.command)
+        document, code, message = _change_snooze(paths, now, args.finding, mode)
         if document is None:
             sys.stderr.write(message + "\n")
             return code

@@ -2257,5 +2257,47 @@ class ScanFactsTests(BoxTestCase):
         self.assertEqual(executed, [])
 
 
+class DismissGuardTests(BoxTestCase):
+    """A key in a file and a changed agent setup can be snoozed or pinned, never dismissed."""
+
+    def test_a_plaintext_key_cannot_be_dismissed_but_can_still_be_snoozed(self):
+        self.box.write(".claude/settings.json", f'{{"env": {{"ANTHROPIC_API_KEY": "{SECRET_ANT}"}}}}\n', PRIVATE)
+        self.box.invoke("scan")
+        finding = self.only("agent-plaintext-secret")
+        self.assertEqual((finding["canDismiss"], finding["dismissBlock"], finding["canPin"]), (False, "secret", False))
+        code, _, err = self.box.invoke("dismiss", finding["id"])
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("can't be dismissed for good", err)
+        self.assertNotIn(SECRET_ANT, err)
+        self.assertFalse(self.only("agent-plaintext-secret")["dismissed"])
+        self.assertEqual(self.box.invoke("snooze", finding["id"], "--days", "30")[0], 0)
+        self.assertTrue(self.only("agent-plaintext-secret")["snoozed"])
+
+    def test_a_dismissal_written_into_snoozes_json_by_hand_wakes_on_the_next_scan(self):
+        self.box.write(".claude/settings.json", f'{{"env": {{"ANTHROPIC_API_KEY": "{SECRET_ANT}"}}}}\n', PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        finding = self.only("agent-plaintext-secret")
+        record = {"until": None, "days": None, "created": NOW, "fingerprint": finding["fingerprint"],
+                  "severity": finding["severity"], "fixed": finding["fixed"]}
+        state.write_json(os.path.join(self.box.state, "omakeel", "snoozes.json"),
+                         {"version": 1, "snoozes": {finding["id"]: record}})
+        self.box.invoke("scan", now=NOW + 60)
+        document = self.box.document()
+        self.assertFalse(self.only("agent-plaintext-secret", document)["dismissed"])
+        self.assertEqual(document["summary"]["woke"], [{"id": finding["id"], "reason": "cannot-dismiss"}])
+
+    def test_a_drift_cannot_be_dismissed_and_the_refusal_names_the_pin(self):
+        self.box.write(".agents/skills/demo/SKILL.md", "Plain skill.\n", PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".agents/skills/demo/SKILL.md", "Changed skill.\n", PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        finding = self.only("agent-skill-drift")
+        self.assertEqual((finding["canDismiss"], finding["dismissBlock"], finding["canPin"]), (False, "drift", True))
+        code, _, err = self.box.invoke("dismiss", finding["id"], now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("agents-pin", err)
+        self.assertFalse(self.only("agent-skill-drift")["dismissed"])
+
+
 if __name__ == "__main__":
     unittest.main()
