@@ -1787,7 +1787,7 @@ def _gained_proof(gained):
     if len(lines) <= GAINED_PROOF_LINES + 1:
         return lines
     rest = len(lines) - GAINED_PROOF_LINES
-    return lines[:GAINED_PROOF_LINES] + [f"and {rest} more new settings in this file; agents-pin accepts all of them"]
+    return lines[:GAINED_PROOF_LINES] + [f"and {rest} more new settings in this file; Pin this change accepts all of them"]
 
 
 def _drafts(scan_facts):
@@ -1809,8 +1809,8 @@ def _drafts(scan_facts):
             # Outside params, so it is not in the finding's fingerprint: a snooze
             # compares it as a set, and only a setting it never covered wakes it.
             "gained": sorted(gained),
-            "fixText": "Check the new settings listed above. If you added them, press Pin this change, "
-                       "or run omakeel-scan agents-pin, to accept them. Otherwise remove them.",
+            "fixText": "Check the new settings listed above. If you added them, press Pin this change "
+                       "to accept them. Otherwise remove them. Help shows the terminal command.",
             "severity": "Medium", "owasp": list(owasp), "docs": list(docs),
         }, _gained_proof(gained)])
     for issue in scan_facts["issues"]:
@@ -1835,7 +1835,7 @@ def _drafts(scan_facts):
             # Outside params, so it is not in the fingerprint: a pin from the board
             # accepts only this exact content, not one sharing the short hash shown.
             "pinHash": server["hash"],
-            "fixText": "If you made this change, press Pin this change, or run omakeel-scan agents-pin, to accept it. Otherwise restore the previous command.",
+            "fixText": "If you made this change, press Pin this change to accept it. Otherwise restore the previous command. Help shows the terminal command.",
             "severity": "Medium", "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
         }, [
             f"{server['name']}: its command or settings differ from the version you accepted",
@@ -1854,7 +1854,7 @@ def _drafts(scan_facts):
                 "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
             },
             "pinHash": skill["hash"],
-            "fixText": "If you made this change, press Pin this change, or run omakeel-scan agents-pin, to accept it. Otherwise restore the previous file.",
+            "fixText": "If you made this change, press Pin this change to accept it. Otherwise restore the previous file. Help shows the terminal command.",
             "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
         }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
     return out

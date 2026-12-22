@@ -174,9 +174,9 @@ A dismissed finding comes back by itself, with a note on the board, when:
 - a fix becomes available, or its severity changes,
 - it becomes urgent, for example when a running program starts to use a package.
 
-To bring it back yourself, select it under **Dismissed** and press **Restore**.
+To bring it back yourself, select it under **Dismissed** and press **Restore finding**.
 
-Some findings cannot be dismissed for good. The board says why in place of the button:
+Some findings cannot be dismissed for good. For a key or password in a file and for an urgent finding, the board says why in place of the button. A drift shows **Pin this change** instead:
 
 - **A key or password in a file** (`agent-plaintext-secret`, `agent-credential-perms`): move it out of the file. You can acknowledge it for 7 or 30 days while you do.
 - **An urgent finding**: fix it, or acknowledge it for 7 or 30 days.
@@ -292,7 +292,7 @@ A button appears only when it applies to the selected finding. The copy buttons 
 | **Un-snooze** | Below the cards | Replaces the two **Acknowledge** buttons on a snoozed finding, and ends the snooze |
 | **Pin this change** | Below the cards | On AI agent drift only. Accepts this one change and rescans. See [Pin a change you trust](#pin-a-change-you-trust) |
 | **Dismiss as expected** | Below the cards | Hides the finding until it changes. Not offered for a key or password in a file, for drift, or for urgent findings. See [Dismiss a finding you expect](#dismiss-a-finding-you-expect) |
-| **Restore** | Below the cards | Replaces the other buttons on a dismissed finding, and shows it again |
+| **Restore finding** | Below the cards | Replaces the other buttons on a dismissed finding, and shows it again |
 
 Under these buttons, the board says what the last pin, dismissal, or restore did, in words: for example "Pinning…", "Dismissed as expected.", "Restored.", or "Could not pin:" followed by the reason.
 

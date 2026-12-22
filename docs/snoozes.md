@@ -39,7 +39,7 @@ On the review board, with the finding selected, press **Dismiss as expected**. T
 
 A dismissal has no end date. It ends by itself, and the finding returns to its level, by the same rules as a snooze (see [When a snooze ends early](#when-a-snooze-ends-early)), and also when the finding becomes urgent.
 
-To end it yourself, select the finding under **Dismissed** and press **Restore**. From a terminal:
+To end it yourself, select the finding under **Dismissed** and press **Restore finding**. From a terminal:
 
 ```bash
 omakeel-scan dismiss exposure:tcp:9000    # dismiss as expected

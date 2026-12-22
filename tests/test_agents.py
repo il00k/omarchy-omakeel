@@ -1878,7 +1878,7 @@ class ConfigDriftTests(BoxTestCase):
         proof = found[0]["evidence"]["proof"].split("\n")
         self.assertEqual(len(found[0]["gained"]), 8)
         self.assertEqual(len(proof), 6)
-        self.assertEqual(proof[-1], "and 3 more new settings in this file; agents-pin accepts all of them")
+        self.assertEqual(proof[-1], "and 3 more new settings in this file; Pin this change accepts all of them")
 
     def test_a_config_drift_survives_the_agent_findings_cap(self):
         secrets = "\n".join(f'"k{i}_api_key": "{SECRET_PW}{i}",' for i in range(5))

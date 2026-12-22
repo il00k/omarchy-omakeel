@@ -631,7 +631,7 @@ ShellRoot {
 
   function cardState() {
     return { pin: detailButton("Pin this change") !== null, dismiss: detailButton("Dismiss as expected") !== null,
-      acknowledge: detailButton("Acknowledge 7d") !== null, restore: detailButton("Restore") !== null,
+      acknowledge: detailButton("Acknowledge 7d") !== null, restore: detailButton("Restore finding") !== null,
       pinHint: detailShows("Trusts this change as it is now"), dismissHint: detailShows("Hides it until something about it changes"),
       secretNote: detailShows("A key or password in a file can't be dismissed for good"),
       dismissedNote: detailShows("Dismissed as expected on"), status: board.item.actionStatus }
@@ -667,7 +667,7 @@ ShellRoot {
         p.afterDismiss = cardState()
         p.afterDismissCount = board.item.summary.dismissed
         p.selectedAfterDismiss = board.item.selected.id
-        detailButton("Restore").clicked()
+        detailButton("Restore finding").clicked()
       },
       waitUntil(function() { return settled() && board.item.selected && board.item.selected.dismissed !== true }),
       function() { p.afterRestore = cardState(); p.afterRestoreCount = board.item.summary.dismissed; pick("agent-mcp-drift-1") },
