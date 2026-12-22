@@ -18,8 +18,12 @@ const assert = require("node:assert/strict")
 const fs = require("fs")
 const path = require("path")
 
+const { loadModel } = require("./load-model")
+
 const THEMES_DIR = "/usr/share/omarchy/themes"
 const MIN_RATIO = 4.5
+// WCAG 1.4.11: a control a user has to see, such as a scroll bar handle.
+const MIN_UI_RATIO = 3
 
 // Fixture values, one object per stock palette. Hex is lowercase, as the
 // drift check compares lowercase values.
@@ -148,6 +152,24 @@ for (const [name, fixture] of Object.entries(PALETTES)) {
     assert.deepEqual(failing, [], `${name} failing pairs:\n  ${failing.join("\n  ")}`)
   })
 }
+
+test("the Quick Start scroll bar handle clears 3:1 at rest and highlighted, on its track and the popup, on every stock palette", () => {
+  const M = loadModel()
+  for (const alpha of [M.SCROLL_TRACK_ALPHA, M.SCROLL_HANDLE_ALPHA]) assert.ok(alpha > 0 && alpha <= 1, String(alpha))
+  const failing = []
+  for (const [name, p] of Object.entries(PALETTES)) {
+    const track = over(p.foreground, p.background, M.SCROLL_TRACK_ALPHA)
+    // At rest, and highlighted in the full foreground under the pointer or in a drag.
+    const handles = { rest: over(p.foreground, track, M.SCROLL_HANDLE_ALPHA), highlighted: p.foreground }
+    for (const [state, handle] of Object.entries(handles)) {
+      for (const [where, behind] of [["track", track], ["popup", p.background]]) {
+        const ratio = contrast(handle, behind)
+        if (ratio < MIN_UI_RATIO) failing.push(`${name}: ${state} handle on ${where} is ${ratio.toFixed(2)}:1`)
+      }
+    }
+  }
+  assert.deepEqual(failing, [])
+})
 
 test("the fixture palettes match the stock colors.toml files they name", (t) => {
   if (!fs.existsSync(THEMES_DIR)) {

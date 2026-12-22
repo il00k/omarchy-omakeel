@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -49,6 +50,9 @@ Item {
   property var rows: []
   // findings | mcp | checks: the tab the left and right panes show.
   property string view: "findings"
+  // The Quick Start covers the board under the header while open. The tab
+  // under it stays as it was, so closing it returns to the same place.
+  property bool quickStart: false
   property string promptTarget: Model.TARGETS[0].id
   // Send to agent, as the Model.sendReduce state machine. The finding is
   // captured at the click, so a reply never lands on another card, and the
@@ -205,6 +209,7 @@ Item {
     root.filter = "all"
     root.query = ""
     root.view = "findings"
+    root.quickStart = false
     root.sendEvent({ type: "reset" })
     searchField.text = ""
     root.selectedIndex = 0
@@ -271,6 +276,8 @@ Item {
     if (key === Qt.Key_K) return "k"
     if (key === Qt.Key_Down) return "down"
     if (key === Qt.Key_Up) return "up"
+    if (key === Qt.Key_PageDown) return "pagedown"
+    if (key === Qt.Key_PageUp) return "pageup"
     return ""
   }
 
@@ -406,6 +413,17 @@ Item {
     root.copiedKey = key
     copiedTimer.restart()
     Quickshell.execDetached(["wl-copy", "--", text])
+  }
+
+  // The keys go back to the board, so j and k never type into the search box
+  // hidden under the Quick Start, and Escape reaches the Quick Start first.
+  function toggleQuickStart() {
+    root.quickStart = !root.quickStart
+    keyCatcher.forceActiveFocus()
+  }
+
+  function openHelp() {
+    Qt.openUrlExternally(Model.HELP_URL)
   }
 
   function openCve(url) {
@@ -849,13 +867,20 @@ Item {
         Keys.onPressed: function(event) {
           // List keys move the findings list only, so the MCP and Checks tabs
           // keep their own scrolling and the search box keeps j and k.
-          var step = Model.listStep(root.view, root.keyName(event.key), searchField.activeFocus)
+          var key = root.keyName(event.key)
+          var step = Model.listStep(root.view, key, searchField.activeFocus, root.quickStart)
           if (event.key === Qt.Key_Escape) {
-            root.close()
+            // Escape closes the Quick Start first, so it never closes the board under it.
+            if (root.quickStart) root.toggleQuickStart()
+            else root.close()
             event.accepted = true
           } else if (event.key === Qt.Key_F11) {
             // F11 expands or restores the board, as in most desktop apps.
             root.toggleExpanded()
+            event.accepted = true
+          } else if (root.quickStart && key !== "") {
+            quickStartFlick.contentY = Model.quickStartScroll(quickStartFlick.contentY, key,
+              quickStartFlick.height, quickStartFlick.contentHeight, root.findingRowHeight)
             event.accepted = true
           } else if (step !== 0) {
             root.selectDelta(step)
@@ -874,6 +899,7 @@ Item {
 
           // Header: title, scan time, and the count tiles
           Row {
+            id: boardHeader
             width: parent.width
             spacing: Style.space(10)
 
@@ -903,6 +929,17 @@ Item {
               id: headerButtons
               spacing: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
+
+              Button {
+                id: quickStartButton
+                text: strings.t("board.quickstart")
+                tooltipText: strings.t("board.quickstart.tip")
+                bordered: true
+                selected: root.quickStart
+                anchors.verticalCenter: parent.verticalCenter
+                Accessible.name: strings.t("board.quickstart.name")
+                onClicked: root.toggleQuickStart()
+              }
 
               Button {
                 id: expandButton
@@ -1012,6 +1049,7 @@ Item {
           }
 
           Row {
+            enabled: !root.quickStart
             width: parent.width
             spacing: Style.space(8)
 
@@ -1068,6 +1106,7 @@ Item {
           // finding, and scroll past that.
           Flickable {
             id: notices
+            enabled: !root.quickStart
             readonly property real tabRoom: root.view === "findings" ? findingList.y + root.findingRowHeight : Style.space(160)
             readonly property real room: boardColumn.height - notices.y - tabsRule.height - viewTabs.height
               - boardColumn.spacing * 3 - notices.tabRoom
@@ -1139,6 +1178,7 @@ Item {
           // document has some), and the Checks switches.
           Row {
             id: viewTabs
+            enabled: !root.quickStart
             width: parent.width
             spacing: Style.space(6)
 
@@ -1163,8 +1203,11 @@ Item {
             }
           }
 
-          // Master-detail
+          // Master-detail. This and every other control under the header is
+          // disabled while the Quick Start covers it, so neither Tab nor the
+          // pointer can reach the search box, the list or a button behind it.
           Row {
+            enabled: !root.quickStart
             width: parent.width
             height: parent.height - y
             spacing: Style.space(12)
@@ -1749,6 +1792,7 @@ Item {
           // run the scanner's config command exactly as the header buttons do.
           Flickable {
             id: otherFlick
+            enabled: !root.quickStart
             visible: root.view !== "findings"
             width: parent.width
             height: parent.height - y
@@ -1898,6 +1942,142 @@ Item {
                     Caption {
                       width: parent.width
                       text: strings.t("board.prereq.never")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // The Quick Start: a short tour of the board under the header, with a
+        // link to the full Help. It is drawn over the tabs rather than in
+        // place of them, so the header, the grip and the board's size stay as
+        // they are, and nothing under it takes a click, a hover or the wheel.
+        Rectangle {
+          id: quickStartPane
+          // The card can sit at a fractional position, where a covered
+          // button's border, flush with the pane's edge, would show through as
+          // an antialiased line. The pane reaches this far past what it covers.
+          readonly property real overlap: Style.space(2)
+          visible: root.quickStart
+          x: boardColumn.x - quickStartPane.overlap
+          y: boardColumn.y + boardHeader.height + boardColumn.spacing
+          width: boardColumn.width + quickStartPane.overlap * 2
+          height: Math.max(0, boardColumn.height - boardHeader.height - boardColumn.spacing) + quickStartPane.overlap
+          color: root.background
+
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+            onWheel: function(wheel) { wheel.accepted = true }
+          }
+
+          Flickable {
+            id: quickStartFlick
+            readonly property bool overflows: contentHeight > height
+            // The scroll bar and a gutter beside it, so the text never runs
+            // under the bar or up to the card's edge while it shows.
+            readonly property real barRoom: overflows ? quickStartBar.width + Style.space(12) : 0
+            anchors.fill: parent
+            anchors.leftMargin: quickStartPane.overlap
+            anchors.rightMargin: quickStartPane.overlap
+            anchors.bottomMargin: quickStartPane.overlap
+            clip: true
+            contentWidth: width
+            contentHeight: quickStartColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+            interactive: overflows
+            onVisibleChanged: if (visible) contentY = 0
+
+            // Always on while there is more below, so a short board shows at a
+            // glance that the Quick Start scrolls, and the bar can be dragged.
+            // The bar keeps one width, so the text never moves; the handle
+            // inside it widens and brightens under the pointer and in a drag.
+            Controls.ScrollBar.vertical: Controls.ScrollBar {
+              id: quickStartBar
+              readonly property bool hot: quickStartBar.pressed || quickStartBar.hovered
+              policy: quickStartFlick.overflows ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+              padding: 0
+              hoverEnabled: true
+              contentItem: Item {
+                implicitWidth: Style.space(10)
+
+                Rectangle {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: quickStartBar.hot ? parent.width : Style.space(6)
+                  height: parent.height
+                  radius: width / 2
+                  color: quickStartBar.hot ? root.foreground : root.tinted(root.foreground, Model.SCROLL_HANDLE_ALPHA)
+                  Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                }
+              }
+              background: Item {
+                Rectangle {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: Style.space(6)
+                  height: parent.height
+                  radius: width / 2
+                  color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)
+                }
+              }
+            }
+
+            // Omarchy's wheel handler: steady steps for a mouse wheel and the
+            // touchpad's own distance for two-finger scrolling.
+            WheelScroll { flickable: quickStartFlick }
+
+            Column {
+              id: quickStartColumn
+              // The scroll bar sits on the right, or the left in a right-to-left language.
+              x: quickStartColumn.LayoutMirroring.enabled ? quickStartFlick.barRoom : 0
+              width: quickStartFlick.width - quickStartFlick.barRoom
+              spacing: Style.space(10)
+
+              Label {
+                width: parent.width
+                text: strings.t("quickstart.title")
+                font.pixelSize: Style.font.subtitle
+                font.bold: true
+              }
+              Caption {
+                width: parent.width
+                text: strings.t("quickstart.intro")
+              }
+              Row {
+                spacing: Style.space(8)
+
+                Button {
+                  id: helpButton
+                  text: strings.t("quickstart.help")
+                  tooltipText: strings.t("quickstart.help.tip")
+                  bordered: true
+                  Accessible.name: text
+                  onClicked: root.openHelp()
+                }
+                Button {
+                  text: strings.t("quickstart.close")
+                  bordered: true
+                  Accessible.name: text
+                  onClicked: root.toggleQuickStart()
+                }
+              }
+
+              Repeater {
+                model: Model.QUICK_START
+                delegate: Card {
+                  id: quickStartCard
+                  required property var modelData
+                  heading: strings.t(quickStartCard.modelData.heading)
+
+                  Repeater {
+                    model: quickStartCard.modelData.lines
+                    delegate: Label {
+                      required property var modelData
+                      width: parent.width
+                      text: strings.t(modelData)
                     }
                   }
                 }

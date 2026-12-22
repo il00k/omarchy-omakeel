@@ -57,6 +57,8 @@ function withBoard(document, use) {
           OMARCHY_PATH: path.dirname(SHELL),
           OMAKEEL_PLUGIN: at("plugin"),
           OMAKEEL_SCENARIO: scenario,
+          // Set OMAKEEL_GRAB to a folder to keep PNGs of the Quick Start scenarios.
+          ...(process.env.OMAKEEL_GRAB ? { OMAKEEL_GRAB: process.env.OMAKEEL_GRAB } : {}),
           PYTHONDONTWRITEBYTECODE: "1",
           QT_QPA_PLATFORM: "offscreen",
           QT_QUICK_BACKEND: "software",
@@ -124,4 +126,82 @@ test("a scan that fails is shown even when the notices were scrolled down", { sk
   document.config = { ...document.config, board_width: 1, board_height: 1 }
   withBoard(document, ({ play }) =>
     assert.deepEqual(play("failed-scan"), { scrolledAway: true, messageInView: true }))
+})
+
+test("? opens the Quick Start over the board, Escape closes it before the board, and the size stays", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const quick = play("quick-start")
+    assert.equal(quick.opened, true, "clicking ? opens the Quick Start")
+    assert.equal(quick.helpShown, true, "the Help button is shown")
+    assert.equal(quick.cards, 4, "every topic card is shown")
+    assert.equal(quick.paneInCard, true, "the Quick Start stays inside the card")
+    assert.equal(quick.scrolls, true, "the default board scrolls the Quick Start rather than cutting it off")
+    assert.deepEqual(quick.boardAfterKeys, quick.board, "Tab and j never reach the search box or the list under the Quick Start")
+    assert.equal(quick.board.searchFocused, false)
+    assert.equal(quick.coveredHovered, false, "the pointer over the Quick Start does not hover Rescan under it")
+    assert.ok(quick.lineY > 0, "Down scrolls the Quick Start")
+    assert.ok(quick.pageY > quick.lineY, "Page Down scrolls it further")
+    assert.ok(quick.maxY > 0)
+    assert.equal(quick.endY, quick.maxY, "scrolling stops at the end")
+    assert.equal(quick.topY, 0, "Page Up and k scroll back to the top and stop there")
+    assert.deepEqual(quick.boardAfterScroll, quick.board, "scrolling the Quick Start leaves the list under it alone")
+    assert.equal(quick.closedByEscape, true, "the first Escape closes the Quick Start")
+    assert.equal(quick.boardStillOpen, true, "the first Escape leaves the board open")
+    assert.equal(quick.unloaded, true, "the second Escape closes the board")
+    assert.deepEqual(quick.during, quick.before, "opening the Quick Start does not resize the board")
+    assert.deepEqual(quick.after, quick.before, "closing it does not resize the board")
+    assert.equal(config(), null, "the Quick Start saves nothing")
+  })
+})
+
+// The short board a 1366x768 laptop leaves for the Quick Start.
+function shortBoard() {
+  const document = lastScan()
+  document.config = { ...document.config, board_width: 1000, board_height: 460 }
+  return document
+}
+
+// The scroll bar keeps a gutter of at least this many pixels from the text.
+const GUTTER = 8
+
+test("on a short laptop board the Quick Start scrolls with the wheel and a scroll bar, and the board under it stays shut", { skip }, () => {
+  withBoard(shortBoard(), ({ play }) => {
+    const quick = play("quick-start-small")
+    assert.equal(quick.card.height, 460)
+    assert.ok(quick.contentHeight > quick.height, `the Quick Start overflows: ${quick.contentHeight} in ${quick.height}`)
+    const { rest, hover, dragging, left, afterWheel, afterKeys } = quick
+    assert.equal(rest.shown, true, "a scroll bar shows while it overflows")
+    assert.ok(rest.barLeft - rest.textRight >= GUTTER, `a gutter keeps the bar off the text: ${JSON.stringify(rest)}`)
+    assert.ok(rest.barRight <= rest.width && rest.textLeft >= 0)
+    for (const side of ["left", "right", "bottom"]) assert.ok(quick.cover[side] >= 1, `the Quick Start covers the board's ${side} edge: ${JSON.stringify(quick.cover)}`)
+    assert.ok(hover.handleWidth > rest.handleWidth, "the handle widens under the pointer")
+    assert.notEqual(hover.handleColor, rest.handleColor, "the handle brightens under the pointer")
+    assert.ok(dragging.handleWidth > rest.handleWidth, "the handle stays wide in a drag")
+    assert.notEqual(dragging.handleColor, rest.handleColor, "the handle stays bright in a drag")
+    assert.equal(left.handleColor, rest.handleColor, "the highlight goes once the pointer leaves")
+    assert.deepEqual([hover.barLeft, hover.textRight], [rest.barLeft, rest.textRight], "the highlight moves neither the bar nor the text")
+    assert.ok(quick.wheelDownY > 0, "a wheel notch down scrolls the Quick Start")
+    assert.equal(quick.wheelUpY, 0, "a wheel notch up scrolls it back to where it was")
+    for (const [how, state] of [["the wheel", afterWheel], ["the keys", afterKeys]]) {
+      assert.ok(state.position > 0, `the handle moves with ${how}`)
+      assert.ok(Math.abs(state.position - state.shownShare) < 0.001, `the handle tracks ${how}: ${state.position} for ${state.shownShare}`)
+    }
+    assert.ok(quick.dragY > 0, "dragging the scroll bar scrolls it")
+    assert.equal(quick.coveredHovered, false, "the pointer does not hover Rescan under it")
+    assert.equal(quick.scanStarted, false, "a click over Rescan does not start a scan")
+    assert.deepEqual(quick.boardAfter, quick.board, "Tab and j do not reach the search box or the list")
+    assert.equal(quick.listYAfter, quick.listY, "the wheel does not scroll the findings list under it")
+    assert.deepEqual(quick.cardAfter, quick.card, "nothing resizes the board")
+  })
+})
+
+test("in a right-to-left layout the Quick Start's scroll bar and gutter move to the left", { skip }, () => {
+  withBoard(shortBoard(), ({ play }) => {
+    const { mirrored, rest, cover } = play("quick-start-rtl")
+    assert.equal(mirrored, true)
+    assert.equal(rest.shown, true)
+    assert.ok(rest.textLeft - rest.barRight >= GUTTER, `a gutter keeps the bar off the text: ${JSON.stringify(rest)}`)
+    assert.ok(rest.barLeft >= 0 && rest.textRight <= rest.width)
+    for (const side of ["left", "right", "bottom"]) assert.ok(cover[side] >= 1, `the Quick Start covers the board's ${side} edge: ${JSON.stringify(cover)}`)
+  })
 })

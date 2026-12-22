@@ -35,6 +35,6 @@ test("j, k and the arrows move the list only on the findings tab, and j and k ty
 test("the board moves the list only by the step listStep returns", () => {
   const panel = read("Panel.qml")
   assert.doesNotMatch(panel, /selectDelta\(-?1\)/, "a fixed step bypasses listStep")
-  assert.match(panel, /var step = Model\.listStep\(root\.view, root\.keyName\(event\.key\), searchField\.activeFocus\)/)
+  assert.match(panel, /var key = root\.keyName\(event\.key\)\s+var step = Model\.listStep\(root\.view, key, searchField\.activeFocus, root\.quickStart\)/)
   assert.match(panel, /else if \(step !== 0\) \{\s+root\.selectDelta\(step\)/)
 })
