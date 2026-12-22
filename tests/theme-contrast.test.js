@@ -153,16 +153,19 @@ for (const [name, fixture] of Object.entries(PALETTES)) {
   })
 }
 
-test("the Quick Start scroll bar handle clears 3:1 against its track and the popup on every stock palette", () => {
+test("the Quick Start scroll bar handle clears 3:1 at rest and highlighted, on its track and the popup, on every stock palette", () => {
   const M = loadModel()
   for (const alpha of [M.SCROLL_TRACK_ALPHA, M.SCROLL_HANDLE_ALPHA]) assert.ok(alpha > 0 && alpha <= 1, String(alpha))
   const failing = []
   for (const [name, p] of Object.entries(PALETTES)) {
     const track = over(p.foreground, p.background, M.SCROLL_TRACK_ALPHA)
-    const handle = over(p.foreground, track, M.SCROLL_HANDLE_ALPHA)
-    for (const [where, behind] of [["track", track], ["popup", p.background]]) {
-      const ratio = contrast(handle, behind)
-      if (ratio < MIN_UI_RATIO) failing.push(`${name}: handle on ${where} is ${ratio.toFixed(2)}:1`)
+    // At rest, and highlighted in the full foreground under the pointer or in a drag.
+    const handles = { rest: over(p.foreground, track, M.SCROLL_HANDLE_ALPHA), highlighted: p.foreground }
+    for (const [state, handle] of Object.entries(handles)) {
+      for (const [where, behind] of [["track", track], ["popup", p.background]]) {
+        const ratio = contrast(handle, behind)
+        if (ratio < MIN_UI_RATIO) failing.push(`${name}: ${state} handle on ${where} is ${ratio.toFixed(2)}:1`)
+      }
     }
   }
   assert.deepEqual(failing, [])

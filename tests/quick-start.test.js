@@ -158,7 +158,7 @@ test("the pane draws only on surfaces theme-contrast.test.js measures", () => {
   const colors = paneSource().match(/\bcolor: [^\n]*/g) || []
   assert.deepEqual(colors, [
     "color: root.background",
-    "color: root.tinted(root.foreground, quickStartBar.pressed || quickStartBar.hovered ? 0.95 : Model.SCROLL_HANDLE_ALPHA)",
+    "color: quickStartBar.hot ? root.foreground : root.tinted(root.foreground, Model.SCROLL_HANDLE_ALPHA)",
     "color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)",
   ])
   assert.doesNotMatch(paneSource(), /Commons\.Color|#[0-9a-fA-F]{6}|Qt\.rgba/)

@@ -1956,11 +1956,15 @@ Item {
         // they are, and nothing under it takes a click, a hover or the wheel.
         Rectangle {
           id: quickStartPane
+          // The card can sit at a fractional position, where a covered
+          // button's border, flush with the pane's edge, would show through as
+          // an antialiased line. The pane reaches this far past what it covers.
+          readonly property real overlap: Style.space(2)
           visible: root.quickStart
-          x: boardColumn.x
+          x: boardColumn.x - quickStartPane.overlap
           y: boardColumn.y + boardHeader.height + boardColumn.spacing
-          width: boardColumn.width
-          height: Math.max(0, boardColumn.height - boardHeader.height - boardColumn.spacing)
+          width: boardColumn.width + quickStartPane.overlap * 2
+          height: Math.max(0, boardColumn.height - boardHeader.height - boardColumn.spacing) + quickStartPane.overlap
           color: root.background
 
           MouseArea {
@@ -1973,9 +1977,13 @@ Item {
           Flickable {
             id: quickStartFlick
             readonly property bool overflows: contentHeight > height
-            // Room the scroll bar takes beside the text while it shows.
-            readonly property real barRoom: overflows ? quickStartBar.width + Style.space(8) : 0
+            // The scroll bar and a gutter beside it, so the text never runs
+            // under the bar or up to the card's edge while it shows.
+            readonly property real barRoom: overflows ? quickStartBar.width + Style.space(12) : 0
             anchors.fill: parent
+            anchors.leftMargin: quickStartPane.overlap
+            anchors.rightMargin: quickStartPane.overlap
+            anchors.bottomMargin: quickStartPane.overlap
             clip: true
             contentWidth: width
             contentHeight: quickStartColumn.implicitHeight
@@ -1986,17 +1994,34 @@ Item {
 
             // Always on while there is more below, so a short board shows at a
             // glance that the Quick Start scrolls, and the bar can be dragged.
+            // The bar keeps one width, so the text never moves; the handle
+            // inside it widens and brightens under the pointer and in a drag.
             Controls.ScrollBar.vertical: Controls.ScrollBar {
               id: quickStartBar
+              readonly property bool hot: quickStartBar.pressed || quickStartBar.hovered
               policy: quickStartFlick.overflows ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
-              contentItem: Rectangle {
-                implicitWidth: Style.space(6)
-                radius: width / 2
-                color: root.tinted(root.foreground, quickStartBar.pressed || quickStartBar.hovered ? 0.95 : Model.SCROLL_HANDLE_ALPHA)
+              padding: 0
+              hoverEnabled: true
+              contentItem: Item {
+                implicitWidth: Style.space(10)
+
+                Rectangle {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: quickStartBar.hot ? parent.width : Style.space(6)
+                  height: parent.height
+                  radius: width / 2
+                  color: quickStartBar.hot ? root.foreground : root.tinted(root.foreground, Model.SCROLL_HANDLE_ALPHA)
+                  Behavior on width { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+                }
               }
-              background: Rectangle {
-                radius: width / 2
-                color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)
+              background: Item {
+                Rectangle {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: Style.space(6)
+                  height: parent.height
+                  radius: width / 2
+                  color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)
+                }
               }
             }
 
