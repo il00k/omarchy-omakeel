@@ -1,0 +1,137 @@
+import QtQuick
+import QtTest
+import Quickshell
+
+// Opens the real Panel.qml, plays the scenario named in OMAKEEL_SCENARIO, and
+// prints one RESULT line. Closing the board unloads it, as Omarchy does.
+//   failed-scan    scroll the notices down, then rescan with a scanner that fails
+//   show           print how the board opened
+//   drag-close     drag the grip and close with the button still down
+//   expand-close   press Expand and close at once
+//   drag-expanded  drag the expanded board and let go, then close
+ShellRoot {
+  id: harness
+  readonly property string scenario: Quickshell.env("OMAKEEL_SCENARIO")
+  property var notices: null
+  property var stage: scenario === "failed-scan" ? waitForNotices : waitForCard
+
+  function find(item, test) {
+    if (test(item)) return item
+    for (var i = 0; i < item.children.length; i++) {
+      var hit = find(item.children[i], test)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  function textItem(part) {
+    for (var i = 0; i < board.item.data.length; i++) {
+      var content = board.item.data[i].contentItem
+      var hit = content ? find(content, function(o) { return typeof o.text === "string" && o.text.indexOf(part) >= 0 }) : null
+      if (hit) return hit
+    }
+    return null
+  }
+
+  // The Flickable around an item: the nearest parent that scrolls.
+  function scroller(item) {
+    while (item && item.contentY === undefined) item = item.parent
+    return item
+  }
+
+  function inView(item) {
+    var top = item.mapToItem(harness.notices, 0, 0).y
+    return item.visible && top >= 0 && top < harness.notices.height
+  }
+
+  function report(result) {
+    console.log("RESULT " + JSON.stringify(result))
+    Qt.quit()
+  }
+
+  function waitForNotices() {
+    var first = textItem("pkg:first")
+    var last = textItem("pkg:last")
+    if (!first || !last || first.height === 0) return
+    harness.notices = scroller(first)
+    if (harness.notices.contentHeight <= harness.notices.height) return
+    harness.notices.contentY = harness.notices.contentHeight - harness.notices.height
+    harness.scrolledAway = !inView(first)
+    board.item.rescan()
+    harness.stage = waitForFailure
+  }
+
+  property bool scrolledAway: false
+
+  function waitForFailure() {
+    var message = textItem("the test scan failed")
+    if (board.item.busy || !message || message.height === 0) return
+    // One more turn, so the board has also read latest.json again.
+    if (!harness.settled) { harness.settled = true; return }
+    report({ scrolledAway: harness.scrolledAway, messageInView: inView(message) })
+  }
+
+  property bool settled: false
+
+  function content() {
+    for (var i = 0; i < board.item.data.length; i++)
+      if (board.item.data[i].contentItem) return board.item.data[i].contentItem
+    return null
+  }
+
+  function shown() {
+    return { expanded: board.item.expanded, width: board.item.cardWidth, height: board.item.cardHeight,
+      compactWidth: board.item.compactWidth }
+  }
+
+  function drag(dx, dy) {
+    var grip = find(content(), function(o) { return o.startWidth !== undefined })
+    mouse.mousePress(grip, 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
+    var from = grip.mapToItem(content(), 8, 8)
+    for (var i = 1; i <= 4; i++) {
+      var to = grip.mapFromItem(content(), from.x + dx * i / 4, from.y + dy * i / 4)
+      mouse.mouseMove(grip, to.x, to.y, 0, Qt.LeftButton, Qt.NoModifier)
+    }
+    return grip
+  }
+
+  function waitForCard() {
+    if (board.item.load !== "ok" || !board.item.sizeReady) return
+    if (harness.scenario === "drag-close") drag(-60, -30)
+    if (harness.scenario === "expand-close") board.item.toggleExpanded()
+    if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
+    var result = shown()
+    if (harness.scenario !== "show") board.item.close()
+    result.unloaded = board.item === null
+    report(result)
+  }
+
+  TestEvent { id: mouse }
+  QtObject { id: omarchy; function hide(id) { board.active = false } }
+
+  Loader {
+    id: board
+    source: "file://" + Quickshell.env("OMAKEEL_PLUGIN") + "/Panel.qml"
+    onLoaded: { item.shell = omarchy; item.open("{}") }
+  }
+
+  Timer {
+    interval: 100
+    running: true
+    repeat: true
+    onTriggered: if (board.item) harness.stage()
+  }
+
+  // Says where it got stuck, rather than leaving the test to time out.
+  Timer {
+    interval: 20000
+    running: true
+    onTriggered: harness.report({
+      stuck: harness.stage === waitForNotices ? "waiting for the notices" : harness.stage === waitForCard ? "waiting for the card" : "waiting for the failure",
+      load: board.item ? board.item.load : "not loaded",
+      ended: board.item && board.item.summary ? board.item.summary.woke.length : 0,
+      card: board.item ? board.item.cardWidth + "x" + board.item.cardHeight : "",
+      notices: harness.notices ? harness.notices.height + " of " + harness.notices.contentHeight : "not found"
+    })
+  }
+}

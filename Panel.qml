@@ -103,9 +103,10 @@ Item {
   // Board size. The board draws its own fullscreen overlay, so it sizes its
   // own card: the default compact card, an expanded card that fills the
   // screen with a comfortable margin, or a size the user dragged out with the
-  // bottom-right grip. The choice stays on this item, so it survives closing
-  // and reopening the board until the shell reloads. Every size is clamped to
-  // the screen, less the outer gaps, so the card never runs off an edge.
+  // bottom-right grip. The scanner keeps the dragged size in its config, since
+  // the shell unloads this item on every close, and the board reads it back
+  // from latest.json. Every size is clamped to the screen, less the outer
+  // gaps, so the card never runs off an edge.
   readonly property int sizeMargin: Math.max(Style.space(24), Style.gapsOut * 2)
   readonly property int maxCardWidth: Math.max(1, overlay.width - Style.gapsOut * 2)
   readonly property int maxCardHeight: Math.max(1, overlay.height - Style.gapsOut * 2)
@@ -113,10 +114,14 @@ Item {
   readonly property int minCardHeight: Math.min(Style.space(420), maxCardHeight)
   readonly property int compactWidth: Math.min(Style.space(980), maxCardWidth)
   readonly property int compactHeight: Math.min(Style.space(680), maxCardHeight)
-  property bool expanded: false
-  // A dragged size, or 0 for the default compact size.
-  property int drawnWidth: 0
-  property int drawnHeight: 0
+  readonly property bool expanded: boardSize.expanded
+  // The dragged size, whether the board is expanded, and their save, as the
+  // Model.sizeReduce state machine. A width or height of 0 is the default
+  // compact size.
+  property var boardSize: Model.SIZE_START
+  // The first read of latest.json brings the saved size. The card waits for it
+  // before it shows, or every open would jump from the default size.
+  property bool sizeReady: false
 
   function clampWidth(value) {
     return Math.round(Math.max(minCardWidth, Math.min(value, maxCardWidth)))
@@ -129,15 +134,69 @@ Item {
   // Expand fills the screen. Restore goes back to the dragged size, or to the
   // default when the board was never dragged.
   function toggleExpanded() {
-    root.expanded = !root.expanded
+    // Before the saved size is known, a toggle would start from the wrong one.
+    if (root.sizeReady) root.sizeEvent({ type: "toggle" })
   }
 
   readonly property int cardWidth: expanded
     ? Math.max(compactWidth, overlay.width - sizeMargin * 2)
-    : clampWidth(drawnWidth > 0 ? drawnWidth : compactWidth)
+    : clampWidth(boardSize.width > 0 ? boardSize.width : compactWidth)
   readonly property int cardHeight: expanded
     ? Math.max(compactHeight, overlay.height - sizeMargin * 2)
-    : clampHeight(drawnHeight > 0 ? drawnHeight : compactHeight)
+    : clampHeight(boardSize.height > 0 ? boardSize.height : compactHeight)
+
+  // On a short card the drift line, the count tiles and the posture strip
+  // would leave the findings list no height at all, so they give way to it.
+  // The filter tabs still show the counts, and a bad posture is a finding in
+  // the list.
+  readonly property bool shortCard: cardHeight < Style.space(640)
+
+  readonly property int findingRowHeight: Style.space(54)
+
+  // The reader's exit normally shows the card. This is for a reader that never
+  // exits, so it waits longer than a read takes on a busy machine.
+  Timer {
+    interval: 2000
+    running: root.opened && !root.sizeReady
+    onTriggered: root.sizeReady = true
+  }
+
+  // Each save is one scanner run that only writes the config and copies the
+  // size into latest.json. It stays out of the scan queue, so it never waits
+  // behind a scan, shows the board as busy, or starts a scan.
+  function sizeEvent(event) {
+    var running = root.boardSize.saving
+    root.boardSize = Model.sizeReduce(root.boardSize, event)
+    var next = root.boardSize.saving
+    if (!next || next === running) return
+    sizeSaver.command = ["python3", root.scannerPath].concat(Model.sizeArgs(next))
+    sizeSaver.running = true
+  }
+
+  Process {
+    id: sizeSaver
+    stderr: StdioCollector { id: sizeSaverError; waitForEnd: true }
+    onExited: function(exitCode) {
+      // A save that close() stopped has nothing pending and is no failure.
+      if (exitCode !== 0 && Model.sizeUnsaved(root.boardSize)) console.warn("omakeel: the board size was not saved:", Model.errorLine(sizeSaverError.text))
+      root.sizeEvent({ type: "saved", exitCode: exitCode })
+    }
+  }
+
+  // Closing the board unloads this item, which kills a save still running.
+  // Hand what is not saved to a detached run so it is not lost, and stop the
+  // running one first so an older size cannot land after it. A drag still held
+  // counts as let go. close() does this while the board is whole.
+  function handOffSize() {
+    var values = Model.sizeUnsaved(root.boardSize)
+    if (!values) return
+    if (sizeSaver.running) sizeSaver.signal(9)
+    Quickshell.execDetached(["python3", root.scannerPath].concat(Model.sizeArgs(values)))
+    root.sizeEvent({ type: "handoff" })
+  }
+
+  // For an unload that did not go through close().
+  Component.onDestruction: root.handOffSize()
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -156,6 +215,7 @@ Item {
   }
 
   function close() {
+    root.handOffSize()
     root.opened = false
     root.sendEvent({ type: "reset" })
     if (root.hiding) return
@@ -271,6 +331,8 @@ Item {
     var result = Model.readLatestResult(exitCode, text)
     root.load = result.load
     root.doc = result.doc
+    if (result.doc) root.sizeEvent({ type: "document", config: result.doc.config })
+    root.sizeReady = true
     // The bar widget may start the same first scan; --if-missing makes the
     // second one wait for the scan lock, find latest.json, and stop.
     if (result.load === "none" && !root.scanAttempted) {
@@ -649,8 +711,9 @@ Item {
       color: root.background
       borderSpec: Border.surfaceSpec("popups", "border", root.border, Math.max(1, Style.space(2)))
       padding: Style.spacing.panelPadding
-      opacity: overlay.contentRevealed ? 1 : 0
-      scale: overlay.contentRevealed ? 1 : 0.97
+      readonly property bool revealed: overlay.contentRevealed && root.sizeReady
+      opacity: card.revealed ? 1 : 0
+      scale: card.revealed ? 1 : 0.97
 
       Behavior on opacity {
         NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic }
@@ -665,7 +728,19 @@ Item {
 
       MouseArea { anchors.fill: parent; onClicked: {} }
 
-      // Bottom-right grip: drag to draw the board out to any size that fits
+      // Until the card shows, it takes every click and does nothing with it, so
+      // a click on what looks like an empty screen cannot turn a check off. It
+      // blocks the pointer only: a disabled card would drop Escape too.
+      MouseArea {
+        anchors.fill: parent
+        z: 3
+        visible: !card.revealed
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        onWheel: function(wheel) { wheel.accepted = true }
+      }
+
+      // Bottom-right grip, or bottom-left in a right-to-left language: drag to draw the board out to any size that fits
       // the screen. The card is centered, so each pixel dragged moves the
       // edge by one pixel when the size grows by two.
       Item {
@@ -679,6 +754,9 @@ Item {
         z: 2
         readonly property bool hovered: gripMouse.containsMouse
         readonly property bool held: gripMouse.pressed
+        // The anchors mirror by themselves; the strokes are placed by x.
+        readonly property bool mirrored: resizeGrip.LayoutMirroring.enabled
+        transform: Scale { origin.x: resizeGrip.width / 2; xScale: resizeGrip.mirrored ? -1 : 1 }
 
         // Three short diagonal strokes, drawn as rotated thin rectangles in
         // the popup foreground so the grip follows every theme.
@@ -725,31 +803,40 @@ Item {
           id: gripMouse
           anchors.fill: parent
           hoverEnabled: true
-          cursorShape: Qt.SizeFDiagCursor
+          cursorShape: resizeGrip.mirrored ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
           preventStealing: true
           property real startX: 0
           property real startY: 0
           property real startWidth: 0
           property real startHeight: 0
+          // Map to the overlay's content item: the overlay is a window, which
+          // mapToItem rejects, and the grip itself moves as the card grows.
           onPressed: function(mouse) {
-            var p = mapToItem(overlay, mouse.x, mouse.y)
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
             startX = p.x
             startY = p.y
             startWidth = card.width
             startHeight = card.height
+            root.sizeEvent({ type: "press", width: card.width, height: card.height })
           }
           onPositionChanged: function(mouse) {
-            if (!pressed) return
-            var p = mapToItem(overlay, mouse.x, mouse.y)
-            root.expanded = false
-            root.drawnWidth = root.clampWidth(startWidth + 2 * (p.x - startX))
-            root.drawnHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
+            if (!pressed || !root.boardSize.pressed) return
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
+            var outward = resizeGrip.mirrored ? startX - p.x : p.x - startX
+            var nextWidth = root.clampWidth(startWidth + 2 * outward)
+            var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
+            // A press that never moves must not pin the default or expanded size.
+            if (nextWidth === card.width && nextHeight === card.height) return
+            root.sizeEvent({ type: "move", width: nextWidth, height: nextHeight })
           }
+          // Any of these ends the drag, whichever comes first. The rest find it
+          // ended and do nothing, so a drag is saved once.
+          onReleased: root.sizeEvent({ type: "release" })
+          onCanceled: root.sizeEvent({ type: "release" })
+          onPressedChanged: if (!pressed) root.sizeEvent({ type: "release" })
           onDoubleClicked: {
             // Double-click the grip to go back to the default size.
-            root.expanded = false
-            root.drawnWidth = 0
-            root.drawnHeight = 0
+            root.sizeEvent({ type: "reset" })
           }
         }
       }
@@ -777,6 +864,7 @@ Item {
         }
 
         Column {
+          id: boardColumn
           anchors.fill: parent
           anchors.topMargin: card.contentTopInset
           anchors.rightMargin: card.contentRightInset
@@ -806,7 +894,7 @@ Item {
               }
               Caption {
                 width: parent.width
-                visible: text !== ""
+                visible: text !== "" && !root.shortCard
                 text: root.summary && root.summary.drift ? Model.driftLine(root.summary.drift, strings.t) : ""
               }
             }
@@ -840,7 +928,7 @@ Item {
             id: headerTiles
             width: parent.width
             spacing: Style.space(8)
-            visible: root.summary !== null
+            visible: root.summary !== null && !root.shortCard
 
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 3) / 4
@@ -872,7 +960,7 @@ Item {
           Column {
             width: parent.width
             spacing: Style.space(4)
-            visible: root.doc !== null
+            visible: root.doc !== null && !root.shortCard
 
             Caption {
               width: parent.width
@@ -975,39 +1063,73 @@ Item {
               text: Model.loadNotice(root.load) !== "" ? strings.t(Model.loadNotice(root.load)) : ""
             }
           }
-          Rectangle {
+          // Notices: a failed scan, no scan yet, and snoozes that ended. They
+          // take the room that is left once the tab below keeps enough for one
+          // finding, and scroll past that.
+          Flickable {
+            id: notices
+            readonly property real tabRoom: root.view === "findings" ? findingList.y + root.findingRowHeight : Style.space(160)
+            readonly property real room: boardColumn.height - notices.y - tabsRule.height - viewTabs.height
+              - boardColumn.spacing * 3 - notices.tabRoom
             width: parent.width
-            visible: root.scanFailed
-            height: scanFailedText.implicitHeight + Style.space(12)
-            radius: root.cornerRadius
-            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-            border.color: Commons.Color.urgent
-            border.width: Math.max(1, Style.space(1))
+            // At least 1: a Column does not place an item with no height, and then
+            // y, which room is measured from, would stay wrong.
+            height: Math.max(1, Math.min(noticeColumn.implicitHeight, notices.room))
+            visible: noticeColumn.implicitHeight > 0
+            clip: true
+            contentWidth: width
+            contentHeight: noticeColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
 
-            Label {
-              id: scanFailedText
-              x: Style.space(8)
-              y: Style.space(6)
-              width: parent.width - Style.space(16)
-              text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+            // A failed scan is the first notice. Show it even if the user had
+            // scrolled down, or the old findings would look like a fresh scan.
+            Connections {
+              target: root
+              function onScanFailedChanged() { if (root.scanFailed) notices.contentY = 0 }
+            }
+
+            Column {
+              id: noticeColumn
+              width: notices.width
+              spacing: boardColumn.spacing
+
+              Rectangle {
+                width: parent.width
+                visible: root.scanFailed
+                height: scanFailedText.implicitHeight + Style.space(12)
+                radius: root.cornerRadius
+                color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
+                border.color: Commons.Color.urgent
+                border.width: Math.max(1, Style.space(1))
+
+                Label {
+                  id: scanFailedText
+                  x: Style.space(8)
+                  y: Style.space(6)
+                  width: parent.width - Style.space(16)
+                  text: strings.t("scan.failed").arg(root.lastError !== "" ? root.lastError : "exit status")
+                }
+              }
+              Caption {
+                width: parent.width
+                visible: root.surface === "none"
+                text: strings.t("never")
+              }
+
+              Repeater {
+                model: root.summary ? root.summary.woke : []
+                delegate: Caption {
+                  required property var modelData
+                  width: parent.width
+                  text: Model.wakeText(modelData, strings.t)
+                }
+              }
             }
           }
-          Caption {
-            width: parent.width
-            visible: root.surface === "none"
-            text: strings.t("never")
-          }
-
-          Repeater {
-            model: root.summary ? root.summary.woke : []
-            delegate: Caption {
-              required property var modelData
-              width: parent.width
-              text: Model.wakeText(modelData, strings.t)
-            }
-          }
 
           Rectangle {
+            id: tabsRule
             width: parent.width
             height: 1
             color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
@@ -1102,7 +1224,7 @@ Item {
                   readonly property string subtitle: Model.rowSubtitle(row.modelData, strings.t)
                   readonly property bool current: index === root.selectedIndex
                   width: ListView.view.width
-                  height: Style.space(54)
+                  height: root.findingRowHeight
                   radius: root.cornerRadius
                   color: current
                     ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)

@@ -37,6 +37,13 @@ DEFAULT_CONFIG = {
     "host_cves": True, "kernel": True, "exposure": True, "agents": True,
     "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
 }
+# How the user left the board: the size dragged out, in pixels, and whether it
+# is expanded. A key is there only while it is set, so a missing key means the
+# default. The board fits the size to the screen it opens on; the limit here
+# only rejects nonsense.
+BOARD_SIZE_KEYS = ("board_width", "board_height")
+BOARD_KEYS = BOARD_SIZE_KEYS + ("board_expanded",)
+MAX_BOARD_SIZE = 16384
 SCHEMA = 1
 
 # The one command OmaKeel suggests for a package fix: a full system upgrade,
@@ -57,13 +64,41 @@ TEXT_SUFFIXES = (
 CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
+def board_size(raw):
+    """The saved BOARD_KEYS in raw.
+
+    A side that is not a whole number from 1 to MAX_BOARD_SIZE is dropped, and
+    so is board_expanded unless it is true.
+    """
+    size = {}
+    if isinstance(raw, dict):
+        for key in BOARD_SIZE_KEYS:
+            value = raw.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_BOARD_SIZE:
+                size[key] = value
+        if raw.get("board_expanded") is True:
+            size["board_expanded"] = True
+    return size
+
+
+def with_board_size(document, config):
+    """The document with the board size from config. Its switches still describe the scan that wrote it."""
+    current = document.get("config")
+    kept = {k: v for k, v in current.items() if k not in BOARD_KEYS} if isinstance(current, dict) else {}
+    return dict(document, config={**kept, **board_size(config)})
+
+
 def normalize_config(raw):
-    """The switches in DEFAULT_CONFIG. Anything but a real boolean keeps that switch's default."""
+    """The switches in DEFAULT_CONFIG, plus the saved board size if there is one.
+
+    Anything but a real boolean keeps that switch's default.
+    """
     config = dict(DEFAULT_CONFIG)
     if isinstance(raw, dict):
         for key in DEFAULT_CONFIG:
             if isinstance(raw.get(key), bool):
                 config[key] = raw[key]
+    config.update(board_size(raw))
     return config
 
 

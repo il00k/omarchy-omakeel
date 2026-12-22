@@ -1,4 +1,4 @@
-"""omakeel-scan: scan the machine, and manage snoozes and category switches.
+"""omakeel-scan: scan the machine, and manage snoozes, category switches and the board size.
 
 Every command is stdlib only and read-only toward the system. The only files
 it writes are its own, under XDG state and config directories.
@@ -7,8 +7,10 @@ it writes are its own, under XDG state and config directories.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -21,6 +23,7 @@ EXIT_REFUSED = 4
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
+DEFAULT_SIZE_VALUES = {"default", "auto", "0"}
 
 
 def _valid_document(raw):
@@ -62,7 +65,7 @@ def _scan(paths, now, deps, if_missing=False):
     with state.locked(paths.state_dir):
         if if_missing and os.path.lexists(paths.latest):
             return None
-        config = model.normalize_config(state.read_json(paths.config, {}))
+        config = model.normalize_config(state.read_config(paths.config))
         facts = collect.collect_facts(config, now, paths, deps)
         previous = _load_document(paths)
         records = snooze.parse_store(state.read_json(paths.snoozes, {}))
@@ -74,7 +77,10 @@ def _scan(paths, now, deps, if_missing=False):
         agent_facts = facts.get("agents")
         if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
             state.write_json(paths.agents_baseline, agent_facts["baseline_next"])
-        state.write_json(paths.latest, document)
+        with state.locked(paths.state_dir, state.PUBLISH_LOCK):
+            # The board size may have changed since the scan read the config.
+            document = _fit_board_size(model.with_board_size(document, state.read_config(paths.config)))
+            state.write_json(paths.latest, document)
         notify.kev_alerts(document, os.path.join(paths.state_dir, notify.STATE_FILE), now, config, deps.which, deps.run)
     return document
 
@@ -93,7 +99,7 @@ def _change_snooze(paths, now, finding_id, days):
 
     Returns (document, exit_code, message). The document is None on failure.
     """
-    with state.locked(paths.state_dir):
+    with state.locked(paths.state_dir), state.locked(paths.state_dir, state.PUBLISH_LOCK):
         document = _load_document(paths)
         if document is None:
             return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
@@ -107,24 +113,95 @@ def _change_snooze(paths, now, finding_id, days):
             records[finding_id] = snooze.make(finding, days, now)
         refreshed, kept = model.refresh(document, records, now)
         state.write_json(paths.snoozes, snooze.dump_store(kept))
-        state.write_json(paths.latest, refreshed)
+        state.write_json(paths.latest, _fit_board_size(refreshed))
     return refreshed, EXIT_OK, ""
 
 
-def _config_set(paths, assignments):
-    current = model.normalize_config(state.read_json(paths.config, {}))
+def _parse_board_size(text):
+    """A board side in pixels, 0 for the default, or None when text is not a size."""
+    if text.lower() in DEFAULT_SIZE_VALUES:
+        return 0
+    if not re.fullmatch(r"[0-9]{1,5}", text) or not 1 <= int(text) <= model.MAX_BOARD_SIZE:
+        return None
+    return int(text)
+
+
+def _parse_assignments(assignments):
+    """KEY=VALUE arguments as {key: value}. Returns (changes, error)."""
+    changes = {}
     for assignment in assignments:
         key, _, value = assignment.partition("=")
-        if key not in model.DEFAULT_CONFIG:
+        if key in model.BOARD_SIZE_KEYS:
+            changes[key] = _parse_board_size(value)
+            if changes[key] is None:
+                return None, (f"Value for {key} must be a whole number of pixels "
+                              f"from 1 to {model.MAX_BOARD_SIZE}, or default.")
+        elif key not in model.DEFAULT_CONFIG and key not in model.BOARD_KEYS:
             return None, f"Unknown switch {key!r}. Use one of: {', '.join(sorted(model.DEFAULT_CONFIG))}."
-        if value.lower() in ON_VALUES:
-            current[key] = True
+        elif value.lower() in ON_VALUES:
+            changes[key] = True
         elif value.lower() in OFF_VALUES:
-            current[key] = False
+            changes[key] = False
         else:
             return None, f"Value for {key} must be on or off."
-    with state.locked(paths.state_dir):
+    return changes, None
+
+
+def _fit_board_size(document):
+    """The document, without its board size if only that puts it over what the board can read.
+
+    The size stays in config.json, and the board opens at the default size.
+    """
+    if len(state.encode_json(document)) <= state.MAX_LATEST_BYTES:
+        return document
+    bare = model.with_board_size(document, {})
+    return bare if len(state.encode_json(bare)) <= state.MAX_LATEST_BYTES else document
+
+
+def _publish_board_size(paths, config):
+    """Copy the board size from config into latest.json, if there is a scan the board can read.
+
+    Only the size is copied: the switches in latest.json say what its scan
+    checked, so they change with the next scan.
+    """
+    status, data = state.read_latest_bounded(paths.latest)
+    if status != "ok":
+        return
+    try:
+        document = state.parse_json(data)
+    except (ValueError, RecursionError):
+        return
+    if not _valid_document(document):
+        return
+    resized = _fit_board_size(model.with_board_size(document, config))
+    if resized != document:
+        state.write_json(paths.latest, resized, limit=state.MAX_LATEST_BYTES)
+
+
+def _config_set(paths, assignments):
+    """Change config.json, and copy the board size into latest.json. Returns (config, error).
+
+    A size takes only the short lock, so it is saved at once during a scan. A
+    switch also waits for the scan lock: once it returns, no scan is still
+    running with the old switches, so an opt-out has really stopped the check.
+    """
+    changes, error = _parse_assignments(assignments)
+    if error is not None:
+        return None, error
+    size_only = all(key in model.BOARD_KEYS for key in changes)
+    scan_lock = contextlib.nullcontext() if size_only else state.locked(paths.state_dir)
+    with scan_lock, state.locked(paths.state_dir, state.PUBLISH_LOCK):
+        raw = state.read_config(paths.config)
+        if raw is None and size_only:
+            # Dragging the board must never reset the switches in a broken file.
+            return None, f"{paths.config} is not valid JSON, so the board size was not saved. Fix or remove the file."
+        # A size leaves every other key as it was written.
+        merged = {**(raw if size_only else model.normalize_config(raw)), **changes}
+        current = {key: value for key, value in merged.items() if key not in model.BOARD_KEYS}
+        current.update(model.board_size(merged))
         state.write_json(paths.config, current)
+        current = model.normalize_config(current)
+        _publish_board_size(paths, current)
     return current, None
 
 
@@ -150,9 +227,11 @@ def build_parser():
     unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed finding again")
     unsnooze_cmd.add_argument("finding")
 
-    config_cmd = commands.add_parser("config", help="show or change the category switches")
-    config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=on|off",
-                            help="switches: " + ", ".join(sorted(model.DEFAULT_CONFIG)))
+    config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
+    config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                            help="switches (on or off): " + ", ".join(sorted(model.DEFAULT_CONFIG))
+                            + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS)
+                            + "; board_expanded (on or off)")
 
     commands.add_parser("agents-pin", help="accept the current MCP servers and skills as the baseline")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")
@@ -206,7 +285,7 @@ def main(argv=None, env=None, now=None, deps=None):
                 sys.stderr.write(error + "\n")
                 return EXIT_UNKNOWN_FINDING
         else:
-            current = model.normalize_config(state.read_json(paths.config, {}))
+            current = model.normalize_config(state.read_config(paths.config))
         _say(json.dumps(current, sort_keys=True))
         return EXIT_OK
 

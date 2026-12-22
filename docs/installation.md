@@ -91,8 +91,11 @@ Remove it with `sudo rm /etc/pacman.d/hooks/omakeel-scan.hook`.
 ## Update and remove
 
 ```bash
-omarchy plugin update io.github.il00k.omakeel
+omarchy plugin update io.github.il00k.omakeel     # update, then
+omarchy restart shell                              # load the new version
 omarchy plugin remove io.github.il00k.omakeel
 ```
+
+Restart the shell after each update. `omarchy plugin update` puts the new files in place and reloads plugins, but the running shell keeps the QML it has already loaded, so the old board stays until the shell restarts. This was checked with Quickshell 0.3.2.
 
 Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel/` and `~/.config/omakeel/`. Delete those directories to clear everything.

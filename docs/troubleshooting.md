@@ -107,6 +107,10 @@ If the newest kernel in `/usr/lib/modules` is newer than `uname -r`, you have no
 
 The widget and the board reload when `latest.json` changes and each time you open them. If they still look wrong, press **Rescan**. A timer-driven scan may still be running; the lock makes Rescan wait for it.
 
+## An update changed nothing
+
+The files are new but the board still behaves as before, for example it does not remember its size. The running shell keeps the QML it has already loaded, and `omarchy-shell shell reloadPlugins` does not replace it. Run `omarchy restart shell`.
+
 ## The board does not open
 
 `omarchy-shell shell summon io.github.il00k.omakeel '{}'` opens `Panel.qml`. If nothing appears:

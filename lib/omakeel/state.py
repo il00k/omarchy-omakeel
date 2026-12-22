@@ -3,7 +3,11 @@
 Writes go to a temporary file in the same directory and are renamed into
 place, so a reader never sees half a file. A crash leaves either the old file
 or the new one. One lock serializes the scan and snooze commands, so only one
-writer ever rotates latest.json into previous.json.
+writer ever rotates latest.json into previous.json. A scan holds it for up to
+two minutes, so a second, short lock covers each write to latest.json and
+config.json. Saving the board size takes only that one and never waits for a
+scan. A switch change takes both, so it returns after a scan that still uses
+the old switches has ended.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ import contextlib
 import errno
 import fcntl
 import json
+import math
 import os
 import stat
 import tempfile
@@ -71,6 +76,40 @@ def read_json(path, default):
         return default
 
 
+def _finite_int(text):
+    # Python refuses an integer over 4300 digits, which would lose the whole file.
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _finite_float(text):
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def parse_json(text):
+    """The JSON in text, with null for each number that cannot be written back as standard JSON.
+
+    That is NaN, Infinity, a float such as 1e999, and an integer over
+    Python's digit limit. Raises ValueError or RecursionError on bad JSON.
+    """
+    return json.loads(text, parse_int=_finite_int, parse_float=_finite_float, parse_constant=lambda _: None)
+
+
+def read_config(path):
+    """The config as written, {} if there is no file, or None if it cannot be read as a JSON object."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = parse_json(handle.read())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
 # The board and the bar widget never hold more than this much of latest.json.
 # A real scan is tens of kilobytes. Model.js also rejects text over 16 MiB.
 MAX_LATEST_BYTES = 4 * 1024 * 1024
@@ -110,15 +149,25 @@ def read_latest_bounded(path, limit=MAX_LATEST_BYTES):
         os.close(fd)
 
 
-def write_json(path, data):
-    """Write JSON atomically: temp file in the same directory, then rename."""
+def encode_json(data):
+    """The text write_json writes. json escapes everything outside ASCII, so its length is its size in bytes."""
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
+def write_json(path, data, limit=None):
+    """Write JSON atomically: temp file in the same directory, then rename.
+
+    With a limit, text over that many bytes is not written, and the file stays as it is.
+    """
+    text = encode_json(data)
+    if limit is not None and len(text) > limit:
+        return
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.write("\n")
+            handle.write(text)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -126,11 +175,16 @@ def write_json(path, data):
         raise
 
 
+SCAN_LOCK = ".lock"
+# Taken inside the scan lock or on its own, never the other way round.
+PUBLISH_LOCK = ".publish.lock"
+
+
 @contextlib.contextmanager
-def locked(state_dir):
+def locked(state_dir, name=SCAN_LOCK):
     """Hold an exclusive lock on the state directory for the duration of the block."""
     os.makedirs(state_dir, exist_ok=True)
-    with open(os.path.join(state_dir, ".lock"), "a+", encoding="utf-8") as handle:
+    with open(os.path.join(state_dir, name), "a+", encoding="utf-8") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
             yield
