@@ -20,16 +20,18 @@ EXIT_OK = 0
 EXIT_UNKNOWN_FINDING = 2
 EXIT_NO_SCAN = 3
 EXIT_REFUSED = 4
+EXIT_CHANGED = 5
 
 # The plain-words reason a finding cannot be dismissed for good, by snooze.dismiss_refusal.
 DISMISS_REFUSED = {
     "secret": ("A key or password in a file can't be dismissed for good. Move it out of the file, "
                "or snooze it for 7 or 30 days while you do."),
     "drift": ("A changed AI agent setup can't be dismissed. If you trust the change, pin it: "
-              "omakeel-scan agents-pin"),
+              "omakeel-scan agents-pin --finding {id}"),
     "urgent": "Urgent findings can't be dismissed for good. Fix it, or snooze it for 7 or 30 days.",
 }
 DISMISS = "dismiss"
+PIN_CHANGED = "It changed again since the board showed it. Look at the new change, then pin again."
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
@@ -103,6 +105,34 @@ def _pin(paths, sources):
         merged, lines = agents.pin(agent_facts)
         state.write_json(paths.agents_baseline, merged)
     return lines
+
+
+def _pin_finding(paths, now, deps, finding_id):
+    """Pin one drift the board shows, then rescan so its card clears.
+
+    Returns (document, exit_code, message, line). The pin happens only while
+    the drift is still the change the board showed: if it moved since, nothing
+    is pinned and the rescan shows the new change. The document is None when
+    nothing was scanned.
+    """
+    document = _load_document(paths)
+    if document is None:
+        return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first.", ""
+    finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if finding is None or finding.get("canPin") is not True:
+        return None, EXIT_UNKNOWN_FINDING, f"No AI agent drift named {finding_id} to pin.", ""
+    with state.locked(paths.state_dir):
+        agent_facts = collect.agent_scan(paths, deps.sources)
+        current = agents.current_drift(agent_facts, finding_id)
+        pinned = None
+        if current is not None and agents.drift_marker(current) == agents.drift_marker(finding):
+            pinned = agents.pin_one(agent_facts, finding_id)
+        if pinned is not None:
+            state.write_json(paths.agents_baseline, pinned[0])
+    refreshed = _scan(paths, now, deps)
+    if pinned is None:
+        return refreshed, EXIT_CHANGED, PIN_CHANGED, ""
+    return refreshed, EXIT_OK, "", pinned[1]
 
 
 def _change_snooze(paths, now, finding_id, mode):
@@ -253,7 +283,9 @@ def build_parser():
                             + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS)
                             + "; board_expanded (on or off)")
 
-    commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
+    pin_cmd = commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
+    pin_cmd.add_argument("--finding", metavar="ID",
+                         help="pin only this drift, if it is still the change the board showed, then rescan")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
@@ -308,6 +340,16 @@ def main(argv=None, env=None, now=None, deps=None):
             current = model.normalize_config(state.read_config(paths.config))
         _say(json.dumps(current, sort_keys=True))
         return EXIT_OK
+
+    if args.command == "agents-pin" and args.finding is not None:
+        document, code, message, line = _pin_finding(paths, now, deps, args.finding)
+        if message:
+            sys.stderr.write(message + "\n")
+        if line:
+            _say(line)
+        if document is not None:
+            _report(document)
+        return code
 
     if args.command == "agents-pin":
         for line in _pin(paths, deps.sources):

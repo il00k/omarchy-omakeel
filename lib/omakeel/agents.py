@@ -24,7 +24,7 @@ import stat
 import tomllib
 from urllib.parse import urlsplit
 
-from . import state
+from . import snooze, state
 
 OMARCHY_ROOT = "/usr/share/omarchy"
 MAX_READ = 1024 * 1024
@@ -1809,8 +1809,8 @@ def _drafts(scan_facts):
             # Outside params, so it is not in the finding's fingerprint: a snooze
             # compares it as a set, and only a setting it never covered wakes it.
             "gained": sorted(gained),
-            "fixText": "Check the new settings listed above. If you added them, run omakeel-scan agents-pin "
-                       "to accept them. Otherwise remove them.",
+            "fixText": "Check the new settings listed above. If you added them, press Pin this change, "
+                       "or run omakeel-scan agents-pin, to accept them. Otherwise remove them.",
             "severity": "Medium", "owasp": list(owasp), "docs": list(docs),
         }, _gained_proof(gained)])
     for issue in scan_facts["issues"]:
@@ -1832,7 +1832,7 @@ def _drafts(scan_facts):
                 "agent": server["agent"], "rule": "mcp-drift", "hash": new,
                 "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
             },
-            "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous command.",
+            "fixText": "If you made this change, press Pin this change, or run omakeel-scan agents-pin, to accept it. Otherwise restore the previous command.",
             "severity": "Medium", "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
         }, [
             f"{server['name']}: its command or settings differ from the version you accepted",
@@ -1850,7 +1850,7 @@ def _drafts(scan_facts):
                 "rule": "skill-drift", "hash": new,
                 "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
             },
-            "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
+            "fixText": "If you made this change, press Pin this change, or run omakeel-scan agents-pin, to accept it. Otherwise restore the previous file.",
             "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
         }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
     return out
@@ -1875,6 +1875,64 @@ def _limit(drafts):
         if key in last:
             kept[last[key]][3].append(f"and {count} more like it in this file")
     return kept, left_out
+
+
+def current_drift(agent_facts, finding_id):
+    """The drift finding_id names in this scan, as {kind, params, gained}, or None when it is not drifting now."""
+    kept, _ = _limit(_drafts(agent_facts))
+    for _, kind, fields, _ in kept:
+        if kind in snooze.DRIFT_KINDS and fields["id"] == finding_id:
+            return {"kind": kind, "params": fields["params"], "gained": fields.get("gained")}
+    return None
+
+
+def drift_marker(finding):
+    """What a pin of this drift accepts: the new hash, or the settings a config gained.
+
+    Two findings with the same marker are the same change, so a pin made from
+    what the board showed never accepts a later change it did not show.
+    """
+    if finding.get("kind") == "agent-config-drift":
+        gained = finding.get("gained")
+        return sorted(gained) if isinstance(gained, list) else None
+    params = finding.get("params")
+    return params.get("hash") if isinstance(params, dict) else None
+
+
+def pin_one(agent_facts, finding_id):
+    """The baseline with only this one drift accepted, and its line, or None when it is not drifting now.
+
+    It starts from baseline_next, what this scan would store anyway, so
+    every other drift stays pending and alerts as before.
+    """
+    drift = current_drift(agent_facts, finding_id)
+    if drift is None:
+        return None
+    nxt = agent_facts["baseline_next"]
+    baseline = dict(nxt, mcp=dict(nxt["mcp"]), skills=dict(nxt["skills"]))
+    if "capabilities" in nxt:
+        baseline["capabilities"] = dict(nxt["capabilities"])
+    if drift["kind"] == "agent-mcp-drift":
+        servers = [server for server in agent_facts["servers"] if _drift_id(server) == finding_id]
+        for server in servers:
+            baseline["mcp"][server["key"]] = server["hash"]
+        server = servers[0]
+        line = f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
+    elif drift["kind"] == "agent-skill-drift":
+        path = drift["params"]["path"]
+        for skill in agent_facts["skills"]:
+            if skill["path"] == path:
+                baseline["skills"][skill["key"]] = skill["hash"]
+        line = f"pinned skill {path}"
+    else:
+        path = drift["params"]["path"]
+        prints = sorted(agent_facts["capabilities"][path]["found"])
+        baseline["capabilities"][path] = prints
+        baseline["capabilities"] = dict(sorted(baseline["capabilities"].items()))
+        line = f"pinned settings {path} ({len(prints)} risky setting{'' if len(prints) == 1 else 's'})"
+    baseline["mcp"] = dict(sorted(baseline["mcp"].items()))
+    baseline["skills"] = dict(sorted(baseline["skills"].items()))
+    return baseline, line
 
 
 def findings(facts, make, evidence):
