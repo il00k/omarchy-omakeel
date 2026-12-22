@@ -1832,6 +1832,9 @@ def _drafts(scan_facts):
                 "agent": server["agent"], "rule": "mcp-drift", "hash": new,
                 "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
             },
+            # Outside params, so it is not in the fingerprint: a pin from the board
+            # accepts only this exact content, not one sharing the short hash shown.
+            "pinHash": server["hash"],
             "fixText": "If you made this change, press Pin this change, or run omakeel-scan agents-pin, to accept it. Otherwise restore the previous command.",
             "severity": "Medium", "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
         }, [
@@ -1850,6 +1853,7 @@ def _drafts(scan_facts):
                 "rule": "skill-drift", "hash": new,
                 "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
             },
+            "pinHash": skill["hash"],
             "fixText": "If you made this change, press Pin this change, or run omakeel-scan agents-pin, to accept it. Otherwise restore the previous file.",
             "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
         }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
@@ -1882,21 +1886,23 @@ def current_drift(agent_facts, finding_id):
     kept, _ = _limit(_drafts(agent_facts))
     for _, kind, fields, _ in kept:
         if kind in snooze.DRIFT_KINDS and fields["id"] == finding_id:
-            return {"kind": kind, "params": fields["params"], "gained": fields.get("gained")}
+            return {"kind": kind, "params": fields["params"], "gained": fields.get("gained"),
+                    "pinHash": fields.get("pinHash")}
     return None
 
 
 def drift_marker(finding):
-    """What a pin of this drift accepts: the new hash, or the settings a config gained.
+    """What a pin of this drift accepts: the full new hash, or the settings a config gained.
 
     Two findings with the same marker are the same change, so a pin made from
-    what the board showed never accepts a later change it did not show.
+    what the board showed never accepts a later change it did not show. A
+    finding from before pinHash existed has no marker, so it never matches.
     """
     if finding.get("kind") == "agent-config-drift":
         gained = finding.get("gained")
         return sorted(gained) if isinstance(gained, list) else None
-    params = finding.get("params")
-    return params.get("hash") if isinstance(params, dict) else None
+    pin_hash = finding.get("pinHash")
+    return pin_hash if isinstance(pin_hash, str) and pin_hash else None
 
 
 def pin_one(agent_facts, finding_id):

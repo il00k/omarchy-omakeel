@@ -125,7 +125,8 @@ def _pin_finding(paths, now, deps, finding_id):
         agent_facts = collect.agent_scan(paths, deps.sources)
         current = agents.current_drift(agent_facts, finding_id)
         pinned = None
-        if current is not None and agents.drift_marker(current) == agents.drift_marker(finding):
+        marker = agents.drift_marker(current) if current is not None else None
+        if marker is not None and marker == agents.drift_marker(finding):
             pinned = agents.pin_one(agent_facts, finding_id)
         if pinned is not None:
             state.write_json(paths.agents_baseline, pinned[0])

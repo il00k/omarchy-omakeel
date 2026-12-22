@@ -2390,6 +2390,23 @@ class PinOneTests(BoxTestCase):
         self.assertIn("It changed again", err)
         self.assertEqual([f["params"]["server"] for f in self.agent_findings(kind="agent-mcp-drift")], ["two"])
 
+    def test_the_pin_checks_the_full_hash_not_only_the_short_one_on_the_card(self):
+        drifts = self.drifted_servers()
+        stored = self.baseline()
+        self.assertEqual(len(drifts["one"]["pinHash"]), 64)
+        self.assertTrue(drifts["one"]["pinHash"].startswith(drifts["one"]["params"]["hash"]))
+        latest = os.path.join(self.box.state, "omakeel", "latest.json")
+        for forged in ("0" * 64, None):
+            document = self.box.document()
+            for finding in document["findings"]:
+                if finding["id"] == drifts["one"]["id"]:
+                    finding["pinHash"] = forged
+            state.write_json(latest, document)
+            code, _, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], now=NOW + 120)
+            self.assertEqual(code, cli.EXIT_CHANGED, forged)
+            self.assertIn("It changed again", err)
+            self.assertEqual(self.baseline(), stored)
+
     def test_an_unknown_id_or_a_finding_that_is_not_a_drift_is_refused(self):
         drifts = self.drifted_servers()
         self.box.write(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}', PRIVATE)
