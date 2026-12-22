@@ -1894,7 +1894,7 @@ Item {
                     text: strings.t("dismiss.button")
                     bordered: true
                     enabled: !root.busy && root.action.phase !== "running"
-                    onClicked: if (root.selected) root.startAction("dismiss", root.selected.id)
+                    onClicked: if (root.selected) root.startAction("dismiss", root.selected.id, root.selected.fingerprint)
                   }
                 }
 

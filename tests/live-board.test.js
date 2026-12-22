@@ -47,13 +47,8 @@ function withBoard(document, use) {
       // It answers that only when the board named the card's token, so the test also proves the board passes it.
       + '[ "$2" = agents-pin ] && [ "$5" = --expect ] && [ "$6" = card-token ] && { echo "the test drift moved" >&2; exit 5; }\n'
       + '[ "$2" = agents-pin ] && { echo "no token" >&2; exit 9; }\n'
-      // A dismiss also rescans the whole machine, so here it records the dismissal through the scanner's own code and stops there.
-      + '[ "$2" = dismiss ] && exec /usr/bin/python3 -c "import sys, os, time; sys.path.insert(0, os.path.join(os.path.dirname(sys.argv[1]), \'..\', \'lib\'));'
-      + ' from omakeel import cli, model, snooze, state; p = state.Paths(None); now = int(time.time());'
-      + ' d, c, m = cli._change_snooze(p, now, sys.argv[2], cli.DISMISS); sys.stderr.write(m and m + chr(10));'
-      // In place of the rescan, publish the stored dismissal the way a scan applies it.
-      + ' c or state.write_json(p.latest, model.refresh(d, snooze.parse_store(state.read_json(p.snoozes, {})), now)[0]);'
-      + ' sys.exit(c)" "$1" "$3"\n'
+      // A dismiss also rescans the whole machine, so here a fixture judges and applies it with the scanner's own code.
+      + `[ "$2" = dismiss ] && exec /usr/bin/python3 ${JSON.stringify(path.join(__dirname, "fixtures", "live-board", "fake-dismiss.py"))} "$1" "$3" "$4" "$5"\n`
       + 'exec /usr/bin/python3 "$@"\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {

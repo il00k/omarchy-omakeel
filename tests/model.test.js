@@ -844,7 +844,10 @@ test("the detail pane offers Pin, Dismiss, Restore and the reason Dismiss is mis
   assert.deepEqual([drift.pin, drift.dismiss, drift.blocked, drift.acknowledge], [true, false, "", true])
   // A drift without the token of the change it shows cannot be pinned from the board.
   assert.equal(actions({ kind: "agent-mcp-drift", canPin: true, canDismiss: false, dismissBlock: "drift" }).pin, false)
-  const port = actions({ kind: "exposure-listener", level: "quiet", canDismiss: true, dismissBlock: null })
+  const port = actions({ kind: "exposure-listener", level: "quiet", canDismiss: true, dismissBlock: null, fingerprint: "f1" })
+  assert.equal(actions({ kind: "exposure-listener", level: "quiet", canDismiss: true, dismissBlock: null, fingerprint: "" }).dismiss, false,
+    "a card without its fingerprint cannot be dismissed from the board")
+  assert.equal(actions({ kind: "tool-ss-unavailable", canDismiss: false, dismissBlock: "coverage" }).blocked, "dismiss.block.coverage")
   assert.deepEqual([port.pin, port.dismiss, port.blocked], [false, true, ""])
   assert.equal(actions({ kind: "agent-plaintext-secret", canDismiss: false, dismissBlock: "secret" }).blocked, "dismiss.block.secret")
   assert.equal(actions({ level: "urgent", canDismiss: false, dismissBlock: "urgent" }).blocked, "dismiss.block.urgent")
@@ -866,7 +869,8 @@ test("each action runs the scanner with an argv array, never a shell line", () =
   assert.deepEqual(M.actionArgs("pin", "agent:mcp-drift:/a b;c", "ab12"), ["agents-pin", "--finding", "agent:mcp-drift:/a b;c", "--expect", "ab12"])
   assert.equal(M.actionArgs("pin", "agent:d"), null, "a pin always names the change the card showed")
   assert.equal(M.actionArgs("pin", "agent:d", ""), null)
-  assert.deepEqual(M.actionArgs("dismiss", "exposure:tcp:9000"), ["dismiss", "exposure:tcp:9000"])
+  assert.deepEqual(M.actionArgs("dismiss", "exposure:tcp:9000", "f1"), ["dismiss", "exposure:tcp:9000", "--expect", "f1"])
+  assert.equal(M.actionArgs("dismiss", "exposure:tcp:9000"), null, "a dismiss always names the card it came from")
   assert.deepEqual(M.actionArgs("restore", "exposure:tcp:9000"), ["unsnooze", "exposure:tcp:9000"])
   assert.equal(M.actionArgs("rm", "x"), null)
   assert.equal(M.actionArgs("pin", ""), null)
@@ -877,7 +881,7 @@ test("a pin says Pinning, then Pinned and Rescanning, and clears once the board 
   let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d", expect: "ab12" })
   assert.equal(M.actionText(a, "agent:d", t), "Pinning…")
   assert.equal(M.actionText(a, "other", t), "Pinning…", "progress shows on any card")
-  assert.equal(M.actionReduce(a, { type: "start", kind: "dismiss", finding: "x" }), a, "one action at a time")
+  assert.equal(M.actionReduce(a, { type: "start", kind: "dismiss", finding: "x", expect: "f1" }), a, "one action at a time")
   assert.equal(M.actionReduce(a, { type: "exited", serial: 0, exitCode: 1 }), a, "a scan the action did not start leaves it")
   a = M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 0, error: "" })
   assert.equal(M.actionText(a, "next", t), "Pinned. Rescanning…")
@@ -900,7 +904,7 @@ test("a pin refused because the drift moved, or that fails, says so in words on 
 })
 
 test("dismiss and restore say Dismissed as expected and Restored, or why they could not", () => {
-  let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "dismiss", finding: "p" })
+  let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "dismiss", finding: "p", expect: "f1" })
   assert.equal(M.actionText(a, "p", t), "Dismissing…")
   const done = M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 0 })
   assert.equal(M.actionText(done, "p", t), "Dismissed as expected.")

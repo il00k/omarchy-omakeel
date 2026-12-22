@@ -130,7 +130,7 @@ there is no scan yet, and 5 if the drift changed since. It rescans in every
 case but 2 and 3. From a terminal it compares the drift with the last scan.
 The board also passes `--expect` with the card's `pinToken`, a hash of the
 exact change on the card, so a pin can never accept a newer change that a scan
-wrote to `latest.json` after you looked.
+wrote to `latest.json` after you looked. `--expect` without `--finding` is refused with exit code 2, since `agents-pin` alone accepts every drift.
 
 To accept the whole current state at once, every server, skill and config,
 also drift the board does not show:

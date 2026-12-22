@@ -22,6 +22,9 @@ ALLOWED_DAYS = (7, 30)
 # snoozed for a while. A changed agent setup has its own answer: Pin.
 SECRET_KINDS = ("agent-plaintext-secret", "agent-credential-perms")
 DRIFT_KINDS = ("agent-mcp-drift", "agent-skill-drift", "agent-config-drift")
+# A tool-* finding says a check could not run. Dismissing it for good would
+# hide, without end, that part of the machine goes unchecked.
+COVERAGE_PREFIX = "tool-"
 
 
 def _is_int(value):
@@ -71,7 +74,7 @@ def is_dismissal(record):
 
 
 def dismiss_refusal(finding):
-    """None when a finding may be dismissed as expected, else why not: secret, drift or urgent.
+    """None when a finding may be dismissed as expected, else why not: secret, drift, coverage or urgent.
 
     The one place this rule lives: the scanner, the CLI and the board all read it.
     """
@@ -80,6 +83,8 @@ def dismiss_refusal(finding):
         return "secret"
     if kind in DRIFT_KINDS:
         return "drift"
+    if isinstance(kind, str) and kind.startswith(COVERAGE_PREFIX):
+        return "coverage"
     if finding.get("level") == "urgent":
         return "urgent"
     return None
@@ -134,7 +139,7 @@ def _dismiss_wake(record, finding):
     fingerprint but can make a finding urgent, so urgency is checked too.
     """
     refusal = dismiss_refusal(finding)
-    if refusal in ("secret", "drift"):
+    if refusal in ("secret", "drift", "coverage"):
         return "cannot-dismiss"
     reason = wake_reason(record, finding)
     if reason is not None:

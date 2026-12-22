@@ -31,7 +31,7 @@ Knowing who made a change is not the same as knowing it is safe. Even when you m
 
 - Fix exposed keys and unsafe permissions, even ones you added.
 - Pin only drift you have reviewed and trust.
-- Dismiss only a warning you checked, expect to keep, and want to see again if it changes.
+- Dismiss only a warning or quiet finding you checked, expect to keep, and want to see again if it changes.
 - Snooze only when you understand the risk that is left and accept it.
 
 ### Packages and CVEs
@@ -136,7 +136,7 @@ Links into Omarchy's own folder, `/usr/share/omarchy`, are expected and are neve
 | Situation | What to do |
 | --- | --- |
 | A skill, MCP server, or config changed, and you reviewed the change and trust it | **Pin** it with **Pin this change**, so the change becomes the new normal |
-| A warning is expected and stays that way, such as a server you run on purpose, and you want it back only if it changes | **Dismiss** it with **Dismiss as expected** |
+| A warning or quiet finding is expected and stays that way, such as a server you run on purpose, and you want it back only if it changes | **Dismiss** it with **Dismiss as expected** |
 | You understand a finding's risk and accept it for now, such as a test server you will stop next week | **Snooze** it with **Acknowledge 7d** or **Acknowledge 30d** |
 | You do not know why it changed, it exposes a key, or it adds a risk you do not accept | **Fix** it: undo the change, or follow **Recommended fix** |
 
@@ -176,9 +176,10 @@ A dismissed finding comes back by itself, with a note on the board, when:
 
 To bring it back yourself, select it under **Dismissed** and press **Restore finding**.
 
-Some findings cannot be dismissed for good. For a key or password in a file and for an urgent finding, the board says why in place of the button. A drift shows **Pin this change** instead:
+Some findings cannot be dismissed for good. For a key or password in a file, a check that cannot run, and an urgent finding, the board says why in place of the button. A drift shows **Pin this change** instead:
 
 - **A key or password in a file** (`agent-plaintext-secret`, `agent-credential-perms`): move it out of the file. You can acknowledge it for 7 or 30 days while you do.
+- **A check that cannot run** (`tool-*`, such as `ss` unavailable or arch-audit failed): fix the cause, or switch the check off on the **Checks** tab if you do not need it. You can acknowledge it for 7 or 30 days meanwhile.
 - **An urgent finding**: fix it, or acknowledge it for 7 or 30 days.
 - **AI agent drift**: use **Pin this change** instead.
 
@@ -392,7 +393,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | `2` | `snooze` or `dismiss` got a finding id that is not in the last scan, `agents-pin --finding` got an id that is not a drift in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
 | `3` | There is no scan yet |
 | `4` | `read-latest` refused the file, `open-check` found nothing safe to open, or `dismiss` refused a finding that cannot be dismissed for good |
-| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan (or, with `--expect`, since the card the board showed), or `dismiss` was undone by its own rescan, because the finding changed since the last scan. Both still rescanned |
+| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan (or, with `--expect`, since the card the board showed); it still rescanned. Or `dismiss` dismissed nothing: with `--expect`, the finding changed since the card the board showed, or its own rescan found it changed since the last scan |
 
 ## Files
 

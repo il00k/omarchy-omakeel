@@ -29,11 +29,13 @@ DISMISS_REFUSED = {
     "drift": ("A changed AI agent setup can't be dismissed. If you trust the change, pin it: "
               "omakeel-scan agents-pin --finding {id}"),
     "urgent": "Urgent findings can't be dismissed for good. Fix it, or snooze it for 7 or 30 days.",
+    "coverage": ("A check that can't run can't be dismissed for good, or that part of this computer would go "
+                 "unchecked without a word. Fix the cause, switch the check off, or snooze it for 7 or 30 days."),
 }
-DISMISS = "dismiss"
 PIN_CHANGED = "It changed again since the board showed it. Look at the new change, then pin again."
 DISMISS_CHANGED = ("It changed since the last scan, so it was not dismissed. "
                    "Look at it again; the board shows why it came back.")
+DISMISS_MOVED = "It changed since the board showed it, so it was not dismissed. Look at it again, then dismiss it."
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
@@ -72,22 +74,27 @@ def _report(document):
         _say(f"  [{marker}] {finding['id']}")
 
 
-def _scan(paths, now, deps, if_missing=False):
+def _scan(paths, now, deps, if_missing=False, candidate=None):
     """Scan and write latest.json. With if_missing, a scan that finds
     latest.json already there once it holds the lock returns None instead:
     the bar widget and the board can both ask for the first scan, and only
-    one of them runs it."""
+    one of them runs it.
+
+    candidate holds records that are not stored yet (a new dismissal). They
+    are judged with the stored ones, and reach snoozes.json only if this scan
+    keeps them, so no other reader ever sees one this scan has not agreed to."""
     with state.locked(paths.state_dir):
         if if_missing and os.path.lexists(paths.latest):
             return None
         config = model.normalize_config(state.read_config(paths.config))
         facts = collect.collect_facts(config, now, paths, deps)
         previous = _load_document(paths)
-        records = snooze.parse_store(state.read_json(paths.snoozes, {}))
+        stored = snooze.parse_store(state.read_json(paths.snoozes, {}))
+        records = {**stored, **(candidate or {})}
         document, kept = model.evaluate(facts, previous, records, now)
         if previous is not None:
             state.write_json(paths.previous, previous)
-        if kept != records:
+        if kept != stored:
             state.write_json(paths.snoozes, snooze.dump_store(kept))
         agent_facts = facts.get("agents")
         if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
@@ -141,15 +148,47 @@ def _pin_finding(paths, now, deps, finding_id, expect=None):
     return refreshed, EXIT_OK, "", pinned[1]
 
 
+def _dismissal(paths, now, finding_id, expect=None):
+    """The dismissal record for one finding of the last scan, written nowhere.
+
+    Returns (record, exit_code, message); record is None on failure. With
+    expect, the board's fingerprint of the card, a finding that a scan has
+    changed since the card was drawn is refused.
+    """
+    document = _load_document(paths)
+    if document is None:
+        return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
+    finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if finding is None:
+        return None, EXIT_UNKNOWN_FINDING, f"No finding named {finding_id}."
+    if expect is not None and finding["fingerprint"] != expect:
+        return None, EXIT_CHANGED, DISMISS_MOVED
+    refusal = snooze.dismiss_refusal(finding)
+    if refusal is not None:
+        return None, EXIT_REFUSED, DISMISS_REFUSED[refusal].format(id=finding_id)
+    return snooze.make_dismiss(finding, now), EXIT_OK, ""
+
+
+def _dismiss(paths, now, deps, finding_id, expect=None):
+    """Dismiss one finding: judge it on the last scan, then rescan with the
+    dismissal in memory only. Returns (document, exit_code, message)."""
+    record, code, message = _dismissal(paths, now, finding_id, expect)
+    if record is None:
+        return None, code, message
+    document = _scan(paths, now, deps, candidate={finding_id: record})
+    # A finding missing from the rescan is either gone or under a check that
+    # did not run (the record is then kept). Only a listed one can come back.
+    current = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if current is not None and not current.get("dismissed"):
+        return document, EXIT_CHANGED, DISMISS_CHANGED
+    return document, EXIT_OK, ""
+
+
 def _change_snooze(paths, now, finding_id, mode):
-    """Set a snooze (mode 7 or 30), dismiss a finding (mode DISMISS) or clear either (mode None),
+    """Set a snooze (mode 7 or 30) or clear a snooze or dismissal (mode None),
     then refresh latest.json.
 
-    A dismissal is stored in snoozes.json only, and latest.json is left as
-    it is: the caller's rescan applies it with every wake rule and publishes
-    the result once, so the bar and board never show a dismissal that the
-    rescan then undoes. Returns (document, exit_code, message). The document
-    is None on failure.
+    Returns (document, exit_code, message). The document is None on failure.
     """
     with state.locked(paths.state_dir), state.locked(paths.state_dir, state.PUBLISH_LOCK):
         document = _load_document(paths)
@@ -161,13 +200,6 @@ def _change_snooze(paths, now, finding_id, mode):
         records = snooze.parse_store(state.read_json(paths.snoozes, {}))
         if mode is None:
             records.pop(finding_id, None)
-        elif mode == DISMISS:
-            refusal = snooze.dismiss_refusal(finding)
-            if refusal is not None:
-                return None, EXIT_REFUSED, DISMISS_REFUSED[refusal].format(id=finding_id)
-            records[finding_id] = snooze.make_dismiss(finding, now)
-            state.write_json(paths.snoozes, snooze.dump_store(records))
-            return document, EXIT_OK, ""
         else:
             records[finding_id] = snooze.make(finding, mode, now)
         refreshed, kept = model.refresh(document, records, now)
@@ -288,6 +320,8 @@ def build_parser():
 
     dismiss_cmd = commands.add_parser("dismiss", help="hide one expected finding until it changes")
     dismiss_cmd.add_argument("finding", help="finding id, such as exposure:tcp:9000")
+    dismiss_cmd.add_argument("--expect", metavar="FINGERPRINT",
+                             help="dismiss only if the finding still has this fingerprint, as the board showed it")
 
     config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
@@ -308,7 +342,10 @@ def build_parser():
 
 
 def main(argv=None, env=None, now=None, deps=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "agents-pin" and args.expect is not None and args.finding is None:
+        parser.error("--expect needs --finding: without it, agents-pin would accept every drift")
     paths = state.Paths(env)
     now = int(time.time()) if now is None else now
     deps = deps or collect.Deps()
@@ -335,26 +372,20 @@ def main(argv=None, env=None, now=None, deps=None):
             _report(document)
         return EXIT_OK
 
-    if args.command in ("snooze", "unsnooze", "dismiss"):
-        mode = {"snooze": getattr(args, "days", None), "dismiss": DISMISS}.get(args.command)
-        document, code, message = _change_snooze(paths, now, args.finding, mode)
+    if args.command == "dismiss":
+        document, code, message = _dismiss(paths, now, deps, args.finding, args.expect)
+        if document is not None:
+            _report(document)
+        if message:
+            sys.stderr.write(message + "\n")
+        return code
+
+    if args.command in ("snooze", "unsnooze"):
+        days = args.days if args.command == "snooze" else None
+        document, code, message = _change_snooze(paths, now, args.finding, days)
         if document is None:
             sys.stderr.write(message + "\n")
             return code
-        if mode == DISMISS:
-            # The dismissal was judged against the last scan and is not
-            # published yet. This scan applies it to what is on the machine
-            # now, so a finding that is urgent, or not what latest.json said,
-            # is never shown as dismissed.
-            document = _scan(paths, now, deps)
-            # A finding missing from the rescan is either gone, which drops the
-            # record, or under a check that did not run, which keeps it. Neither
-            # is a finding that came back, so only a present one can be undone.
-            current = next((f for f in document["findings"] if f["id"] == args.finding), None)
-            if current is not None and not current.get("dismissed"):
-                _report(document)
-                sys.stderr.write(DISMISS_CHANGED + "\n")
-                return EXIT_CHANGED
         _report(document)
         return EXIT_OK
 

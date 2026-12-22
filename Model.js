@@ -978,7 +978,7 @@ function shownLevel(f) {
 
 // Why Dismiss is missing, for a key or password in a file and for urgent
 // findings. A drift has Pin instead, so it needs no note.
-var DISMISS_BLOCKS = { secret: "dismiss.block.secret", urgent: "dismiss.block.urgent" }
+var DISMISS_BLOCKS = { secret: "dismiss.block.secret", urgent: "dismiss.block.urgent", coverage: "dismiss.block.coverage" }
 
 // Which actions the detail pane offers for a finding. The scanner decides
 // canPin, canDismiss and dismissBlock (snooze.dismiss_refusal); the board
@@ -990,7 +990,7 @@ function findingActions(f) {
   return {
     acknowledge: open,
     pin: open && f.canPin === true && isText(f.pinToken),
-    dismiss: open && f.canDismiss === true,
+    dismiss: open && f.canDismiss === true && isText(f.fingerprint),
     blocked: DISMISS_BLOCKS.hasOwnProperty(block) ? DISMISS_BLOCKS[block] : "",
     restore: !!f && f.dismissed === true,
     unsnooze: !!f && f.snoozed === true && f.dismissed !== true
@@ -1010,12 +1010,13 @@ var ACTION_TEXT = {
 }
 var ACTION_EXIT_CHANGED = 5
 
-// A pin names the card's pinToken, so the scanner pins only the change this
-// card showed, even when a scan rewrote latest.json while the pin waited.
+// A pin names the card's pinToken, and a dismiss the card's fingerprint, so
+// the scanner acts only on what this card showed, even when a scan rewrote
+// latest.json in between.
 function actionArgs(kind, findingId, expect) {
   if (typeof findingId !== "string" || findingId === "") return null
   if (kind === "pin") return isText(expect) ? ["agents-pin", "--finding", findingId, "--expect", expect] : null
-  if (kind === "dismiss") return ["dismiss", findingId]
+  if (kind === "dismiss") return isText(expect) ? ["dismiss", findingId, "--expect", expect] : null
   if (kind === "restore") return ["unsnooze", findingId]
   return null
 }

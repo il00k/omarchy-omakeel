@@ -14,7 +14,7 @@ import unittest
 import unittest.mock
 
 import support  # noqa: F401  (sets the import path)
-from omakeel import cli, collect, model, state
+from omakeel import cli, collect, model, snooze, state
 from support import FakeRun, MISSING, fixture
 
 NOW = 1_800_000_000
@@ -437,6 +437,66 @@ class DismissCommandTests(CliTestCase):
         self.assertFalse(self.finding("pkg:openssl", after)["dismissed"])
         self.assertTrue(after["summary"]["barVisible"])
         self.assertEqual(after["summary"]["dismissed"], 0)
+
+    def test_a_pending_dismissal_is_never_seen_by_another_change_before_its_rescan_agrees(self):
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\n", "")
+        self.machine.invoke("scan", now=NOW + 1)
+        other = next(f["id"] for f in self.machine.document()["findings"] if f["id"] != "pkg:openssl")
+        pid_dir = os.path.join(self.machine.proc, "4242")
+        os.makedirs(pid_dir)
+        self.machine.write(os.path.join(pid_dir, "maps"), "7f00-7f10 r-xp 0 08:01 1 /usr/lib/libssl.so.3\n")
+        seen = {}
+        real_scan = cli._scan
+
+        def scan_after_another_snooze(paths, *args, **kwargs):
+            # Another change refreshes latest.json before the dismiss's rescan runs.
+            cli._change_snooze(paths, NOW + 2, other, 7)
+            seen["stored"] = snooze.parse_store(state.read_json(paths.snoozes, {}))
+            seen["published"] = self.finding("pkg:openssl")
+            return real_scan(paths, *args, **kwargs)
+
+        with unittest.mock.patch.object(cli, "_scan", scan_after_another_snooze):
+            code, _, _ = self.machine.invoke("dismiss", "pkg:openssl", now=NOW + 2)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertNotIn("pkg:openssl", seen["stored"])
+        self.assertFalse(seen["published"]["dismissed"])
+        self.assertNotIn("pkg:openssl", snooze.parse_store(state.read_json(self.machine.path("snoozes.json"), {})))
+        self.assertFalse(self.finding("pkg:openssl")["dismissed"])
+
+    def test_a_dismiss_from_the_board_is_refused_when_the_finding_changed_since_the_card(self):
+        card = self.finding("firewall:ufw")
+        code, out, err = self.machine.invoke("dismiss", "firewall:ufw", "--expect", "0" * 16, now=NOW + 1)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("It changed since the board showed it", err)
+        self.assertFalse(os.path.exists(self.machine.path("snoozes.json")))
+        self.assertFalse(self.finding("firewall:ufw")["dismissed"])
+        code, _, _ = self.machine.invoke("dismiss", "firewall:ufw", "--expect", card["fingerprint"], now=NOW + 2)
+        self.assertEqual(code, 0)
+        self.assertTrue(self.finding("firewall:ufw")["dismissed"])
+
+    def test_a_check_that_cannot_run_cannot_be_dismissed_for_good(self):
+        self.machine.routes["arch-audit --json"] = (1, "", "arch-audit broke")
+        self.machine.invoke("scan", now=NOW + 1)
+        gap = next(f for f in self.machine.document()["findings"] if f["kind"].startswith("tool-"))
+        self.assertEqual((gap["canDismiss"], gap["dismissBlock"]), (False, "coverage"))
+        code, _, err = self.machine.invoke("dismiss", gap["id"], now=NOW + 2)
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("A check that can't run can't be dismissed for good", err)
+        # A dismissal written by hand ends on the next scan.
+        record = {"until": None, "days": None, "created": NOW, "fingerprint": gap["fingerprint"],
+                  "severity": gap["severity"], "fixed": gap["fixed"]}
+        state.write_json(self.machine.path("snoozes.json"), {"version": 1, "snoozes": {gap["id"]: record}})
+        self.machine.invoke("scan", now=NOW + 3)
+        self.assertIn({"id": gap["id"], "reason": "cannot-dismiss"}, self.machine.document()["summary"]["woke"])
+
+    def test_agents_pin_refuses_expect_without_finding(self):
+        err = io.StringIO()
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(err):
+            cli.main(["agents-pin", "--expect", "abc"], env=self.machine.env, now=NOW)
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--expect needs --finding", err.getvalue())
 
     def test_a_dismiss_whose_rescan_cannot_run_the_check_keeps_the_dismissal_and_says_so(self):
         self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")

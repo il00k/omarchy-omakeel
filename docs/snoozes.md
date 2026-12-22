@@ -33,7 +33,7 @@ omakeel-scan unsnooze exposure:tcp:9000
 
 ## Dismiss as expected
 
-Some warnings are expected and stay that way, such as a server you run on purpose. Acknowledging one again every 7 or 30 days teaches you to click without reading, so OmaKeel offers a dismissal instead.
+Some warnings and quiet findings are expected and stay that way, such as a server you run on purpose. Acknowledging one again every 7 or 30 days teaches you to click without reading, so OmaKeel offers a dismissal instead.
 
 On the review board, with the finding selected, press **Dismiss as expected**. The caption above it says what it does: "Hides it until something about it changes. Press Restore finding on the Dismissed tab to bring it back." The board then says "Dismissed as expected.", the finding moves to the **Dismissed** tab, and its dot in the list becomes a hollow ring.
 
@@ -46,7 +46,7 @@ omakeel-scan dismiss exposure:tcp:9000    # dismiss as expected
 omakeel-scan unsnooze exposure:tcp:9000   # restore it
 ```
 
-`dismiss` judges the finding as the last scan saw it, saves the dismissal, and scans again at once. The bar and the board show the finding as dismissed only once that scan agrees. If the finding changed since the last scan, for example a program started to use the package and made it urgent, that scan ends the dismissal before it is ever shown, the board says why, and `dismiss` exits with code 5. If the check behind the finding could not run on that scan, the dismissal is kept and applies once the check runs again. It exits with code 2 if the id is unknown, 3 if there is no scan yet, and 4, with the reason, if the finding cannot be dismissed for good.
+`dismiss` judges the finding as the last scan saw it, then scans again at once with the dismissal held in memory. It is saved to `snoozes.json`, and the bar and the board show the finding as dismissed, only once that scan agrees, so no other change and no interrupted dismiss can hide it earlier. The board also passes `--expect` with the card's fingerprint. If a scan changed the finding after the card was drawn, nothing is dismissed and `dismiss` exits with code 5. If the finding changed since the last scan, for example a program started to use the package and made it urgent, that scan ends the dismissal before it is ever shown, the board says why, and `dismiss` exits with code 5. If the check behind the finding could not run on that scan, the dismissal is kept and applies once the check runs again. It exits with code 2 if the id is unknown, 3 if there is no scan yet, and 4, with the reason, if the finding cannot be dismissed for good.
 
 ### What cannot be dismissed
 
@@ -56,9 +56,10 @@ A dismissal must never bury a real risk, so some findings can only be fixed, pin
 | --- | --- | --- |
 | A key or password in a file (`agent-plaintext-secret`, `agent-credential-perms`) | A leaked key stays leaked | Move it out of the file. **Acknowledge 7d** or **30d** while you do |
 | AI agent drift (`agent-mcp-drift`, `agent-skill-drift`, `agent-config-drift`) | Pinning is the way to trust a change | Press **Pin this change** after you review it |
+| A check that cannot run (`tool-*`, such as `tool-ss-unavailable` or `tool-arch-audit-failed`) | Part of this computer would go unchecked, without a word | Fix the cause, switch the check off on the **Checks** tab if you do not need it, or acknowledge it for 7 or 30 days |
 | Any urgent finding | It needs action now | Fix it, or acknowledge it for 7 or 30 days |
 
-For a key or password in a file and for an urgent finding, the board shows the reason in place of the button. A drift shows **Pin this change** instead. The scanner checks the same rule on every scan, so a dismissal written into `snoozes.json` by hand for one of these findings ends at once, with the reason "it cannot be dismissed for good".
+For a key or password in a file, a check that cannot run, and an urgent finding, the board shows the reason in place of the button. A drift shows **Pin this change** instead. The scanner checks the same rule on every scan, so a dismissal written into `snoozes.json` by hand for one of these findings ends at once. For a key, a check that cannot run, or a drift, the reason is "it cannot be dismissed for good" (`cannot-dismiss`). For an urgent finding, it is "it became urgent" (`urgent`).
 
 ## Where snoozes are stored
 
