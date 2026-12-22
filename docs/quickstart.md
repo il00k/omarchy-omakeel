@@ -77,6 +77,8 @@ These commands work while the shield is hidden.
 
 The findings are on the left. Press `j` and `k` to move through them, and read the selected one on the right. **Overview** says why it matters, and **Recommended fix** says what to do. OmaKeel never runs a fix for you. Press `Esc` to close the board.
 
+Press **?** in the board header for a short tour of the board inside the board itself. Its **Open full Help** button opens the [Help page](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser.
+
 ## 7. Rescan after a fix
 
 Press **Rescan** on the peek card or the board. From a terminal:

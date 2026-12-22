@@ -9,6 +9,7 @@ import Quickshell
 //   drag-close     drag the grip and close with the button still down
 //   expand-close   press Expand and close at once
 //   drag-expanded  drag the expanded board and let go, then close
+//   quick-start    click ?, check the Quick Start, then press Escape twice
 ShellRoot {
   id: harness
   readonly property string scenario: Quickshell.env("OMAKEEL_SCENARIO")
@@ -97,6 +98,7 @@ ShellRoot {
 
   function waitForCard() {
     if (board.item.load !== "ok" || !board.item.sizeReady) return
+    if (harness.scenario === "quick-start") { openQuickStart(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -104,6 +106,56 @@ ShellRoot {
     if (harness.scenario !== "show") board.item.close()
     result.unloaded = board.item === null
     report(result)
+  }
+
+  property var quick: ({})
+
+  function visibleText(part) {
+    var hit = find(content(), function(o) { return typeof o.text === "string" && o.text === part })
+    return hit !== null && hit.visible && hit.width > 0
+  }
+
+  function openQuickStart() {
+    harness.quick.before = shown()
+    var toggle = find(content(), function(o) { return o.text === "?" && o.tooltipText !== undefined })
+    mouse.mouseClick(toggle, toggle.width / 2, toggle.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
+    harness.stage = checkQuickStart
+  }
+
+  function checkQuickStart() {
+    var pane = find(content(), function(o) { return o.contentHeight !== undefined && o.parent && o.parent.color !== undefined
+      && find(o, function(c) { return c.text === "Open full Help" }) !== null })
+    harness.quick.opened = board.item.quickStart
+    harness.quick.helpShown = visibleText("Open full Help")
+    harness.quick.cards = ["What the levels mean", "Moving around the board", "What it checks", "Read-only by design"]
+      .filter(function(title) { return visibleText(title.toUpperCase()) }).length
+    harness.quick.scrolls = pane !== null && pane.contentHeight > pane.height
+    harness.quick.paneInCard = pane !== null && pane.height > 0
+      && pane.mapToItem(content(), 0, pane.height).y <= content().height
+    harness.quick.during = shown()
+    // j would move the hidden list if the Quick Start let it through.
+    harness.quick.selectedBefore = board.item.selectedIndex
+    mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
+    harness.stage = firstEscape
+  }
+
+  function firstEscape() {
+    harness.quick.selectedAfter = board.item.selectedIndex
+    mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+    harness.stage = secondEscape
+  }
+
+  function secondEscape() {
+    harness.quick.closedByEscape = !board.item.quickStart
+    harness.quick.boardStillOpen = board.item.opened
+    harness.quick.after = shown()
+    mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+    harness.stage = afterEscape
+  }
+
+  function afterEscape() {
+    harness.quick.unloaded = board.item === null
+    report(harness.quick)
   }
 
   TestEvent { id: mouse }
@@ -119,7 +171,7 @@ ShellRoot {
     interval: 100
     running: true
     repeat: true
-    onTriggered: if (board.item) harness.stage()
+    onTriggered: if (board.item || harness.stage === afterEscape) harness.stage()
   }
 
   // Says where it got stuck, rather than leaving the test to time out.

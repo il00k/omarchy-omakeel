@@ -56,6 +56,16 @@ The `Checks` tab lists each scanner check as a switch, with a hint that says wha
 
 When a missing tool stops a switched-on check, the board shows a prerequisite card with the install command. The command is for copying only. The board never runs it, and the card says so.
 
+## Quick Start
+
+The **?** button in the header opens a short Quick Start over the tabs, below the header. It has four cards: the levels and the bar icon, moving around and resizing the board, what OmaKeel checks, and what it never does. The text is the `quickstart.*` keys in `i18n/en.json`, listed in order by `Model.QUICK_START`. The pane scrolls when it does not fit.
+
+- It opens only from **?** and closes with **?**, **Back to the board**, or `Esc`. The first `Esc` closes the Quick Start, and the next one closes the board. Every open of the board starts with it closed.
+- While it is open, `j`, `k`, and the arrow keys do not move the findings list under it, and it takes clicks and the wheel so nothing under it reacts. `F11` still expands or restores the board.
+- It never changes the board's size or saves anything. The grip stays on top and works while it is open.
+- **Open full Help** passes the fixed address `Model.HELP_URL`, `https://github.com/il00k/omarchy-omakeel/wiki/Help`, to `Qt.openUrlExternally`. No shell runs, and no part of the address comes from `latest.json`.
+- It draws on the popup background and the same cards and buttons as the rest of the board, so it keeps the contrast checked below.
+
 ## Theme contrast
 
 The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the tests cover (two dark, two light). `tests/theme-contrast.test.js` checks every primary and secondary text pair the board draws: the card, tiles, badges, buttons, chips, and snippets. It uses palette fixtures copied from the stock `colors.toml` files. When `/usr/share/omarchy/themes` is installed, the test also checks that the fixtures still match it. Secondary text uses foreground at 0.9 alpha. The muted token is not used for readable text.

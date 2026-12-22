@@ -512,6 +512,19 @@ function boardFindings(findings, filter, query) {
 
 var VIEWS = ["findings", "mcp", "checks"]
 
+// The full Help page, opened by the Quick Start's Help button. A fixed HTTPS
+// address: the board never builds it from latest.json or any other input.
+var HELP_URL = "https://github.com/il00k/omarchy-omakeel/wiki/Help"
+
+// The in-app Quick Start, as i18n keys: one card per topic, a heading and a
+// few short lines. The full Help page holds everything else.
+var QUICK_START = [
+  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.hidden", "quickstart.status.unknown"] },
+  { heading: "quickstart.board", lines: ["quickstart.board.move", "quickstart.board.grip", "quickstart.board.expand", "quickstart.board.remember"] },
+  { heading: "quickstart.checks", lines: ["quickstart.checks.cves", "quickstart.checks.kernel", "quickstart.checks.ports", "quickstart.checks.agents", "quickstart.checks.optin"] },
+  { heading: "quickstart.safe", lines: ["quickstart.safe.read", "quickstart.safe.agents", "quickstart.safe.fixes"] }
+]
+
 // The tab to show. The MCP tab needs servers, so a request for it, or a
 // rescan that removes the last server while it is open, lands on findings.
 function boardView(requested, mcp) {
@@ -520,10 +533,10 @@ function boardView(requested, mcp) {
 }
 
 // The list step for a key: j and Down move down, k and Up move up. Only the
-// findings tab has a list, and j and k are letters while the search box has
-// focus.
-function listStep(view, key, searchFocused) {
-  if (view !== "findings") return 0
+// findings tab has a list, the Quick Start covers it while open, and j and k
+// are letters while the search box has focus.
+function listStep(view, key, searchFocused, quickStart) {
+  if (view !== "findings" || quickStart === true) return 0
   if (key === "down" || (key === "j" && !searchFocused)) return 1
   if (key === "up" || (key === "k" && !searchFocused)) return -1
   return 0

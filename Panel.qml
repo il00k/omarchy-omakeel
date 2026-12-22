@@ -49,6 +49,9 @@ Item {
   property var rows: []
   // findings | mcp | checks: the tab the left and right panes show.
   property string view: "findings"
+  // The Quick Start covers the board under the header while open. The tab
+  // under it stays as it was, so closing it returns to the same place.
+  property bool quickStart: false
   property string promptTarget: Model.TARGETS[0].id
   // Send to agent, as the Model.sendReduce state machine. The finding is
   // captured at the click, so a reply never lands on another card, and the
@@ -205,6 +208,7 @@ Item {
     root.filter = "all"
     root.query = ""
     root.view = "findings"
+    root.quickStart = false
     root.sendEvent({ type: "reset" })
     searchField.text = ""
     root.selectedIndex = 0
@@ -406,6 +410,17 @@ Item {
     root.copiedKey = key
     copiedTimer.restart()
     Quickshell.execDetached(["wl-copy", "--", text])
+  }
+
+  // The keys go back to the board, so j and k never type into the search box
+  // hidden under the Quick Start, and Escape reaches the Quick Start first.
+  function toggleQuickStart() {
+    root.quickStart = !root.quickStart
+    keyCatcher.forceActiveFocus()
+  }
+
+  function openHelp() {
+    Qt.openUrlExternally(Model.HELP_URL)
   }
 
   function openCve(url) {
@@ -849,9 +864,11 @@ Item {
         Keys.onPressed: function(event) {
           // List keys move the findings list only, so the MCP and Checks tabs
           // keep their own scrolling and the search box keeps j and k.
-          var step = Model.listStep(root.view, root.keyName(event.key), searchField.activeFocus)
+          var step = Model.listStep(root.view, root.keyName(event.key), searchField.activeFocus, root.quickStart)
           if (event.key === Qt.Key_Escape) {
-            root.close()
+            // Escape closes the Quick Start first, so it never closes the board under it.
+            if (root.quickStart) root.toggleQuickStart()
+            else root.close()
             event.accepted = true
           } else if (event.key === Qt.Key_F11) {
             // F11 expands or restores the board, as in most desktop apps.
@@ -874,6 +891,7 @@ Item {
 
           // Header: title, scan time, and the count tiles
           Row {
+            id: boardHeader
             width: parent.width
             spacing: Style.space(10)
 
@@ -903,6 +921,17 @@ Item {
               id: headerButtons
               spacing: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
+
+              Button {
+                id: quickStartButton
+                text: strings.t("board.quickstart")
+                tooltipText: strings.t("board.quickstart.tip")
+                bordered: true
+                selected: root.quickStart
+                anchors.verticalCenter: parent.verticalCenter
+                Accessible.name: strings.t("board.quickstart.name")
+                onClicked: root.toggleQuickStart()
+              }
 
               Button {
                 id: expandButton
@@ -1898,6 +1927,90 @@ Item {
                     Caption {
                       width: parent.width
                       text: strings.t("board.prereq.never")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // The Quick Start: a short tour of the board under the header, with a
+        // link to the full Help. It is drawn over the tabs rather than in
+        // place of them, so the header, the grip and the board's size stay as
+        // they are, and nothing under it takes a click or the wheel.
+        Rectangle {
+          id: quickStartPane
+          visible: root.quickStart
+          x: boardColumn.x
+          y: boardColumn.y + boardHeader.height + boardColumn.spacing
+          width: boardColumn.width
+          height: Math.max(0, boardColumn.height - boardHeader.height - boardColumn.spacing)
+          color: root.background
+
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onWheel: function(wheel) { wheel.accepted = true }
+          }
+
+          Flickable {
+            id: quickStartFlick
+            anchors.fill: parent
+            clip: true
+            contentWidth: width
+            contentHeight: quickStartColumn.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+            onVisibleChanged: if (visible) contentY = 0
+
+            Column {
+              id: quickStartColumn
+              width: quickStartFlick.width
+              spacing: Style.space(10)
+
+              Label {
+                width: parent.width
+                text: strings.t("quickstart.title")
+                font.pixelSize: Style.font.subtitle
+                font.bold: true
+              }
+              Caption {
+                width: parent.width
+                text: strings.t("quickstart.intro")
+              }
+              Row {
+                spacing: Style.space(8)
+
+                Button {
+                  id: helpButton
+                  text: strings.t("quickstart.help")
+                  tooltipText: strings.t("quickstart.help.tip")
+                  bordered: true
+                  Accessible.name: text
+                  onClicked: root.openHelp()
+                }
+                Button {
+                  text: strings.t("quickstart.close")
+                  bordered: true
+                  Accessible.name: text
+                  onClicked: root.toggleQuickStart()
+                }
+              }
+
+              Repeater {
+                model: Model.QUICK_START
+                delegate: Card {
+                  id: quickStartCard
+                  required property var modelData
+                  heading: strings.t(quickStartCard.modelData.heading)
+
+                  Repeater {
+                    model: quickStartCard.modelData.lines
+                    delegate: Label {
+                      required property var modelData
+                      width: parent.width
+                      text: strings.t(modelData)
                     }
                   }
                 }

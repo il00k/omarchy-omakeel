@@ -125,3 +125,21 @@ test("a scan that fails is shown even when the notices were scrolled down", { sk
   withBoard(document, ({ play }) =>
     assert.deepEqual(play("failed-scan"), { scrolledAway: true, messageInView: true }))
 })
+
+test("? opens the Quick Start over the board, Escape closes it before the board, and the size stays", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const quick = play("quick-start")
+    assert.equal(quick.opened, true, "clicking ? opens the Quick Start")
+    assert.equal(quick.helpShown, true, "the Help button is shown")
+    assert.equal(quick.cards, 4, "every topic card is shown")
+    assert.equal(quick.paneInCard, true, "the Quick Start stays inside the card")
+    assert.equal(quick.scrolls, true, "the default board scrolls the Quick Start rather than cutting it off")
+    assert.equal(quick.selectedAfter, quick.selectedBefore, "j does not move the list under the Quick Start")
+    assert.equal(quick.closedByEscape, true, "the first Escape closes the Quick Start")
+    assert.equal(quick.boardStillOpen, true, "the first Escape leaves the board open")
+    assert.equal(quick.unloaded, true, "the second Escape closes the board")
+    assert.deepEqual(quick.during, quick.before, "opening the Quick Start does not resize the board")
+    assert.deepEqual(quick.after, quick.before, "closing it does not resize the board")
+    assert.equal(config(), null, "the Quick Start saves nothing")
+  })
+})
