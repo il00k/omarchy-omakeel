@@ -109,13 +109,17 @@ If you select another finding or close the board before you confirm, the confirm
 | `k` or `Up` | **Findings** tab | Selects the previous finding. Before the first one it goes to the last |
 | `Down` and `Up` | Search box | Still move through the findings |
 | `j` and `k` | Search box | Type the letters. Click a finding to leave the search box |
+| `Page Down`, `Page Up` | **Findings** tab, also in the search box | Scroll the selected finding's detail by a page, down to its fix and buttons |
+| `Shift+Down`, `Shift+Up` | **Findings** tab, also in the search box | Scroll the selected finding's detail by a line |
+| `j`, `k`, `Down`, `Up` | **MCP servers** and **Checks** tabs | Scroll the tab by a line |
+| `Page Down`, `Page Up` | **MCP servers** and **Checks** tabs | Scroll the tab by a page |
 | `F11` | Anywhere on the board | Same as **Expand** or **Restore** |
 | `j`, `k`, `Down`, `Up` | Quick Start open | Scroll the Quick Start by a line |
 | `Page Down`, `Page Up` | Quick Start open | Scroll the Quick Start by a page |
 | `Esc` | Quick Start open | Closes the Quick Start and leaves the board open |
 | `Esc` | Anywhere else on the board, also in the search box | Closes the board |
 
-On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. While the Quick Start is open they scroll it instead, and `Tab` does not reach the search box under it.
+On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. They scroll the tab or the Quick Start instead, and while the Quick Start is open `Tab` does not reach the search box under it.
 
 ### Mouse
 
@@ -127,6 +131,8 @@ On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `
 | Click the dimmed backdrop | Closes the board |
 | Drag the grip in the bottom-right corner | Resizes the board. See [Board size](#board-size) |
 | Double-click the grip | Returns the board to the default size and clears the saved size |
+| Wheel or two-finger scroll over a pane | Scrolls the findings list, the finding's detail, a tab, or the Quick Start |
+| Drag a scroll bar | Scrolls its pane. A bar shows on every pane with more than fits |
 
 ### Board size
 

@@ -58,7 +58,7 @@
   "quickstart.status.unknown": "A ? on the bar icon means a check could not run or a scan or read failed, so OmaKeel cannot say all is clear.",
   "quickstart.status.scanning": "A … on the bar icon means the first scan is running.",
   "quickstart.board": "Moving around the board",
-  "quickstart.board.move": "j, k and the arrows move through findings, or scroll this Quick Start while it is open. Esc closes it first.",
+  "quickstart.board.move": "j and k pick a finding. Page Down scrolls to its fix. Here, the keys scroll this. Esc closes it first.",
   "quickstart.board.grip": "Drag the corner grip to resize the board. Double-click it for the default size.",
   "quickstart.board.expand": "Expand, or F11, fills the screen. Restore goes back.",
   "quickstart.board.remember": "The board remembers its size and whether it is expanded (board_width, board_height, board_expanded), also after a restart.",

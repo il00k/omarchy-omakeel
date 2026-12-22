@@ -16,8 +16,15 @@ import Quickshell
 //                  scroll bar, scroll it with the wheel and keys, and try to
 //                  reach the board under it
 //   quick-start-rtl    the short board in a right-to-left layout
-// With OMAKEEL_GRAB set to a folder, the Quick Start scenarios save the card
-// there as PNGs at each step, for a look at the real thing.
+//   panes-small    on a short board, scroll the findings list, the detail
+//                  and the Checks and MCP tabs with the wheel, the keys and
+//                  the scroll bar, and filter the list until it fits
+//   panes-rtl      the short board's panes in a right-to-left layout
+//   panes-fit      on a tall board, the panes whose content fits
+//   panes-narrow   on the smallest board, every finding's detail buttons and
+//                  links, and the Send to agent confirmation, beside the bar
+// With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
+// the card there as PNGs, for a look at the real thing.
 ShellRoot {
   id: harness
   readonly property string scenario: Quickshell.env("OMAKEEL_SCENARIO")
@@ -107,6 +114,7 @@ ShellRoot {
   function waitForCard() {
     if (board.item.load !== "ok" || !board.item.sizeReady) return
     if (harness.scenario.indexOf("quick-start") === 0) { openQuickStart(); return }
+    if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -383,6 +391,254 @@ ShellRoot {
   function afterEscape() {
     harness.quick.unloaded = board.item === null
     report(harness.quick)
+  }
+
+  // ---- the board's own panes
+
+  property var panes: ({})
+  property var steps: []
+
+  // Runs one step a turn, so the board answers each before the next.
+  function nextStep() {
+    var step = harness.steps.shift()
+    step()
+  }
+
+  function findingList() {
+    return find(content(), function(o) { return o.positionViewAtIndex !== undefined })
+  }
+
+  // What a pane scrolls: the column of a Flickable, or the card of every row
+  // the list has made.
+  function paneContent(pane) {
+    if (!pane.itemAtIndex) return pane.contentItem.children.filter(function(o) { return o.spacing !== undefined })
+    var cards = []
+    for (var i = 0; pane.itemAtIndex(i); i++) cards.push(pane.itemAtIndex(i).children[0])
+    return cards
+  }
+
+  // A pane's scroll bar and where it sits beside the content, in the pane's
+  // own coordinates. textLeft and textRight span all of the content.
+  function paneState(pane) {
+    var bar = pane.ScrollBar.vertical
+    var b = bar.mapToItem(pane, 0, 0)
+    var lefts = paneContent(pane).map(function(o) { return o.mapToItem(pane, 0, 0).x })
+    var rights = paneContent(pane).map(function(o) { return o.mapToItem(pane, o.width, 0).x })
+    var handle = bar.contentItem.children[0]
+    return { overflows: pane.contentHeight > pane.height + 1,
+      shown: bar.visible && bar.width > 0 && bar.height > 0 && handle.height > 0,
+      barLeft: Math.round(b.x), barRight: Math.round(b.x + bar.width),
+      textLeft: Math.round(Math.min.apply(null, lefts)), textRight: Math.round(Math.max.apply(null, rights)),
+      width: Math.round(pane.width), pieces: lefts.length,
+      contentY: pane.contentY, maxY: Math.max(0, pane.contentHeight - pane.height), height: pane.height }
+  }
+
+  // Where the last thing the detail shows sits once it is scrolled to the end:
+  // the action buttons, inside the pane and not under its bar.
+  function lastInDetail(pane) {
+    var column = pane.contentItem.children.filter(function(o) { return o.spacing !== undefined })[0]
+    var shown = column.children.filter(function(o) { return o.visible && o.height > 0 })
+    var last = shown[shown.length - 1]
+    var p = last.mapToItem(pane, 0, 0)
+    return { top: Math.round(p.y), bottom: Math.round(p.y + last.height), height: Math.round(pane.height),
+      buttons: find(last, function(o) { return o.tooltipText !== undefined && o.visible }) !== null }
+  }
+
+  function wheelPane(pane, notches) {
+    wheelAt(pane, pane.width / 2, Math.min(pane.height / 2, 40), notches)
+  }
+
+  function startPanes() {
+    if (harness.scenario === "panes-rtl") {
+      content().LayoutMirroring.enabled = true
+      content().LayoutMirroring.childrenInherit = true
+    }
+    var p = harness.panes
+    var list = findingList()
+    var detail = board.item.scrollPanes.detail
+    var search = find(content(), function(o) { return o.placeholderText !== undefined })
+    p.card = shown()
+    // A look at the board first, with OMAKEEL_GRAB set.
+    var look = function() { grab(harness.scenario, function() { harness.stage = nextStep }) }
+    if (harness.scenario === "panes-rtl") {
+      harness.steps = [
+        look,
+        function() { p.list = paneState(list); p.detail = paneState(detail); board.item.setView("checks") },
+        function() { p.checks = paneState(board.item.scrollPanes.other); report(p) },
+      ]
+      harness.stage = nextStep
+      return
+    }
+    if (harness.scenario === "panes-narrow") {
+      p.worst = []
+      var measure = function(name) {
+        var edge = paneState(detail)
+        var column = paneContent(detail)[0]
+        // Buttons and the CVE links: everything in the detail that takes a click.
+        var hits = []
+        var walk = function(o) {
+          if (!o.visible) return
+          if (o.tooltipText !== undefined || (o.cursorShape === Qt.PointingHandCursor && o.parent !== column)) hits.push(o)
+          for (var i = 0; i < o.children.length; i++) walk(o.children[i])
+        }
+        walk(column)
+        var right = Math.max.apply(null, hits.map(function(o) { return Math.round(o.mapToItem(detail, o.width, 0).x) }))
+        p.worst.push({ name: name, clickable: hits.length, right: right, textRight: edge.textRight, barLeft: edge.barLeft })
+      }
+      harness.steps = []
+      for (var i = 0; i < board.item.rows.length; i++) (function(i) {
+        harness.steps.push(function() { board.item.selectIndex(i) })
+        harness.steps.push(function() { measure(board.item.selected.id) })
+      })(i)
+      // A longer translation: each action row's first button grows. Taking the
+      // first one, a row that does not wrap pushes the rest into the gutter.
+      var lengthen = function(text) {
+        var b = find(paneContent(detail)[0], function(o) { return o.tooltipText !== undefined && o.visible && o.text === text })
+        if (b) b.text = text + " " + text
+        return b !== null
+      }
+      harness.steps.push(function() { board.item.selectIndex(board.item.rows.map(function(f) { return f.id }).indexOf("cve-package-1")) })
+      harness.steps.push(function() { p.lengthened = ["Copy proof", "Acknowledge 7d"].filter(lengthen) })
+      harness.steps.push(function() { measure("longer labels") })
+      harness.steps.push(function() {
+        board.item.selectIndex(0)
+        board.item.sendEvent({ type: "start", finding: board.item.selected })
+        board.item.sendEvent({ type: "agent", serial: board.item.send.serial, exitCode: 0, output: "claude" })
+      })
+      harness.steps.push(function() { p.sendState = board.item.sendState; measure("send confirmation"); p.lengthenedSend = lengthen("Launch Claude Code") })
+      harness.steps.push(function() { measure("send confirmation, longer") })
+      harness.steps.push(function() { p.card = shown(); report(p) })
+      harness.stage = nextStep
+      return
+    }
+    if (harness.scenario === "panes-fit") {
+      harness.steps = [
+        // A finding short enough to fit, and the MCP tab, which is short too.
+        function() { p.list = paneState(list); search.text = "stale" },
+        function() { p.selected = board.item.selected.id; p.detail = paneState(detail); search.text = ""; board.item.setView("mcp") },
+        function() { p.mcp = paneState(board.item.scrollPanes.other); report(p) },
+      ]
+      harness.stage = nextStep
+      return
+    }
+    var bar = detail.ScrollBar.vertical
+    harness.steps = [
+      look,
+      function() {
+        p.list = paneState(list)
+        p.detail = paneState(detail)
+        p.selected = board.item.selectedIndex
+        wheelPane(detail, -1)
+      },
+      function() {
+        p.detailWheelY = detail.contentY
+        p.listYAfterDetailWheel = list.contentY
+        detail.contentY = 0
+        mouse.keyClick(Qt.Key_PageDown, Qt.NoModifier, 0)
+      },
+      function() {
+        p.detailPageY = detail.contentY
+        mouse.keyClick(Qt.Key_Down, Qt.ShiftModifier, 0)
+      },
+      function() {
+        p.detailShiftY = detail.contentY
+        p.selectedAfterScrollKeys = board.item.selectedIndex
+        mouse.keyClick(Qt.Key_Up, Qt.ShiftModifier, 0)
+      },
+      function() {
+        p.detailShiftUpY = detail.contentY
+        for (var i = 0; i < 20; i++) mouse.keyClick(Qt.Key_PageDown, Qt.NoModifier, 0)
+      },
+      function() {
+        p.detailEnd = paneState(detail)
+        p.last = lastInDetail(detail)
+        detail.contentY = 0
+        harness.handleY = handleCenter(bar)
+        mouse.mousePress(bar, bar.width / 2, harness.handleY, Qt.LeftButton, Qt.NoModifier, 0)
+        for (var i = 1; i <= 4; i++) mouse.mouseMove(bar, bar.width / 2, harness.handleY + i * 20, 0, Qt.LeftButton, Qt.NoModifier)
+        mouse.mouseRelease(bar, bar.width / 2, harness.handleY + 80, Qt.LeftButton, Qt.NoModifier, 0)
+      },
+      function() {
+        p.detailDragY = detail.contentY
+        mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
+      },
+      function() {
+        p.selectedAfterJ = board.item.selectedIndex
+        p.detailYAfterJ = detail.contentY
+        wheelPane(list, -1)
+      },
+      function() {
+        p.listWheelY = list.contentY
+        mouse.mouseClick(search, search.width / 2, search.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
+      },
+      function() {
+        p.searchFocused = search.activeFocus
+        mouse.keyClick(Qt.Key_PageDown, Qt.NoModifier, 0)
+      },
+      function() {
+        p.detailPageFromSearchY = detail.contentY
+        p.selectedAfterSearchPage = board.item.selectedIndex
+        mouse.keyClick(Qt.Key_Down, Qt.ShiftModifier, 0)
+      },
+      function() {
+        p.detailShiftFromSearchY = detail.contentY
+        p.selectedAfterSearchShift = board.item.selectedIndex
+        // j is a letter in the search box: it types, and moves nothing.
+        mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
+      },
+      function() {
+        p.searchText = search.text
+        search.text = "kernel"
+      },
+      function() {
+        p.filteredRows = board.item.rows.length
+        p.listFiltered = paneState(list)
+        search.text = ""
+        p.searchFocusedBeforeTab = search.activeFocus
+        p.selectedBeforeTabs = board.item.selectedIndex
+      },
+    ]
+    for (var view of ["checks", "mcp"]) harness.steps.push.apply(harness.steps, paneSteps(view))
+    harness.steps.push(function() { report(p) })
+    harness.stage = nextStep
+  }
+
+  // The keys and the wheel on the Checks or MCP tab.
+  function paneSteps(view) {
+    var p = harness.panes
+    var tab = {}
+    p[view] = tab
+    var other = function() { return board.item.scrollPanes.other }
+    return [
+      function() {
+        // Click the tab, as a user would, with the search box still focused on the first.
+        var button = find(content(), function(o) { return o.text === (view === "mcp" ? "MCP servers" : "Checks") && o.tooltipText !== undefined })
+        mouse.mouseClick(button, button.width / 2, button.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
+      },
+      function() {
+        tab.view = board.item.view
+        tab.rest = paneState(other())
+        mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
+      },
+      function() {
+        tab.jY = other().contentY
+        tab.selectedAfterJ = board.item.selectedIndex
+        mouse.keyClick(Qt.Key_PageDown, Qt.NoModifier, 0)
+      },
+      function() {
+        tab.pageY = other().contentY
+        mouse.keyClick(Qt.Key_K, Qt.NoModifier, 0)
+      },
+      function() {
+        tab.kY = other().contentY
+        other().contentY = 0
+        wheelPane(other(), -1)
+      },
+      function() {
+        tab.wheelY = other().contentY
+        tab.selected = board.item.selectedIndex
+      },
+    ]
   }
 
   TestEvent { id: mouse }

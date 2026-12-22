@@ -110,23 +110,25 @@ test("list keys stay off while the Quick Start is open, and come back when it cl
   assert.equal(M.listStep("findings", "down", false), 1, "an old caller with no Quick Start flag still moves")
 })
 
-test("keys scroll the Quick Start a line or a page, and never past either end", () => {
+test("keys scroll a pane a line or a page, and never past either end", () => {
   const line = 54
   const page = 400
   const content = 1000
   const end = content - page
-  assert.equal(M.quickStartScroll(0, "down", page, content, line), line)
-  assert.equal(M.quickStartScroll(0, "j", page, content, line), line)
-  assert.equal(M.quickStartScroll(100, "up", page, content, line), 100 - line)
-  assert.equal(M.quickStartScroll(100, "k", page, content, line), 100 - line)
-  assert.equal(M.quickStartScroll(0, "pagedown", page, content, line), page)
-  assert.equal(M.quickStartScroll(500, "pageup", page, content, line), 100)
-  assert.equal(M.quickStartScroll(end - 10, "pagedown", page, content, line), end, "stops at the end")
-  assert.equal(M.quickStartScroll(end, "j", page, content, line), end)
-  assert.equal(M.quickStartScroll(10, "pageup", page, content, line), 0, "stops at the top")
-  assert.equal(M.quickStartScroll(0, "k", page, content, line), 0)
-  assert.equal(M.quickStartScroll(0, "pagedown", page, 300, line), 0, "content that fits never scrolls")
-  assert.equal(M.quickStartScroll(120, "", page, content, line), 120, "other keys leave it")
+  assert.equal(M.scrollTo(0, "down", page, content, line), line)
+  assert.equal(M.scrollTo(0, "j", page, content, line), line)
+  assert.equal(M.scrollTo(100, "up", page, content, line), 100 - line)
+  assert.equal(M.scrollTo(100, "k", page, content, line), 100 - line)
+  assert.equal(M.scrollTo(0, "pagedown", page, content, line), page)
+  assert.equal(M.scrollTo(500, "pageup", page, content, line), 100)
+  assert.equal(M.scrollTo(end - 10, "pagedown", page, content, line), end, "stops at the end")
+  assert.equal(M.scrollTo(end, "j", page, content, line), end)
+  assert.equal(M.scrollTo(10, "pageup", page, content, line), 0, "stops at the top")
+  assert.equal(M.scrollTo(0, "k", page, content, line), 0)
+  assert.equal(M.scrollTo(0, "pagedown", page, 300, line), 0, "content that fits never scrolls")
+  assert.equal(M.scrollTo(0, "shiftdown", page, content, line), line, "Shift+Down is a line too")
+  assert.equal(M.scrollTo(100, "shiftup", page, content, line), 100 - line)
+  assert.equal(M.scrollTo(120, "", page, content, line), 120, "other keys leave it")
 })
 
 test("Escape closes the Quick Start before the board, and every open starts with it closed", () => {
@@ -153,14 +155,11 @@ test("the Quick Start never changes the board size or saves anything", () => {
 })
 
 test("the pane draws only on surfaces theme-contrast.test.js measures", () => {
-  // The popup background, Card, Label, Caption and Button, and the scroll
-  // bar, whose handle it measures too. Any other color would go unchecked.
+  // The popup background, Card, Label, Caption and Button, and the board's
+  // scroll bar, whose colors board-nav.test.js pins. Any other color would go unchecked.
   const colors = paneSource().match(/\bcolor: [^\n]*/g) || []
-  assert.deepEqual(colors, [
-    "color: root.background",
-    "color: quickStartBar.hot ? root.foreground : root.tinted(root.foreground, Model.SCROLL_HANDLE_ALPHA)",
-    "color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)",
-  ])
+  assert.deepEqual(colors, ["color: root.background"])
+  assert.match(paneSource(), /Controls\.ScrollBar\.vertical: PaneBar \{ id: quickStartBar; pane: quickStartFlick \}/)
   assert.doesNotMatch(paneSource(), /Commons\.Color|#[0-9a-fA-F]{6}|Qt\.rgba/)
   assert.match(read("tests/theme-contrast.test.js"), /"popup background"[\s\S]*"card \(fg 0\.04\)"/)
 })

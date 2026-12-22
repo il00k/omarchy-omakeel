@@ -153,7 +153,7 @@ for (const [name, fixture] of Object.entries(PALETTES)) {
   })
 }
 
-test("the Quick Start scroll bar handle clears 3:1 at rest and highlighted, on its track and the popup, on every stock palette", () => {
+test("the board's scroll bar handle clears 3:1 at rest and highlighted, on its track and the popup, on every stock palette", () => {
   const M = loadModel()
   for (const alpha of [M.SCROLL_TRACK_ALPHA, M.SCROLL_HANDLE_ALPHA]) assert.ok(alpha > 0 && alpha <= 1, String(alpha))
   const failing = []
