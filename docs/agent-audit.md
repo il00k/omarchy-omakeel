@@ -155,8 +155,9 @@ judged the same way. Formatting, key order, server renames, other fields and
 removed settings are never flagged. A scan that could not read every file
 records nothing.
 
-The finding lists each new setting in plain words and stays until you pin or
-snooze it. A snooze wakes when the file gains another setting. `agents-pin`
+The finding lists each new setting in plain words, up to five and then a count
+of the rest, and stays until you pin or snooze it. It is listed before the other
+agent findings, so the cap on how many are listed never drops it. A snooze wakes when the file gains another setting. `agents-pin`
 records the current settings exactly, so a removed setting that comes back is
 flagged again.
 

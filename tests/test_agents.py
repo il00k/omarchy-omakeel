@@ -1794,6 +1794,22 @@ class ConfigDriftTests(BoxTestCase):
         self.assertEqual(merged["capabilities"], {unread: ["b" * 32]})
         self.assertEqual(lines, [])
 
+    def test_more_gained_settings_than_the_proof_shows_are_counted(self):
+        hosts = {f"s{i}": {"url": f"https://h{i}.example.net/mcp"} for i in range(8)}
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers(hosts))
+        proof = found[0]["evidence"]["proof"].split("\n")
+        self.assertEqual(len(found[0]["gained"]), 8)
+        self.assertEqual(len(proof), 6)
+        self.assertEqual(proof[-1], "and 3 more new settings in this file; agents-pin accepts all of them")
+
+    def test_a_config_drift_survives_the_agent_findings_cap(self):
+        secrets = "\n".join(f'"k{i}_api_key": "{SECRET_PW}{i}",' for i in range(5))
+        self.box.write(".claude/settings.local.json", "{\n" + secrets + '\n"x": 1\n}\n', PRIVATE)
+        with mock.patch.object(agents, "AGENT_FINDINGS_MAX", 3):
+            found = self.scan_twice(self.SETTINGS, self.settings(), self.settings("bypassPermissions"))
+        self.assertEqual(len(self.agent_findings()), 3)
+        self.assertEqual(len(found), 1)
+
     def test_an_incomplete_walk_captures_nothing_and_alerts_nothing(self):
         self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
         with mock.patch.object(agents, "MAX_READS", 0):

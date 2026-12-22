@@ -1569,6 +1569,8 @@ def candidate_paths(agent_facts):
 # that leaves any out is incomplete, so no snooze is dropped for it.
 FINDINGS_PER_FILE = 10
 AGENT_FINDINGS_MAX = 200
+# model.py keeps six proof lines, so a drift lists five settings and a count of the rest.
+GAINED_PROOF_LINES = 5
 
 
 def _drift_id(server):
@@ -1592,9 +1594,39 @@ def _drift_id(server):
     return f'{_finding_id("agent-mcp-drift", _escape(path, ":#|"), line)}##{tail}'
 
 
+def _gained_proof(gained):
+    """One proof line per gained setting, and a count of the rest past what the board shows."""
+    lines = [f"new since you last accepted this file: {label} ({CAPABILITY_KINDS[found]})"
+             for found, label in sorted(gained.values())]
+    if len(lines) <= GAINED_PROOF_LINES + 1:
+        return lines
+    rest = len(lines) - GAINED_PROOF_LINES
+    return lines[:GAINED_PROOF_LINES] + [f"and {rest} more new settings in this file; agents-pin accepts all of them"]
+
+
 def _drafts(scan_facts):
-    """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order."""
+    """Every agent finding before the limits, as [path, kind, fields, proof], in a fixed order.
+
+    Config drift comes first, at most one per file, so the findings cap never drops it.
+    """
     out = []
+    owasp, docs = RULE_TAGS["config-drift"]
+    for path, gained in sorted(_gained(scan_facts).items()):
+        kind = "agent-config-drift"
+        out.append([path, kind, {
+            "id": _finding_id(kind, path, None),
+            "params": {
+                "server": None, "path": path, "line": None,
+                "agent": scan_facts["capabilities"][path]["agent"], "rule": "config-drift",
+                "owasp": list(owasp), "docs": list(docs),
+            },
+            # Outside params, so it is not in the finding's fingerprint: a snooze
+            # compares it as a set, and only a setting it never covered wakes it.
+            "gained": sorted(gained),
+            "fixText": "Check the new settings listed above. If you added them, run omakeel-scan agents-pin "
+                       "to accept them. Otherwise remove them.",
+            "severity": "Medium", "owasp": list(owasp), "docs": list(docs),
+        }, _gained_proof(gained)])
     for issue in scan_facts["issues"]:
         out.append([issue["path"], issue["kind"], {
             "id": issue["id"], "params": issue["params"], "fix": issue["fix"], "fixText": issue["fixText"],
@@ -1635,26 +1667,6 @@ def _drafts(scan_facts):
             "fixText": "If you made this change, run the pin command (omakeel-scan agents-pin) to accept it. Otherwise restore the previous file.",
             "severity": "Medium", "owasp": list(RULE_TAGS["skill-drift"][0]), "docs": list(RULE_TAGS["skill-drift"][1]),
         }, ["this skill file differs from the version you accepted", f"hash {old} -> {new}"]])
-    owasp, docs = RULE_TAGS["config-drift"]
-    for path, gained in sorted(_gained(scan_facts).items()):
-        kind = "agent-config-drift"
-        out.append([path, kind, {
-            "id": _finding_id(kind, path, None),
-            "params": {
-                "server": None, "path": path, "line": None,
-                "agent": scan_facts["capabilities"][path]["agent"], "rule": "config-drift",
-                "owasp": list(owasp), "docs": list(docs),
-            },
-            # Outside params, so it is not in the finding's fingerprint: a snooze
-            # compares it as a set, and only a setting it never covered wakes it.
-            "gained": sorted(gained),
-            "fixText": "Check the new settings listed above. If you added them, run omakeel-scan agents-pin "
-                       "to accept them. Otherwise remove them.",
-            "severity": "Medium", "owasp": list(owasp), "docs": list(docs),
-        }, [
-            f"new since you last accepted this file: {label} ({CAPABILITY_KINDS[found]})"
-            for found, label in sorted(gained.values())
-        ]])
     return out
 
 
