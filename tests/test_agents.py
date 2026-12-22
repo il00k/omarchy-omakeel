@@ -1975,6 +1975,81 @@ class ConfigDriftTests(BoxTestCase):
                 self.assertEqual([f["params"]["line"] for f in risky], [allow_line])
                 self.assertEqual(risky[0]["params"]["path"], path)
 
+    def test_a_pin_that_catches_a_captured_config_mid_write_never_accepts_its_new_risk(self):
+        self.box.write(self.SETTINGS, self.settings(), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        code, out, _ = self.box.invoke("agents-pin", now=NOW + 60)
+        self.assertEqual(code, 0)
+        self.assertIn(f"kept settings {self.box.path(self.SETTINGS)} (it does not parse, and no risky setting "
+                      "was accepted for it)", out)
+        self.assertEqual(self.baseline()["pending"], [])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.assertIn("bypassPermissions skips approval prompts", self.only("agent-config-drift")["evidence"]["proof"])
+
+    def test_a_first_pin_marks_a_config_that_does_not_parse_as_pending(self):
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        code, out, _ = self.box.invoke("agents-pin", now=NOW)
+        self.assertIn(f"pending settings {self.box.path(self.SETTINGS)}", out)
+        self.assertEqual(self.baseline()["pending"], [self.box.path(self.SETTINGS)])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.drifts(), [])
+
+    def test_a_pending_config_that_is_deleted_is_no_longer_pending(self):
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        self.box.invoke("scan", now=NOW)
+        self.assertEqual(self.baseline()["pending"], [self.box.path(self.SETTINGS)])
+        os.unlink(self.box.path(self.SETTINGS))
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.baseline()["pending"], [])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.only("agent-config-drift")
+
+    def test_many_deny_lists_in_a_large_config_are_checked_in_linear_time(self):
+        rows = '{"permissions":{"deny":[]}},\n' * 20_000
+        text = '{"permissions":{"defaultMode":"bypassPermissions"},"items":[\n' + rows + '{}]}\n'
+        self.box.write(self.SETTINGS, text, PRIVATE)
+        started = time.perf_counter()
+        facts_out = self.box.scan()
+        self.assertLess(time.perf_counter() - started, 3.0)
+        self.assertEqual([i["params"]["line"] for i in facts_out["issues"] if i["kind"] == "agent-risky-flag"], [1])
+
+    def test_every_option_that_takes_a_value_is_skipped_with_its_value(self):
+        alerts = {
+            "npm-config-value": (["npx", "--allow-scripts", "foo", "-p", "unpinned-evil", "cmd"],
+                                 "runs npx unpinned-evil without a pinned version"),
+            "uv-torch-backend": (["uvx", "--torch-backend", "cpu", "--with", "unpinned-dep", "tool==1.0.0"],
+                                 "runs uvx unpinned-dep without a pinned version"),
+        }
+        for name, (argv, words) in alerts.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                found = self.scan_twice(self.MCP, self.servers({}), self.servers({"s": {"command": argv[0], "args": argv[1:]}}), box)
+                self.assertEqual(len(found), 1)
+                self.assertIn(words, found[0]["evidence"]["proof"])
+                self.assertEqual(len(found[0]["gained"]), 1)
+        quiet = {
+            "uv-platform-and-newer": ["uvx", "--python-platform", "linux", "--exclude-newer-package", "a=2024-01-01",
+                                      "tool==1.0.0"],
+            "uv-equals-forms": ["uvx", "--torch-backend=cpu", "--python-platform=linux", "tool==1.0.0"],
+            "npm-switch-then-command": ["npx", "--prefer-offline", "server@1.0.0", "-p", "SuperSecretDbPassword123"],
+            "npm-value-equals": ["npx", "--registry=https://registry.example.net/", "server@1.0.0"],
+            "npm-shorthand-with-value": ["npx", "-d", "server@1.0.0", "-p", "SuperSecretDbPassword123"],
+        }
+        for name, argv in quiet.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({"s": {"command": argv[0], "args": argv[1:]}})
+                self.assertEqual(self.scan_twice(self.MCP, self.servers({}), after, box), [])
+                with open(os.path.join(box.state, "omakeel", "latest.json"), encoding="utf-8") as handle:
+                    self.assertNotIn("SuperSecretDbPassword123", handle.read())
+
     def test_an_incomplete_walk_captures_nothing_and_alerts_nothing(self):
         self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)
         with mock.patch.object(agents, "MAX_READS", 0):

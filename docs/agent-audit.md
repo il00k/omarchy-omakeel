@@ -137,7 +137,11 @@ finding for that file. Three kinds count:
   rule under `permissions.deny` or `permissions.ask` restricts the agent, so it
   never counts. A `deny` or `ask` key anywhere else, such as an MCP server of
   that name, is judged like any other. A number too long for Python's own JSON
-  reader does not stop the file from being read.
+  reader does not stop the file from being read. In a JSON config, a line whose
+  only match sits inside such a `deny` or `ask` list is not reported as an
+  `agent-risky-flag` either. A TOML config is not checked that way, so a deny
+  line in TOML can still be reported; no supported agent keeps permission
+  lists in TOML, and the drift check reads TOML from its parsed values.
 - **Unpinned package.** An MCP server started by `npx`, `bunx`, `pnpx` or `uvx`
   with no exact version, such as `npx -y foo`. It installs the newest `foo` each
   run. `foo` and `foo@latest` are the same setting, so switching between them is
@@ -147,7 +151,11 @@ finding for that file. Three kinds count:
   beside the tool. The runner's own flags end at the first argument that is
   not a flag (the package or command), or at `--`. A `-p` or `--from` after
   that belongs to the command, as in `npx -y server@1.0.0 -p 8080`, so it is
-  never read as a package. A package that holds a URL, alone or after a name as in
+  never read as a package. Every option that takes a value is skipped with its
+  value, in both `--option value` and `--option=value` forms: for `npx`, every
+  npm config that is not a switch, read with npm's own tables and shorthands,
+  as `npx` does; for `uvx`, every option its help lists with a value.
+  `tools/runner-flags.py` prints both tables from the installed npm and uv. A package that holds a URL, alone or after a name as in
   `name @ https://...` or `alias@https://...`, is shown by its scheme and host
   only, never its user, password, path or query, and its host also counts as
   a remote server. A URL with no host is shown as a local file or a package URL.
@@ -164,11 +172,15 @@ removed settings are never flagged. A scan that could not read every file
 records nothing.
 
 A config that does not parse, for example while an agent is rewriting it, is
-not judged. What you accepted for it stays, also through `agents-pin`, and the
-scan keeps every agent snooze, since it cannot tell whether that file's drift
-is gone. A config that did not parse when the baseline was first recorded or
-pinned is listed as pending in `agents-baseline.json`, and the first scan that
-can parse it records its settings without an alert.
+not judged. What you accepted for it stays, also through `agents-pin`, and for
+a config you accepted with no risky settings that is nothing, so a risk it
+gains still alerts once it parses. The scan keeps every agent snooze, since it
+cannot tell whether that file's drift is gone. Only a config that did not
+parse when the baseline was first recorded (by the first scan or the first
+pin) is listed as pending in `agents-baseline.json`. The first scan that can
+parse it records its settings without an alert. A pending config that a
+complete scan no longer finds leaves the list, so a file made later at that
+path is judged like any new one.
 
 The finding lists each new setting in plain words, one per line. With seven or
 more, it lists five and then a count of the rest, so the proof never passes six
