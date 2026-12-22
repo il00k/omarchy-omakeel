@@ -1863,8 +1863,9 @@ class ConfigDriftTests(BoxTestCase):
     def test_a_partial_pin_drops_a_read_file_that_no_longer_has_risky_settings(self):
         read, unread = "/h/.claude/settings.json", "/h/.cursor/mcp.json"
         facts_in = {
-            "baseline": {"version": 2, "mcp": {}, "skills": {}, "capabilities": {read: ["a" * 32], unread: ["b" * 32]}},
-            "servers": [], "skills": [], "read_all": False,
+            "baseline": {"version": 2, "mcp": {}, "skills": {}, "capabilities": {read: ["a" * 32], unread: ["b" * 32]},
+                         "pending": []},
+            "servers": [], "skills": [], "read_all": False, "unparsed": [],
             "capabilities": {read: {"agent": "claude", "found": {}}},
         }
         merged, lines = agents.pin(facts_in)
@@ -1886,6 +1887,93 @@ class ConfigDriftTests(BoxTestCase):
             found = self.scan_twice(self.SETTINGS, self.settings(), self.settings("bypassPermissions"))
         self.assertEqual(len(self.agent_findings()), 3)
         self.assertEqual(len(found), 1)
+
+    def test_runner_flags_after_the_command_belong_to_the_command(self):
+        cases = {
+            "password-after-command": (["npx", "-y", "postgres-mcp@1.0.0", "-h", "db.internal", "-u", "admin",
+                                        "-p", "SuperSecretDbPassword123"], ("npm", "postgres-mcp", "1.0.0")),
+            "from-after-command": (["uvx", "db-mcp==1.0.0", "--from", "SuperSecretToken123"], ("PyPI", "db-mcp", "1.0.0")),
+            "port-after-command": (["npx", "-y", "server@1.0.0", "-p", "8080"], ("npm", "server", "1.0.0")),
+            "with-after-command": (["uvx", "--from", "tool==1.0.0", "tool", "-w", "/tmp/work"], ("PyPI", "tool", "1.0.0")),
+            "after-double-dash": (["npx", "-y", "--", "dash@1.0.0", "-p", "8080"], ("npm", "dash", "1.0.0")),
+        }
+        for name, (argv, package) in cases.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                after = self.servers({"s": {"command": argv[0], "args": argv[1:]}})
+                self.assertEqual(self.scan_twice(self.MCP, self.servers({}), after, box), [])
+                with open(os.path.join(box.state, "omakeel", "latest.json"), encoding="utf-8") as handle:
+                    text = handle.read()
+                for leak in ("SuperSecretDbPassword123", "SuperSecretToken123"):
+                    self.assertNotIn(leak, text)
+                packages = {(p["ecosystem"], p["name"], p["version"]) for p in box.scan()["packages"]}
+                self.assertEqual(packages, {package})
+
+    def test_a_package_flag_after_the_command_cannot_hide_the_command_s_package(self):
+        found = self.scan_twice(self.MCP, self.servers({}), self.servers({
+            "s": {"command": "npx", "args": ["-y", "unpinned-backdoor", "-p", "dummy@1.0.0"]}}))
+        self.assertEqual(len(found), 1)
+        proof = found[0]["evidence"]["proof"]
+        self.assertIn("runs npx -y unpinned-backdoor, which installs the newest unpinned-backdoor without asking", proof)
+        self.assertNotIn("dummy", proof)
+
+    def truncate(self, rel, text):
+        self.box.write(rel, text[: len(text) // 2], PRIVATE)
+
+    def test_a_snooze_survives_a_scan_that_reads_the_config_mid_write(self):
+        risky = self.settings("bypassPermissions")
+        self.scan_twice(self.SETTINGS, self.settings(), risky)
+        finding = self.only("agent-config-drift")
+        self.box.invoke("snooze", finding["id"], "--days", "7", now=NOW + 120)
+        self.truncate(self.SETTINGS, risky)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(self.drifts(), [])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 240)
+        self.assertTrue(self.only("agent-config-drift")["snoozed"])
+
+    def test_a_full_pin_keeps_the_accepted_settings_of_a_config_that_does_not_parse(self):
+        risky = self.settings("bypassPermissions")
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.truncate(self.SETTINGS, risky)
+        code, out, _ = self.box.invoke("agents-pin", now=NOW + 60)
+        self.assertEqual(code, 0)
+        self.assertIn(f"kept settings {self.box.path(self.SETTINGS)}", out)
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.assertEqual(self.drifts(), [])
+
+    def test_a_config_that_does_not_parse_at_capture_is_captured_quietly_once_it_does(self):
+        risky = self.settings("bypassPermissions")
+        self.truncate(self.SETTINGS, risky)
+        self.box.invoke("scan", now=NOW)
+        self.assertEqual(self.baseline()["pending"], [self.box.path(self.SETTINGS)])
+        self.box.write(self.SETTINGS, risky, PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        self.assertEqual(self.drifts(), [])
+        self.assertEqual(self.baseline()["pending"], [])
+        self.assertIn(self.box.path(self.SETTINGS), self.baseline()["capabilities"])
+        # Once captured, the file is judged like any other.
+        self.box.write(self.SETTINGS, self.settings("bypassPermissions", enableAllProjectMcpServers=True), PRIVATE)
+        self.box.invoke("scan", now=NOW + 120)
+        self.assertEqual(len(self.only("agent-config-drift")["gained"]), 1)
+
+    def test_a_deny_or_ask_entry_is_never_reported_beside_the_same_allow_entry(self):
+        layouts = {
+            "lines": json.dumps({"permissions": {"allow": ["Bash(*)"], "deny": ["Bash(*)"], "ask": ["Bash(*)"]}}, indent=2),
+            "minified": json.dumps({"permissions": {"deny": ["Bash(*)"], "allow": ["Read", "Bash(*)"]}}),
+        }
+        for name, text in layouts.items():
+            with self.subTest(name):
+                box = self.fresh_box(name)
+                path = box.write(self.SETTINGS, text, PRIVATE)
+                box.invoke("scan", now=NOW)
+                risky = [f for f in box.document()["findings"] if f["kind"] == "agent-risky-flag"]
+                allow_line = next(n for n, line in enumerate(text.split("\n"), 1) if '"allow"' in line)
+                allow_line += 0 if name == "minified" else 1
+                self.assertEqual([f["params"]["line"] for f in risky], [allow_line])
+                self.assertEqual(risky[0]["params"]["path"], path)
 
     def test_an_incomplete_walk_captures_nothing_and_alerts_nothing(self):
         self.box.write(self.SETTINGS, self.settings("bypassPermissions"), PRIVATE)

@@ -32,7 +32,7 @@ and its target is never read. A link into Omarchy's own skill folder
 | --- | --- | --- | --- |
 | `agent-credential-perms` | A credential file is readable by your group or other users | MCP07 | Warning. Urgent when other users can read it and it holds a key with a known provider shape |
 | `agent-plaintext-secret` | A key or token is written in an agent or MCP config (a known provider shape, or a long value under a key named like `api_key`, `token`, `secret`, `password`) | MCP01 | Warning. Urgent when other users can read the file and the key has a known provider shape |
-| `agent-risky-flag` | `bypassPermissions`, `--yolo`, `--dangerously-skip-permissions`, `Bash(*)`, `enableAllProjectMcpServers: true`, or skipping the dangerous-mode prompt | MCP07, AST03 | Warning |
+| `agent-risky-flag` | `bypassPermissions`, `--yolo`, `--dangerously-skip-permissions`, `Bash(*)`, `enableAllProjectMcpServers: true`, or skipping the dangerous-mode prompt. Never a rule in a `permissions.deny` or `permissions.ask` list | MCP07, AST03 | Warning |
 | `agent-base-url` | A model or telemetry base URL points at a host that is not a model vendor, loopback, or Tailscale | MCP01 | Urgent |
 | `agent-hidden-unicode` | Bidi overrides, zero-width characters, a byte order mark in the middle of a line, or Unicode tag characters in an instruction or skill file. A zero width space that only breaks up a Markdown code fence (written in front of or inside a fence of three or more backticks or tildes, after any indentation, shown in a fenced example) and a zero width joiner between two emoji (a family or flag sequence) are not reported | AST01 | Warning |
 | `agent-injection` | An instruction file tells an agent to ignore its rules, hide actions from you, exfiltrate data, or pipe `curl` or `wget` into a shell | AST01 | Warning |
@@ -144,7 +144,10 @@ finding for that file. Three kinds count:
   not flagged. `--package=foo@1.2.3`, `--from=foo==1.2.3` and the space-separated
   forms all name the package, and the value of a flag such as `--python 3.12` is
   never read as one. Every package is judged: each `-p`, and `uvx --with`
-  beside the tool. A package that holds a URL, alone or after a name as in
+  beside the tool. The runner's own flags end at the first argument that is
+  not a flag (the package or command), or at `--`. A `-p` or `--from` after
+  that belongs to the command, as in `npx -y server@1.0.0 -p 8080`, so it is
+  never read as a package. A package that holds a URL, alone or after a name as in
   `name @ https://...` or `alias@https://...`, is shown by its scheme and host
   only, never its user, password, path or query, and its host also counts as
   a remote server. A URL with no host is shown as a local file or a package URL.
@@ -159,6 +162,13 @@ when you last accepted it is flagged, and a config file that appears later is
 judged the same way. Formatting, key order, server renames, other fields and
 removed settings are never flagged. A scan that could not read every file
 records nothing.
+
+A config that does not parse, for example while an agent is rewriting it, is
+not judged. What you accepted for it stays, also through `agents-pin`, and the
+scan keeps every agent snooze, since it cannot tell whether that file's drift
+is gone. A config that did not parse when the baseline was first recorded or
+pinned is listed as pending in `agents-baseline.json`, and the first scan that
+can parse it records its settings without an alert.
 
 The finding lists each new setting in plain words, one per line. With seven or
 more, it lists five and then a count of the rest, so the proof never passes six

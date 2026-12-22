@@ -696,7 +696,9 @@ def _package_specs(args, ecosystem):
 
     That is each package flag's value, or else the first argument that is not
     a flag (after package flags it is the binary to run, not a package), and
-    then each package added beside it, such as uvx --with.
+    then each package added beside it, such as uvx --with. The runner stops
+    reading its own flags at that first argument, or after --: everything
+    after it belongs to the command, so a -p there is not a package.
     """
     package_flags, extra_flags, value_flags = RUNNER_FLAGS[ecosystem]
     named, extra, positional = [], [], None
@@ -721,8 +723,8 @@ def _package_specs(args, ecosystem):
         elif arg.startswith("-"):
             index += 1
         else:
-            positional = arg if positional is None else positional
-            index += 1
+            positional = arg
+            break
     main = named or ([positional] if positional else [])
     return [spec for spec in main + extra if spec]
 
@@ -966,8 +968,10 @@ def _baseline(raw):
         version = 1 if (mcp or skills) else BASELINE_VERSION
     base = {"version": version, "mcp": mcp, "skills": skills}
     capabilities = _capabilities(raw.get("capabilities"))
-    if capabilities is not None:
+    pending = raw.get("pending", [])
+    if capabilities is not None and isinstance(pending, list) and all(isinstance(p, str) for p in pending):
         base["capabilities"] = capabilities
+        base["pending"] = sorted(set(pending))
     return base
 
 
@@ -976,15 +980,23 @@ def _current_capabilities(found):
     return {path: sorted(entry["found"]) for path, entry in sorted(found.items()) if entry["found"]}
 
 
-def _next_capabilities(base, found, complete):
-    """The capabilities a scan stores: the first capture, else the baseline's own, never grown or shrunk.
+def _next_capabilities(base, found, unparsed, complete):
+    """(capabilities, pending) a scan stores, or None while nothing is captured.
 
+    The first complete walk captures every config that parses, and marks each
+    one it read that did not parse as pending. After that a scan changes
+    nothing but the pending configs: one that parses now is captured as it
+    is, without an alert, since its settings were there before the capture.
     A file that fails to parse for a moment must not reset what was accepted,
     and an incomplete walk captures nothing.
     """
     if "capabilities" in base:
-        return base["capabilities"]
-    return _current_capabilities(found) if complete else None
+        pending = set(base["pending"])
+        adopted = _current_capabilities({path: found[path] for path in pending if path in found})
+        return dict(sorted({**base["capabilities"], **adopted}.items())), sorted(pending - found.keys())
+    if not complete:
+        return None
+    return _current_capabilities(found), sorted(unparsed)
 
 
 def _gained(scan_facts):
@@ -992,8 +1004,11 @@ def _gained(scan_facts):
     base = scan_facts["baseline"].get("capabilities")
     if base is None:
         return {}
+    pending = set(scan_facts["baseline"]["pending"])
     out = {}
     for path, entry in scan_facts["capabilities"].items():
+        if path in pending:
+            continue
         known = set(base.get(path, ()))
         gained = {fp: capability for fp, capability in entry["found"].items() if fp not in known}
         if gained:
@@ -1103,6 +1118,7 @@ class _Scan:
         self.skills = []
         self.packages = {}
         self.capabilities = {}
+        self.unparsed = set()
 
     def run(self):
         for agent, rel in FILES:
@@ -1318,8 +1334,10 @@ class _Scan:
         text = data.decode("utf-8", "replace")
         lines = text.split("\n")
         doc = _parse(path, text)
-        active = None
-        if isinstance(doc, dict):
+        active, restricted = None, ()
+        if doc is UNPARSED:
+            self.unparsed.add(path)
+        else:
             # Only a config that parses is judged for capabilities, so one read
             # mid-write never looks like a removed or a new setting.
             self.capabilities.setdefault(path, {"agent": agent, "found": {}})
@@ -1328,10 +1346,15 @@ class _Scan:
                 self._capability(path, "permission", rid, RISKY_TEXT[rid])
             for host, key in endpoints.items():
                 self._capability(path, "endpoint", host, f"{_clean(key, 80)} sends requests to {_clean(host, 120)}")
+            if active and not path.endswith(".toml"):
+                restricted = _restricted_spans(text)
+        offset = 0
         for number, line in enumerate(lines, 1):
             self._secret_line(path, agent, number, line, world)
-            self._risky_line(path, agent, number, line, active)
+            self._risky_line(path, agent, number, line, active, [(a - offset, b - offset) for a, b in restricted
+                                                                  if a < offset + len(line) and b > offset])
             self._base_url_line(path, agent, number, line)
+            offset += len(line) + 1
         if isinstance(doc, dict):
             self._servers(doc, path, agent, lines)
 
@@ -1354,10 +1377,14 @@ class _Scan:
     def _capability(self, path, kind, token, label):
         self.capabilities[path]["found"].setdefault(_capability_fingerprint(kind, token), (kind, label))
 
-    def _risky_line(self, path, agent, number, line, active):
-        """active holds the rules the parsed config turns on, or None when it does not parse."""
+    def _risky_line(self, path, agent, number, line, active, restricted):
+        """active holds the rules the parsed config turns on, or None when it does not parse.
+
+        restricted holds the spans of the line inside a deny or ask list, where a match restricts the agent.
+        """
         flags = [(rid, text) for rid, pattern, text in RISKY
-                 if pattern.search(line) and (active is None or rid in active)]
+                 if (active is None or rid in active)
+                 and any(not any(a <= m.start() < b for a, b in restricted) for m in pattern.finditer(line))]
         if not flags:
             return
         self._issue(
@@ -1505,12 +1532,49 @@ class _Scan:
             }
 
 
+UNPARSED = object()
+
+
 def _parse(path, text):
+    """The parsed config, or UNPARSED. A file whose JSON is null still parsed."""
     try:
         # parse_json, as Node does, keeps a document with an integer past Python's digit limit.
         return tomllib.loads(text) if path.endswith(".toml") else state.parse_json(text)
     except (ValueError, RecursionError):
-        return None
+        return UNPARSED
+
+
+JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\]:,]')
+
+
+def _restricted_spans(text):
+    """The character spans of each deny or ask list directly in a permissions table of a JSON text.
+
+    A match inside one restricts the agent rather than grants anything. JSON
+    reports no positions, so this reads only strings and punctuation, which
+    is enough to know which key opened each list.
+    """
+    spans, stack = [], []
+    key = last = None
+    for token in JSON_TOKEN.finditer(text):
+        char = token.group()
+        if char.startswith('"'):
+            last = char[1:-1].lower()
+        elif char == ":":
+            key = last
+        elif char in "{[":
+            stack.append((char, key, token.start()))
+            key = None
+        elif char in "}]":
+            if stack:
+                opener, name, start = stack.pop()
+                if (opener == "[" and name in RESTRICTING_KEYS and stack and stack[-1][0] == "{"
+                        and stack[-1][1] in PERMISSION_TABLES):
+                    spans.append((start, token.end()))
+            key = None
+        else:
+            key = None
+    return spans
 
 
 def _root_accept(names):
@@ -1533,16 +1597,16 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
     if not _local(home):
         return {
             "complete": False, "read_all": False, "paths": [], "issues": [], "servers": [], "skills": [],
-            "packages": [], "capabilities": {}, "baseline": base, "baseline_next": base,
+            "packages": [], "capabilities": {}, "unparsed": [], "baseline": base, "baseline_next": base,
         }
     run = _Scan(home, omarchy_root)
     run.run()
     servers = sorted(run.servers, key=lambda s: (s["agent"], s["path"], s["line"] or 0, s["scope"], s["name"], s["tag"]))
     skills = sorted(run.skills, key=lambda s: s["path"])
     baseline_next = _merge(base, servers, skills, complete=run.complete)
-    capabilities = _next_capabilities(base, run.capabilities, run.complete)
-    if capabilities is not None:
-        baseline_next["capabilities"] = capabilities
+    captured = _next_capabilities(base, run.capabilities, run.unparsed, run.complete)
+    if captured is not None:
+        baseline_next["capabilities"], baseline_next["pending"] = captured
     # read_all: the walk read every file, so the baseline may move to the new
     # key format. complete also needs every finding listed; findings left out
     # by _limit keep snoozes but say nothing about which servers were read.
@@ -1555,10 +1619,13 @@ def scan(home, baseline, omarchy_root=OMARCHY_ROOT):
         "skills": skills,
         "packages": [run.packages[key] for key in sorted(run.packages)],
         "capabilities": run.capabilities,
+        "unparsed": sorted(run.unparsed),
         "baseline": base,
         "baseline_next": baseline_next,
     }
-    if _limit(_drafts(facts))[1]:
+    # A config that did not parse cannot show its drift, so this scan must not
+    # drop a snooze on it, as it would for a drift that is really gone.
+    if _limit(_drafts(facts))[1] or run.unparsed:
         facts["complete"] = False
     return facts
 
@@ -1570,17 +1637,24 @@ def pin(agent_facts):
     removed since is gone from the baseline and alerts again if it comes back.
     After a partial walk only the files it read are replaced, and a baseline
     never captured stays uncaptured, so a file it missed does not alert later.
+    A config that did not parse keeps what was accepted for it; if nothing
+    was, it is pending, and is captured quietly once it parses.
     """
     base = agent_facts["baseline"]
     merged = _merge(base, agent_facts["servers"], agent_facts["skills"],
                     pin=True, complete=agent_facts["read_all"])
-    current = _current_capabilities(agent_facts["capabilities"])
-    if agent_facts["read_all"]:
-        merged["capabilities"] = current
-    elif "capabilities" in base:
-        # Every config this walk judged is replaced, also by nothing; the rest are kept.
-        kept = {path: prints for path, prints in base["capabilities"].items() if path not in agent_facts["capabilities"]}
-        merged["capabilities"] = dict(sorted({**kept, **current}.items()))
+    judged, unparsed = agent_facts["capabilities"], set(agent_facts["unparsed"])
+    current = _current_capabilities(judged)
+    stored = base.get("capabilities", {})
+    if agent_facts["read_all"] or "capabilities" in base:
+        # Every config this walk judged is replaced, also by nothing. After a
+        # full walk only the unparsed ones keep what was stored; after a
+        # partial walk every config it did not judge does.
+        keep = unparsed if agent_facts["read_all"] else stored.keys() - judged.keys()
+        capabilities = dict(sorted({**{p: stored[p] for p in keep if p in stored}, **current}.items()))
+        pending = unparsed if agent_facts["read_all"] else set(base.get("pending", ())) - judged.keys() | unparsed
+        merged["capabilities"] = capabilities
+        merged["pending"] = sorted(pending - capabilities.keys())
     lines = [
         f"pinned mcp {server['agent']} {server['name']} {server['hash'][:12]}"
         for server in agent_facts["servers"]
@@ -1591,6 +1665,8 @@ def pin(agent_facts):
             f"pinned settings {path} ({len(prints)} risky setting{'' if len(prints) == 1 else 's'})"
             for path, prints in current.items()
         ]
+        lines += [f"kept settings {path} (it does not parse, so what you accepted before stays)"
+                  for path in sorted(unparsed)]
     return merged, lines
 
 
