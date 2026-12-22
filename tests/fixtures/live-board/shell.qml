@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import Quickshell
 
@@ -11,6 +12,8 @@ import Quickshell
 //   drag-expanded  drag the expanded board and let go, then close
 //   quick-start    click ?, hover, Tab and type under the Quick Start, scroll
 //                  it with keys, then press Escape twice
+//   quick-start-small  on a short board, scroll the Quick Start with the wheel
+//                  and its scroll bar, and try to reach the board under it
 ShellRoot {
   id: harness
   readonly property string scenario: Quickshell.env("OMAKEEL_SCENARIO")
@@ -99,7 +102,7 @@ ShellRoot {
 
   function waitForCard() {
     if (board.item.load !== "ok" || !board.item.sizeReady) return
-    if (harness.scenario === "quick-start") { openQuickStart(); return }
+    if (harness.scenario.indexOf("quick-start") === 0) { openQuickStart(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -122,7 +125,82 @@ ShellRoot {
     harness.quick.before = shown()
     var toggle = find(content(), function(o) { return o.text === "?" && o.tooltipText !== undefined })
     mouse.mouseClick(toggle, toggle.width / 2, toggle.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
-    harness.stage = checkQuickStart
+    harness.stage = harness.scenario === "quick-start" ? checkQuickStart : checkSmall
+  }
+
+  function quickStartFlick() {
+    return find(content(), function(o) { return o.contentHeight !== undefined && o.parent && o.parent.color !== undefined
+      && find(o, function(c) { return c.text === "Open full Help" }) !== null })
+  }
+
+  property var list: null
+
+  // Wheel notches, as a mouse sends them: 120 is a notch, negative is down.
+  // TestEvent takes the buttons and modifiers before the deltas.
+  function wheelAt(item, x, y, notches) {
+    mouse.mouseWheel(item, x, y, Qt.NoButton, Qt.NoModifier, 0, notches * 120, 0)
+  }
+
+  function wheel(notches) {
+    wheelAt(harness.pane, harness.pane.width / 2, harness.pane.height / 2, notches)
+  }
+
+  function checkSmall() {
+    harness.pane = quickStartFlick()
+    harness.list = find(content(), function(o) { return o.positionViewAtIndex !== undefined })
+    harness.covered = find(content(), function(o) { return o.text === "Rescan" && o.hot !== undefined })
+    var bar = harness.pane.ScrollBar.vertical
+    harness.quick.card = shown()
+    harness.quick.height = harness.pane.height
+    harness.quick.contentHeight = harness.pane.contentHeight
+    harness.quick.barShown = bar !== null && bar.visible && bar.width > 0 && bar.height > 0
+      && bar.contentItem !== null && bar.contentItem.opacity > 0 && bar.contentItem.height > 0
+    harness.quick.board = boardState()
+    harness.quick.listY = harness.list.contentY
+    wheel(-1)
+    harness.stage = afterWheelDown
+  }
+
+  function afterWheelDown() {
+    harness.quick.wheelDownY = harness.pane.contentY
+    wheel(1)
+    harness.stage = afterWheelUp
+  }
+
+  function afterWheelUp() {
+    harness.quick.wheelUpY = harness.pane.contentY
+    harness.pane.contentY = 0
+    var bar = harness.pane.ScrollBar.vertical
+    if (bar) {
+      var handleY = bar.position * bar.height + bar.size * bar.height / 2
+      mouse.mousePress(bar, bar.width / 2, handleY, Qt.LeftButton, Qt.NoModifier, 0)
+      for (var i = 1; i <= 4; i++) mouse.mouseMove(bar, bar.width / 2, handleY + i * 20, 0, Qt.LeftButton, Qt.NoModifier)
+      mouse.mouseRelease(bar, bar.width / 2, handleY + 80, Qt.LeftButton, Qt.NoModifier, 0)
+    }
+    harness.stage = afterDrag
+  }
+
+  function afterDrag() {
+    harness.quick.dragY = harness.pane.contentY
+    // Rescan, the findings list and the search box are all under the Quick
+    // Start here. A click, a hover, the wheel and the keys must not reach them.
+    var c = harness.covered
+    mouse.mouseMove(c, c.width / 2, c.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+    mouse.mouseClick(c, c.width / 2, c.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
+    var l = harness.list
+    wheelAt(l, l.width / 2, Math.min(l.height / 2, 20), -3)
+    mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+    mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
+    harness.stage = afterIsolation
+  }
+
+  function afterIsolation() {
+    harness.quick.coveredHovered = harness.covered.hot
+    harness.quick.scanStarted = board.item.busy || board.item.scanFailed
+    harness.quick.boardAfter = boardState()
+    harness.quick.listYAfter = harness.list.contentY
+    harness.quick.cardAfter = shown()
+    report(harness.quick)
   }
 
   function checkQuickStart() {

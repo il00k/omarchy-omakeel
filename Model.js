@@ -542,6 +542,11 @@ function listStep(view, key, searchFocused, quickStart) {
   return 0
 }
 
+// The Quick Start's scroll bar: its handle and track, as alphas of the popup
+// foreground. The handle clears 3:1 against the track on the stock themes.
+var SCROLL_HANDLE_ALPHA = 0.75
+var SCROLL_TRACK_ALPHA = 0.08
+
 // Where a key scrolls the Quick Start: a line for j, k and the arrows, a
 // page for Page Up and Page Down, never past either end. Other keys leave it.
 var QUICK_START_STEPS = { down: 1, j: 1, up: -1, k: -1 }

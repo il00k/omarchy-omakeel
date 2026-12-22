@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -1971,17 +1972,43 @@ Item {
 
           Flickable {
             id: quickStartFlick
+            readonly property bool overflows: contentHeight > height
+            // Room the scroll bar takes beside the text while it shows.
+            readonly property real barRoom: overflows ? quickStartBar.width + Style.space(8) : 0
             anchors.fill: parent
             clip: true
             contentWidth: width
             contentHeight: quickStartColumn.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
+            flickableDirection: Flickable.VerticalFlick
+            interactive: overflows
             onVisibleChanged: if (visible) contentY = 0
+
+            // Always on while there is more below, so a short board shows at a
+            // glance that the Quick Start scrolls, and the bar can be dragged.
+            Controls.ScrollBar.vertical: Controls.ScrollBar {
+              id: quickStartBar
+              policy: quickStartFlick.overflows ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff
+              contentItem: Rectangle {
+                implicitWidth: Style.space(6)
+                radius: width / 2
+                color: root.tinted(root.foreground, quickStartBar.pressed || quickStartBar.hovered ? 0.95 : Model.SCROLL_HANDLE_ALPHA)
+              }
+              background: Rectangle {
+                radius: width / 2
+                color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)
+              }
+            }
+
+            // Omarchy's wheel handler: steady steps for a mouse wheel and the
+            // touchpad's own distance for two-finger scrolling.
+            WheelScroll { flickable: quickStartFlick }
 
             Column {
               id: quickStartColumn
-              width: quickStartFlick.width
+              // The scroll bar sits on the right, or the left in a right-to-left language.
+              x: quickStartColumn.LayoutMirroring.enabled ? quickStartFlick.barRoom : 0
+              width: quickStartFlick.width - quickStartFlick.barRoom
               spacing: Style.space(10)
 
               Label {

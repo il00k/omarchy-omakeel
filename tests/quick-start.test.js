@@ -153,10 +153,14 @@ test("the Quick Start never changes the board size or saves anything", () => {
 })
 
 test("the pane draws only on surfaces theme-contrast.test.js measures", () => {
-  // The popup background, Card, Label, Caption and Button. Any other color
-  // would be a text pair the contrast test does not check.
+  // The popup background, Card, Label, Caption and Button, and the scroll
+  // bar, whose handle it measures too. Any other color would go unchecked.
   const colors = paneSource().match(/\bcolor: [^\n]*/g) || []
-  assert.deepEqual(colors, ["color: root.background"])
+  assert.deepEqual(colors, [
+    "color: root.background",
+    "color: root.tinted(root.foreground, quickStartBar.pressed || quickStartBar.hovered ? 0.95 : Model.SCROLL_HANDLE_ALPHA)",
+    "color: root.tinted(root.foreground, Model.SCROLL_TRACK_ALPHA)",
+  ])
   assert.doesNotMatch(paneSource(), /Commons\.Color|#[0-9a-fA-F]{6}|Qt\.rgba/)
   assert.match(read("tests/theme-contrast.test.js"), /"popup background"[\s\S]*"card \(fg 0\.04\)"/)
 })

@@ -151,3 +151,23 @@ test("? opens the Quick Start over the board, Escape closes it before the board,
     assert.equal(config(), null, "the Quick Start saves nothing")
   })
 })
+
+test("on a short laptop board the Quick Start scrolls with the wheel and a scroll bar, and the board under it stays shut", { skip }, () => {
+  const document = lastScan()
+  // 1366x768 less the bar and gaps leaves a board about this high.
+  document.config = { ...document.config, board_width: 1000, board_height: 460 }
+  withBoard(document, ({ play }) => {
+    const quick = play("quick-start-small")
+    assert.equal(quick.card.height, 460)
+    assert.ok(quick.contentHeight > quick.height, `the Quick Start overflows: ${quick.contentHeight} in ${quick.height}`)
+    assert.equal(quick.barShown, true, "a scroll bar shows while it overflows")
+    assert.ok(quick.wheelDownY > 0, "a wheel notch down scrolls the Quick Start")
+    assert.equal(quick.wheelUpY, 0, "a wheel notch up scrolls it back to where it was")
+    assert.ok(quick.dragY > 0, "dragging the scroll bar scrolls it")
+    assert.equal(quick.coveredHovered, false, "the pointer does not hover Rescan under it")
+    assert.equal(quick.scanStarted, false, "a click over Rescan does not start a scan")
+    assert.deepEqual(quick.boardAfter, quick.board, "Tab and j do not reach the search box or the list")
+    assert.equal(quick.listYAfter, quick.listY, "the wheel does not scroll the findings list under it")
+    assert.deepEqual(quick.cardAfter, quick.card, "nothing resizes the board")
+  })
+})
