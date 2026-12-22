@@ -412,6 +412,23 @@ class DismissCommandTests(CliTestCase):
         self.assertFalse(self.finding("pkg:openssl", doc)["dismissed"])
         self.assertIn({"id": "pkg:openssl", "reason": "urgent"}, doc["summary"]["woke"])
 
+    def test_a_dismiss_whose_rescan_cannot_run_the_check_keeps_the_dismissal_and_says_so(self):
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\n", "")
+        self.machine.invoke("scan", now=NOW + 1)
+        self.assertEqual(self.finding("pkg:openssl")["level"], "warning")
+        # arch-audit fails on the rescan the dismiss runs, so the package is not listed.
+        self.machine.routes["arch-audit --json"] = (1, "", "arch-audit broke")
+        code, _, err = self.machine.invoke("dismiss", "pkg:openssl", now=NOW + 2)
+        self.assertEqual((code, err), (0, ""))
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            self.assertIn("pkg:openssl", json.load(handle)["snoozes"])
+        # Once arch-audit works again, the package is still dismissed.
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.invoke("scan", now=NOW + 3)
+        self.assertTrue(self.finding("pkg:openssl")["dismissed"])
+
     def test_a_dismiss_from_a_hand_edited_latest_json_is_undone_by_its_rescan(self):
         urgent = next(f for f in self.machine.document()["findings"] if f["level"] == "urgent")
         document = self.machine.document()

@@ -339,7 +339,11 @@ def main(argv=None, env=None, now=None, deps=None):
             # The dismissal was judged against the last scan. Scan now, so a
             # finding that is urgent, or not what latest.json said, wakes at once.
             document = _scan(paths, now, deps)
-            if not any(f["id"] == args.finding and f.get("dismissed") for f in document["findings"]):
+            # A finding missing from the rescan is either gone, which drops the
+            # record, or under a check that did not run, which keeps it. Neither
+            # is a finding that came back, so only a present one can be undone.
+            current = next((f for f in document["findings"] if f["id"] == args.finding), None)
+            if current is not None and not current.get("dismissed"):
                 _report(document)
                 sys.stderr.write(DISMISS_CHANGED + "\n")
                 return EXIT_CHANGED
