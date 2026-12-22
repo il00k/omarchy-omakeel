@@ -32,6 +32,8 @@ DISMISS_REFUSED = {
 }
 DISMISS = "dismiss"
 PIN_CHANGED = "It changed again since the board showed it. Look at the new change, then pin again."
+DISMISS_CHANGED = ("It changed since the last scan, so it was not dismissed. "
+                   "Look at it again; the board shows why it came back.")
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
@@ -333,6 +335,14 @@ def main(argv=None, env=None, now=None, deps=None):
         if document is None:
             sys.stderr.write(message + "\n")
             return code
+        if mode == DISMISS:
+            # The dismissal was judged against the last scan. Scan now, so a
+            # finding that is urgent, or not what latest.json said, wakes at once.
+            document = _scan(paths, now, deps)
+            if not any(f["id"] == args.finding and f.get("dismissed") for f in document["findings"]):
+                _report(document)
+                sys.stderr.write(DISMISS_CHANGED + "\n")
+                return EXIT_CHANGED
         _report(document)
         return EXIT_OK
 

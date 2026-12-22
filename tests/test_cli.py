@@ -393,6 +393,39 @@ class DismissCommandTests(CliTestCase):
         self.assertFalse(self.finding("pkg:openssl", doc)["dismissed"])
         self.assertIn({"id": "pkg:openssl", "reason": "urgent"}, doc["summary"]["woke"])
 
+    def test_a_dismiss_rescans_so_a_package_loaded_since_the_last_scan_is_not_hidden(self):
+        # The last scan saw the package unloaded, so it was a warning and could be dismissed.
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\n", "")
+        self.machine.invoke("scan", now=NOW + 1)
+        self.assertEqual(self.finding("pkg:openssl")["canDismiss"], True)
+        pid_dir = os.path.join(self.machine.proc, "4242")
+        os.makedirs(pid_dir)
+        self.machine.write(os.path.join(pid_dir, "maps"), "7f00-7f10 r-xp 0 08:01 1 /usr/lib/libssl.so.3\n")
+        code, out, err = self.machine.invoke("dismiss", "pkg:openssl", now=NOW + 2)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("so it was not dismissed", err)
+        self.assertIn("[urgent] pkg:openssl", out)
+        doc = self.machine.document()
+        self.assertEqual(doc["scannedAt"], NOW + 2)
+        self.assertFalse(self.finding("pkg:openssl", doc)["dismissed"])
+        self.assertIn({"id": "pkg:openssl", "reason": "urgent"}, doc["summary"]["woke"])
+
+    def test_a_dismiss_from_a_hand_edited_latest_json_is_undone_by_its_rescan(self):
+        urgent = next(f for f in self.machine.document()["findings"] if f["level"] == "urgent")
+        document = self.machine.document()
+        for finding in document["findings"]:
+            if finding["id"] == urgent["id"]:
+                finding["level"] = "warning"
+        state.write_json(self.machine.path("latest.json"), document)
+        code, _, err = self.machine.invoke("dismiss", urgent["id"], now=NOW + 1)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("so it was not dismissed", err)
+        found = self.finding(urgent["id"])
+        self.assertEqual((found["level"], found["dismissed"]), ("urgent", False))
+
+
 OPENSSL_UNFIXED = json.dumps([{
     "name": "ASA-1", "packages": ["openssl"], "status": "Vulnerable", "type": "x",
     "severity": "High", "fixed": None, "issues": ["CVE-2026-0001"],

@@ -46,7 +46,12 @@ function withBoard(document, use) {
       // A pin rescans the whole machine, so here it answers as a drift that moved since the board showed it.
       // It answers that only when the board named the card's token, so the test also proves the board passes it.
       + '[ "$2" = agents-pin ] && [ "$5" = --expect ] && [ "$6" = card-token ] && { echo "the test drift moved" >&2; exit 5; }\n'
-      + '[ "$2" = agents-pin ] && { echo "no token" >&2; exit 9; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
+      + '[ "$2" = agents-pin ] && { echo "no token" >&2; exit 9; }\n'
+      // A dismiss also rescans the whole machine, so here it records the dismissal through the scanner's own code and stops there.
+      + '[ "$2" = dismiss ] && exec /usr/bin/python3 -c "import sys, os, time; sys.path.insert(0, os.path.join(os.path.dirname(sys.argv[1]), \'..\', \'lib\'));'
+      + ' from omakeel import cli, state; d, c, m = cli._change_snooze(state.Paths(None), int(time.time()), sys.argv[2], cli.DISMISS);'
+      + ' sys.stderr.write(m and m + chr(10)); sys.exit(c)" "$1" "$3"\n'
+      + 'exec /usr/bin/python3 "$@"\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
         encoding: "utf8",

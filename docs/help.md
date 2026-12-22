@@ -382,7 +382,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 - `exposure:tcp:9000` is an example. Take a real finding id from `status`.
 - `--days` accepts only `7` or `30`.
 - `unsnooze` does not check that the finding id exists. An unknown id also exits with `0`.
-- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself.
+- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` and `dismiss` rescan by themselves.
 - `open-check` only prints the answer. It opens nothing.
 - Add `--help` after a command to see its options, for example `python3 bin/omakeel-scan snooze --help`.
 
@@ -392,7 +392,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | `2` | `snooze` or `dismiss` got a finding id that is not in the last scan, `agents-pin --finding` got an id that is not a drift in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
 | `3` | There is no scan yet |
 | `4` | `read-latest` refused the file, `open-check` found nothing safe to open, or `dismiss` refused a finding that cannot be dismissed for good |
-| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan (or, with `--expect`, since the card the board showed). It still rescanned |
+| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan (or, with `--expect`, since the card the board showed), or `dismiss` was undone by its own rescan, because the finding changed since the last scan. Both still rescanned |
 
 ## Files
 

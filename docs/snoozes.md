@@ -46,7 +46,7 @@ omakeel-scan dismiss exposure:tcp:9000    # dismiss as expected
 omakeel-scan unsnooze exposure:tcp:9000   # restore it
 ```
 
-`dismiss` exits with code 2 if the id is unknown, 3 if there is no scan yet, and 4, with the reason, if the finding cannot be dismissed for good.
+`dismiss` judges the finding as the last scan saw it, then scans again at once. If the finding changed since that scan, for example a program started to use the package and made it urgent, the new scan ends the dismissal straight away, the board shows why, and `dismiss` exits with code 5. It exits with code 2 if the id is unknown, 3 if there is no scan yet, and 4, with the reason, if the finding cannot be dismissed for good.
 
 ### What cannot be dismissed
 
