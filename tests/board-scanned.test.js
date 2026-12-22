@@ -526,8 +526,8 @@ test("describe fills the catalog placeholders from the finding, so no title show
 
 test("a config-drift finding parses and shows its title and why in plain words", () => {
   const finding = scanned({
-    id: "agent:config-drift:/home/alice/.claude/settings.json", kind: "agent-config-drift",
-    params: { path: "/home/alice/.claude/settings.json", line: null, agent: "claude", rule: "config-drift", gained: ["0".repeat(32)], kinds: ["permission"] },
+    id: "agent:config-drift:/home/alice/.claude/settings.json", kind: "agent-config-drift", gained: ["0".repeat(32)],
+    params: { path: "/home/alice/.claude/settings.json", line: null, agent: "claude", rule: "config-drift" },
   })
   const doc = { schema: M.SCHEMA, scannedAt: 1, summary: { urgent: 0, warning: 1, quiet: 0, snoozed: 0 }, findings: [finding] }
   assert.deepEqual(M.parseDocument(JSON.stringify(doc)).findings.map((f) => f.id), [finding.id])
