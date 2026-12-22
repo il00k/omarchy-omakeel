@@ -44,7 +44,9 @@ function withBoard(document, use) {
     fs.writeFileSync(at("bin", "python3"),
       '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\n'
       // A pin rescans the whole machine, so here it answers as a drift that moved since the board showed it.
-      + '[ "$2" = agents-pin ] && { echo "the test drift moved" >&2; exit 5; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
+      // It answers that only when the board named the card's token, so the test also proves the board passes it.
+      + '[ "$2" = agents-pin ] && [ "$5" = --expect ] && [ "$6" = card-token ] && { echo "the test drift moved" >&2; exit 5; }\n'
+      + '[ "$2" = agents-pin ] && { echo "no token" >&2; exit 9; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
         encoding: "utf8",
@@ -333,6 +335,7 @@ function actionsScan() {
     f.severity = f.severity === undefined ? null : f.severity
     f.fixed = f.fixed === undefined ? null : f.fixed
     Object.assign(f, { dismissed: false, dismissedAt: null, canDismiss: block === null && !f.snoozed, dismissBlock: block, canPin: f.kind === "agent-mcp-drift" })
+    if (f.kind === "agent-mcp-drift") f.pinToken = "card-token"
   }
   Object.assign(document.findings.find((f) => f.id === "stale-app-1"), { dismissed: true, dismissedAt: 1700000000 })
   return document
@@ -364,6 +367,7 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
     assert.deepEqual([p.afterRestore.status, p.afterRestore.dismiss, p.afterRestoreCount], ["Restored.", true, 0])
 
     assert.equal(p.whilePinning, "Pinning…")
+    assert.deepEqual(p.buttonsWhilePinning, { pin: false, ack: false }, "nothing else can queue behind a running pin")
     assert.equal(p.afterPin.status, "It changed again since the board showed it. Look at the new change, then pin again.")
     assert.equal(p.scanFailed, false, "a refused pin is not shown as a failed scan")
     assert.equal(p.otherCard, "", "the result stays on its own card")

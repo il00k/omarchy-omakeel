@@ -982,14 +982,14 @@ var DISMISS_BLOCKS = { secret: "dismiss.block.secret", urgent: "dismiss.block.ur
 
 // Which actions the detail pane offers for a finding. The scanner decides
 // canPin, canDismiss and dismissBlock (snooze.dismiss_refusal); the board
-// never keeps its own list of kinds. An older document without those fields
-// offers neither Pin nor Dismiss.
+// never keeps its own list of kinds. An older document without those fields,
+// or a drift without the pinToken of the change it shows, offers neither.
 function findingActions(f) {
   var open = !!f && !isHidden(f)
   var block = open && typeof f.dismissBlock === "string" ? f.dismissBlock : ""
   return {
     acknowledge: open,
-    pin: open && f.canPin === true,
+    pin: open && f.canPin === true && isText(f.pinToken),
     dismiss: open && f.canDismiss === true,
     blocked: DISMISS_BLOCKS.hasOwnProperty(block) ? DISMISS_BLOCKS[block] : "",
     restore: !!f && f.dismissed === true,
@@ -1010,9 +1010,11 @@ var ACTION_TEXT = {
 }
 var ACTION_EXIT_CHANGED = 5
 
-function actionArgs(kind, findingId) {
+// A pin names the card's pinToken, so the scanner pins only the change this
+// card showed, even when a scan rewrote latest.json while the pin waited.
+function actionArgs(kind, findingId, expect) {
   if (typeof findingId !== "string" || findingId === "") return null
-  if (kind === "pin") return ["agents-pin", "--finding", findingId]
+  if (kind === "pin") return isText(expect) ? ["agents-pin", "--finding", findingId, "--expect", expect] : null
   if (kind === "dismiss") return ["dismiss", findingId]
   if (kind === "restore") return ["unsnooze", findingId]
   return null
@@ -1028,7 +1030,7 @@ function actionReduce(action, event) {
   var current = action || ACTION_IDLE
   if (!event) return current
   if (event.type === "start") {
-    if (actionArgs(event.kind, event.finding) === null || current.phase === "running") return current
+    if (actionArgs(event.kind, event.finding, event.expect) === null || current.phase === "running") return current
     return actionWith(current, { kind: event.kind, finding: event.finding, phase: "running", error: "", serial: current.serial + 1 })
   }
   if (event.type === "exited") {

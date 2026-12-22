@@ -2407,6 +2407,44 @@ class PinOneTests(BoxTestCase):
             self.assertIn("It changed again", err)
             self.assertEqual(self.baseline(), stored)
 
+    def test_a_pin_from_the_board_accepts_only_the_card_it_showed_even_after_a_rescan(self):
+        drifts = self.drifted_servers()
+        card = drifts["one"]["pinToken"]
+        self.assertRegex(card, r"^[0-9a-f]{64}$")
+        stored = self.baseline()
+        # The file changes again and a scan writes the newer drift to latest.json
+        # while the board still shows the old card.
+        self.box.write(".cursor/mcp.json", self.mcp("c", "b"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 90)
+        newer = {f["params"]["server"]: f for f in self.agent_findings(kind="agent-mcp-drift")}["one"]
+        self.assertNotEqual(newer["pinToken"], card)
+        code, out, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], "--expect", card, now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("It changed again", err)
+        self.assertNotIn("pinned", out)
+        self.assertEqual(self.baseline(), stored)
+        # The card for the newer change pins it.
+        code, out, _ = self.box.invoke("agents-pin", "--finding", newer["id"], "--expect", newer["pinToken"], now=NOW + 180)
+        self.assertEqual(code, 0)
+        self.assertIn("pinned mcp cursor one", out)
+        self.assertEqual([f["params"]["server"] for f in self.agent_findings(kind="agent-mcp-drift")], ["two"])
+
+    def test_a_config_drift_card_token_covers_the_settings_it_listed(self):
+        settings = ".claude/settings.json"
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "default"}}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        card = self.only("agent-config-drift")
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "bypassPermissions"},
+                                             "mcpServers": {"x": {"command": "npx", "args": ["-y", "pkg"]}}}), PRIVATE)
+        stored = self.baseline()
+        code, _, _ = self.box.invoke("agents-pin", "--finding", card["id"], "--expect", card["pinToken"], now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        # No risky setting was accepted; the rescan still shows the drift with the new one.
+        self.assertEqual(self.baseline()["capabilities"], stored["capabilities"])
+        self.assertGreater(len(self.only("agent-config-drift")["gained"]), len(card["gained"]))
+
     def test_an_unknown_id_or_a_finding_that_is_not_a_drift_is_refused(self):
         drifts = self.drifted_servers()
         self.box.write(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}', PRIVATE)

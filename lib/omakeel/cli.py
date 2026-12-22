@@ -107,26 +107,29 @@ def _pin(paths, sources):
     return lines
 
 
-def _pin_finding(paths, now, deps, finding_id):
-    """Pin one drift the board shows, then rescan so its card clears.
+def _pin_finding(paths, now, deps, finding_id, expect=None):
+    """Pin one drift, then rescan so its card clears.
 
     Returns (document, exit_code, message, line). The pin happens only while
-    the drift is still the change the board showed: if it moved since, nothing
-    is pinned and the rescan shows the new change. The document is None when
-    nothing was scanned.
+    the drift is still the change that was shown: the card's pinToken when the
+    board passes it as expect, else the drift in latest.json. If it moved
+    since, nothing is pinned and the rescan shows the new change. The document
+    is None when nothing was scanned.
     """
     document = _load_document(paths)
     if document is None:
         return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first.", ""
-    finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
-    if finding is None or finding.get("canPin") is not True:
-        return None, EXIT_UNKNOWN_FINDING, f"No AI agent drift named {finding_id} to pin.", ""
+    if expect is None:
+        finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+        if finding is None or finding.get("canPin") is not True:
+            return None, EXIT_UNKNOWN_FINDING, f"No AI agent drift named {finding_id} to pin.", ""
+        expect = agents.pin_token(finding)
     with state.locked(paths.state_dir):
         agent_facts = collect.agent_scan(paths, deps.sources)
         current = agents.current_drift(agent_facts, finding_id)
         pinned = None
-        marker = agents.drift_marker(current) if current is not None else None
-        if marker is not None and marker == agents.drift_marker(finding):
+        token = agents.pin_token(current) if current is not None else None
+        if token is not None and token == expect:
             pinned = agents.pin_one(agent_facts, finding_id)
         if pinned is not None:
             state.write_json(paths.agents_baseline, pinned[0])
@@ -287,6 +290,8 @@ def build_parser():
     pin_cmd = commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
     pin_cmd.add_argument("--finding", metavar="ID",
                          help="pin only this drift, if it is still the change the board showed, then rescan")
+    pin_cmd.add_argument("--expect", metavar="TOKEN",
+                         help="with --finding: pin only if the drift is still the one with this pinToken")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
@@ -343,7 +348,7 @@ def main(argv=None, env=None, now=None, deps=None):
         return EXIT_OK
 
     if args.command == "agents-pin" and args.finding is not None:
-        document, code, message, line = _pin_finding(paths, now, deps, args.finding)
+        document, code, message, line = _pin_finding(paths, now, deps, args.finding, args.expect)
         if message:
             sys.stderr.write(message + "\n")
         if line:

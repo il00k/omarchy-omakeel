@@ -127,7 +127,10 @@ omakeel-scan agents-pin --finding 'agent:mcp-drift:/home/you/.cursor/mcp.json:3#
 
 It exits with 0 once pinned, 2 if the id is not a drift in the last scan, 3 if
 there is no scan yet, and 5 if the drift changed since. It rescans in every
-case but 2 and 3.
+case but 2 and 3. From a terminal it compares the drift with the last scan.
+The board also passes `--expect` with the card's `pinToken`, a hash of the
+exact change on the card, so a pin can never accept a newer change that a scan
+wrote to `latest.json` after you looked.
 
 To accept the whole current state at once, every server, skill and config,
 also drift the board does not show:

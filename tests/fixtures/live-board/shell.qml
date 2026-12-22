@@ -671,7 +671,11 @@ ShellRoot {
       },
       waitUntil(function() { return settled() && board.item.selected && board.item.selected.dismissed !== true }),
       function() { p.afterRestore = cardState(); p.afterRestoreCount = board.item.summary.dismissed; pick("agent-mcp-drift-1") },
-      function() { detailButton("Pin this change").clicked(); p.whilePinning = board.item.actionStatus },
+      function() {
+        detailButton("Pin this change").clicked()
+        p.whilePinning = board.item.actionStatus
+        p.buttonsWhilePinning = { pin: detailButton("Pin this change").enabled, ack: detailButton("Acknowledge 7d").enabled }
+      },
       waitUntil(function() { return settled() && board.item.action.phase !== "" }),
       function() { p.afterPin = cardState(); p.scanFailed = board.item.scanFailed; pick("kernel-reboot-1") },
       function() { p.otherCard = board.item.actionStatus; report(p) },

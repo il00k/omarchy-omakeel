@@ -840,8 +840,10 @@ test("the new wake reasons say why a dismissal ended", () => {
 
 test("the detail pane offers Pin, Dismiss, Restore and the reason Dismiss is missing from the scanner's fields alone", () => {
   const actions = (fields) => M.findingActions(finding(fields))
-  const drift = actions({ kind: "agent-mcp-drift", canPin: true, canDismiss: false, dismissBlock: "drift" })
+  const drift = actions({ kind: "agent-mcp-drift", canPin: true, pinToken: "ab12", canDismiss: false, dismissBlock: "drift" })
   assert.deepEqual([drift.pin, drift.dismiss, drift.blocked, drift.acknowledge], [true, false, "", true])
+  // A drift without the token of the change it shows cannot be pinned from the board.
+  assert.equal(actions({ kind: "agent-mcp-drift", canPin: true, canDismiss: false, dismissBlock: "drift" }).pin, false)
   const port = actions({ kind: "exposure-listener", level: "quiet", canDismiss: true, dismissBlock: null })
   assert.deepEqual([port.pin, port.dismiss, port.blocked], [false, true, ""])
   assert.equal(actions({ kind: "agent-plaintext-secret", canDismiss: false, dismissBlock: "secret" }).blocked, "dismiss.block.secret")
@@ -861,7 +863,9 @@ test("the detail pane offers Pin, Dismiss, Restore and the reason Dismiss is mis
 })
 
 test("each action runs the scanner with an argv array, never a shell line", () => {
-  assert.deepEqual(M.actionArgs("pin", "agent:mcp-drift:/a b;c"), ["agents-pin", "--finding", "agent:mcp-drift:/a b;c"])
+  assert.deepEqual(M.actionArgs("pin", "agent:mcp-drift:/a b;c", "ab12"), ["agents-pin", "--finding", "agent:mcp-drift:/a b;c", "--expect", "ab12"])
+  assert.equal(M.actionArgs("pin", "agent:d"), null, "a pin always names the change the card showed")
+  assert.equal(M.actionArgs("pin", "agent:d", ""), null)
   assert.deepEqual(M.actionArgs("dismiss", "exposure:tcp:9000"), ["dismiss", "exposure:tcp:9000"])
   assert.deepEqual(M.actionArgs("restore", "exposure:tcp:9000"), ["unsnooze", "exposure:tcp:9000"])
   assert.equal(M.actionArgs("rm", "x"), null)
@@ -869,7 +873,8 @@ test("each action runs the scanner with an argv array, never a shell line", () =
 })
 
 test("a pin says Pinning, then Pinned and Rescanning, and clears once the board reads the new scan", () => {
-  let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d" })
+  assert.equal(M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d" }), M.ACTION_IDLE, "no pin without the card's token")
+  let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d", expect: "ab12" })
   assert.equal(M.actionText(a, "agent:d", t), "Pinning…")
   assert.equal(M.actionText(a, "other", t), "Pinning…", "progress shows on any card")
   assert.equal(M.actionReduce(a, { type: "start", kind: "dismiss", finding: "x" }), a, "one action at a time")
@@ -882,7 +887,7 @@ test("a pin says Pinning, then Pinned and Rescanning, and clears once the board 
 })
 
 test("a pin refused because the drift moved, or that fails, says so in words on its card", () => {
-  const start = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d" })
+  const start = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d", expect: "ab12" })
   const moved = M.actionReduce(start, { type: "exited", serial: start.serial, exitCode: M.ACTION_EXIT_CHANGED, error: "x" })
   assert.equal(M.actionText(moved, "agent:d", t), "It changed again since the board showed it. Look at the new change, then pin again.")
   assert.equal(M.actionReduce(moved, { type: "read" }), moved, "the message stays after the rescan")

@@ -1905,6 +1905,19 @@ def drift_marker(finding):
     return pin_hash if isinstance(pin_hash, str) and pin_hash else None
 
 
+def pin_token(finding):
+    """A short token for the exact change a drift finding shows, or None without a marker.
+
+    The board passes the token of the card it shows to agents-pin --expect, so
+    a pin queued behind a scan cannot accept a newer change than that card.
+    """
+    marker = drift_marker(finding)
+    if marker is None:
+        return None
+    raw = json.dumps({"kind": finding.get("kind"), "marker": marker}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def pin_one(agent_facts, finding_id):
     """The baseline with only this one drift accepted, and its line, or None when it is not drifting now.
 
@@ -1944,12 +1957,13 @@ def pin_one(agent_facts, finding_id):
 def findings(facts, make, evidence):
     """Finding records for the agent checks. make and evidence come from model.py."""
     kept, _ = _limit(_drafts(facts["agents"]))
-    return [
-        make(fields["id"], "ai-agents", kind, reach="none",
-             **{name: value for name, value in fields.items() if name != "id"},
-             evidence=evidence(facts, [path], proof))
-        for path, kind, fields, proof in kept
-    ]
+    out = []
+    for path, kind, fields, proof in kept:
+        extra = {"pinToken": pin_token(dict(fields, kind=kind))} if kind in snooze.DRIFT_KINDS else {}
+        out.append(make(fields["id"], "ai-agents", kind, reach="none",
+                        **{name: value for name, value in fields.items() if name != "id"}, **extra,
+                        evidence=evidence(facts, [path], proof)))
+    return out
 
 
 def mcp_view(facts, finding_list):

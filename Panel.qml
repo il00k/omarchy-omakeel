@@ -423,10 +423,11 @@ Item {
   }
 
   // Pin this change, Dismiss as expected, or Restore, for one finding id.
-  function startAction(kind, findingId) {
+  // A pin also passes the card's pinToken (expect), so it accepts only that change.
+  function startAction(kind, findingId, expect) {
     var before = root.action.serial
-    root.actionEvent({ type: "start", kind: kind, finding: findingId })
-    if (root.action.serial !== before) root.runScanner(Model.actionArgs(kind, findingId), root.action.serial)
+    root.actionEvent({ type: "start", kind: kind, finding: findingId, expect: expect })
+    if (root.action.serial !== before) root.runScanner(Model.actionArgs(kind, findingId, expect), root.action.serial)
   }
 
   function setSwitch(key, on) {
@@ -1874,8 +1875,9 @@ Item {
                   Button {
                     text: strings.t("pin.button")
                     bordered: true
-                    enabled: root.action.phase !== "running"
-                    onClicked: if (root.selected) root.startAction("pin", root.selected.id)
+                    // Off while the scanner runs, so no click queues behind another run.
+                    enabled: !root.busy && root.action.phase !== "running"
+                    onClicked: if (root.selected) root.startAction("pin", root.selected.id, root.selected.pinToken)
                   }
                 }
 
@@ -1891,7 +1893,7 @@ Item {
                   Button {
                     text: strings.t("dismiss.button")
                     bordered: true
-                    enabled: root.action.phase !== "running"
+                    enabled: !root.busy && root.action.phase !== "running"
                     onClicked: if (root.selected) root.startAction("dismiss", root.selected.id)
                   }
                 }
@@ -1910,11 +1912,13 @@ Item {
                   Button {
                     text: strings.t("ack.7")
                     bordered: true
+                    enabled: !root.busy
                     onClicked: if (root.selected) root.snooze(root.selected.id, 7)
                   }
                   Button {
                     text: strings.t("ack.30")
                     bordered: true
+                    enabled: !root.busy
                     onClicked: if (root.selected) root.snooze(root.selected.id, 30)
                   }
                 }
@@ -1930,6 +1934,7 @@ Item {
                   Button {
                     text: strings.t("unsnooze")
                     bordered: true
+                    enabled: !root.busy
                     onClicked: if (root.selected) root.unsnooze(root.selected.id)
                   }
                 }
@@ -1947,7 +1952,7 @@ Item {
                   Button {
                     text: strings.t("restore")
                     bordered: true
-                    enabled: root.action.phase !== "running"
+                    enabled: !root.busy && root.action.phase !== "running"
                     onClicked: if (root.selected) root.startAction("restore", root.selected.id)
                   }
                 }

@@ -392,7 +392,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | `2` | `snooze` or `dismiss` got a finding id that is not in the last scan, `agents-pin --finding` got an id that is not a drift in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
 | `3` | There is no scan yet |
 | `4` | `read-latest` refused the file, `open-check` found nothing safe to open, or `dismiss` refused a finding that cannot be dismissed for good |
-| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan. It still rescanned |
+| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan (or, with `--expect`, since the card the board showed). It still rescanned |
 
 ## Files
 
