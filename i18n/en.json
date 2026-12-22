@@ -46,7 +46,7 @@
   "board.quickstart.name": "Quick Start",
   "board.quickstart.tip": "Show or hide the Quick Start (Esc closes it)",
   "quickstart.title": "Quick Start",
-  "quickstart.intro": "The 30-second tour. Everything else is in the full Help.",
+  "quickstart.intro": "The 30-second tour. Not sure whether to fix, snooze, or pin a finding? Open full Help and read What to do with each finding.",
   "quickstart.help": "Open full Help",
   "quickstart.help.tip": "Opens the OmaKeel Help page on GitHub in your browser",
   "quickstart.close": "Back to the board",

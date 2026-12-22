@@ -1,6 +1,149 @@
 # Help
 
-This page lists every view, control, key, and command in OmaKeel 1.4.2. If you have just installed it, start with the [Quick Start](quickstart.md).
+This page lists every view, control, key, and command in OmaKeel 1.4.2. If you have just installed it, start with the [Quick Start](quickstart.md). To learn what to do with a finding, read [How to use OmaKeel day to day](#how-to-use-omakeel-day-to-day), [What to do with each finding](#what-to-do-with-each-finding), and [Pin, snooze, or fix](#pin-snooze-or-fix).
+
+## How to use OmaKeel day to day
+
+OmaKeel never changes anything on its own. It looks, tells you what it found, and hands you the fix to run yourself. A normal check-in takes a few minutes:
+
+1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with a number shows how many urgent and warning findings there are. A shield with **?** means a check could not run, so OmaKeel cannot say all is clear.
+2. **Open the board.** Click the shield to open the peek card, then press **Open board**.
+3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, and **Snoozed** tiles count the findings. The **System posture** strip shows the running kernel, whether a reboot is needed, and whether the firewall (ufw) is on. Below the title, "Since the last scan: 1 new, 0 resolved." tells you what changed.
+4. **Narrow the list.** Press **Urgent** or **Warning** to see only those findings, or type in the search box, for example a package name, a port number, or `drift`.
+5. **Pick a finding.** Click it, or press `j` and `k`. Its detail on the right has these cards:
+   - **Overview** says what was found and why it matters.
+   - **Proof & location** shows what OmaKeel saw and where, such as a file and line. A key or password is always shown as `[redacted]`.
+   - **CVEs** (package findings only) lists each known flaw, with links to the Arch Security Tracker and NVD.
+   - **Recommended fix** says what to do.
+6. **Choose how to fix it.** All three ways need your approval:
+   - **Copy fix** copies a command. Paste it into a terminal and run it yourself.
+   - **Copy fix prompt** copies a ready-made request for the agent you pick under **Prompt for**. Paste it into that agent.
+   - **Send to agent** opens your default AI agent with the finding. Nothing starts until you press **Launch**.
+7. **Press Rescan.** When the scan ends, a fixed finding is gone from the list, and the header counts it as resolved. Sending a finding to an agent does not mark it fixed. Only a rescan does.
+
+If you are not sure what a finding means for you, read the next section before you change anything.
+
+## What to do with each finding
+
+Some findings are **expected**. OmaKeel is right that something changed or looks unusual, but you or a program you trust made the change on purpose. A skill that updated itself, or a test server you started, are both expected. An expected finding is not a problem, but OmaKeel cannot tell it apart from a real one. Only you can. This section shows you how to decide.
+
+### Packages and CVEs
+
+A package finding (an id such as `pkg:openssl`) means an installed package has a known security flaw, called a CVE.
+
+1. Check the level. **Urgent** means the flaw is on CISA's list of flaws being exploited, or it is High or Critical, has a fix, and a running program uses the package. **Warning** means it is High or Critical and has a fix. **Quiet** means there is no fix yet, or the flaw is low or medium.
+2. Read **Overview**. "A running program loads this package." means the flaw can be reached right now. "The package is installed and not loaded by a running program." means it is less pressing.
+3. Read **Recommended fix**. When it says "The fix is available now", run `omarchy update` in a terminal (or `sudo pacman -Syu` outside Omarchy). Then restart the programs it names, or reboot.
+4. Press **Rescan** to confirm the finding is gone.
+
+When the fix says "not on your mirror yet" or "Arch has no fixed version", there is nothing to install today. Leave it, and check again after your next update. Many quiet package findings are normal on any Arch system. [Scoring rules](scoring.md#vulnerable-packages-cve-package) explains each case.
+
+### Open ports and network services
+
+A port finding (an id such as `exposure:tcp:9000`) means a program is listening on every network interface, so other machines can try to connect to it.
+
+1. Look at **Proof & location**. It names the port, the program behind it (for example `sshd` or `node`), and any Docker container.
+2. Decide whether you know that program:
+   - **You started it on purpose**, such as a development server you are testing: it is expected. If it should stay reachable, snooze it with **Acknowledge 7d** or **Acknowledge 30d**. If only this computer needs it, set the program to listen on `127.0.0.1` instead, and the finding goes away.
+   - **You do not recognize it**: stop or remove the program, or turn the firewall on (see the next part).
+3. Press **Rescan** after any change.
+
+**Urgent** means the firewall does not block the port. **Warning** means the firewall blocks it, but the port is new since the last scan. **Quiet** means it is blocked and already known. A Docker port is always **Urgent**, because Docker goes around ufw. Publish it on `127.0.0.1` instead.
+
+### Firewall, SSH, and reboots
+
+The **System posture** strip and these findings cover how the machine as a whole is set up.
+
+- **Firewall off or missing** (`firewall-off`, Warning): Omarchy uses ufw. The fix copies the command to turn it on. If you connect to this computer over SSH from somewhere else, run `sudo ufw allow OpenSSH` first, or you will lock yourself out.
+- **SSH**: OmaKeel has no SSH check of its own. An SSH server shows up as a port finding for port 22 (`exposure:tcp:22`, program `sshd`). If you never log in to this computer from another one, you can stop and disable it with `sudo systemctl disable --now sshd`. If you do use it, keep the firewall on and leave the finding as it is.
+- **Reboot needed** (`kernel-reboot`, Urgent): a newer kernel is installed, and its fixes start only after a reboot. Save your work and reboot when it suits you.
+
+Make these changes one at a time, then press **Rescan**, so you can see what each one did.
+
+### AI agents and MCP servers
+
+These findings come from the files in your home folder that set up your AI agents (Claude Code, Codex, Gemini, Cursor, and others) and their MCP servers, the add-on tools an agent can start. OmaKeel only reads these files. It never runs an agent or a server.
+
+#### Keys, hidden instructions, and risky settings
+
+| Finding | What it means |
+| --- | --- |
+| `agent-plaintext-secret` | An API key or token is written in a settings file |
+| `agent-credential-perms` | A login file can be read by other users on this machine |
+| `agent-base-url` | An agent sends its requests, and your key, to a host that is not a known AI provider |
+| `agent-injection`, `agent-hidden-unicode` | A rule or skill file tells an agent to ignore its rules or hide things, or holds invisible characters |
+| `agent-risky-flag` | A setting such as `bypassPermissions` lets an agent run commands without asking you |
+| `agent-config-drift` | Since you last accepted a file, it gained a risky setting: a permission that skips approval, an MCP server that runs `npx -y` with no fixed version, or a new remote MCP host |
+
+1. Read **Proof & location**. It gives the file and line, and the reason in plain words. Secret values are never shown.
+2. Press **Open file** to look at the file yourself.
+3. Decide:
+   - **You did not add it, or you do not know what it is**: treat it as a real problem. Remove or undo the setting. For a key, move it out of the file and replace it with a new one at the provider. Press **Copy fix prompt** or **Send to agent** if you want an agent to explain it and help.
+   - **You added it on purpose**, for example `bypassPermissions` in a sandbox you trust: for `agent-config-drift`, accept it with [Pin](#pin-snooze-or-fix). For the others, there is no pin, so snooze it.
+4. Press **Rescan**.
+
+#### Skill, MCP, and config drift
+
+`agent-skill-drift`, `agent-mcp-drift`, and `agent-config-drift` mean a skill file, an MCP server's command or settings, or a config's risky settings changed since you last accepted them. OmaKeel stores a fingerprint of each one when it first sees it. When the file changes, the fingerprint no longer matches.
+
+Drift is often expected. Agents update their own skills. Claude's cloud-synced skills, in folders under `~/.claude/skills/synced/`, change when Anthropic updates them. Updating an MCP server changes its command.
+
+1. Read the path in the finding's title and in **Proof & location**.
+2. Ask whether you, or a program you trust, changed it lately. A path under `~/.claude/skills/synced/`, a plugin update, or a server you just reconfigured is expected.
+3. Press **Open file**, or **Open folder**, and skim it. For a skill, look for instructions you did not expect, such as sending files somewhere or running a download.
+4. If the change is expected, pin it: run the command in [Pin](#pin-snooze-or-fix), then press **Rescan**.
+5. If it is not, put the old file or command back, or remove the skill or server, then press **Rescan**.
+
+A skill or MCP drift is a **Warning** on the first scan that sees it and **Quiet** on later scans. It stays on the board until you pin it. A config drift stays a **Warning** until you pin or snooze it.
+
+#### Links outside your home folder
+
+`agent-symlink-escape` (Quiet) means a link in an agent's skill folder points outside your home folder, so the files it points at can change without OmaKeel seeing them.
+
+- **Expected**: an app you installed puts its skill in a system folder and links to it. Superwhisper links `~/.claude/skills/superwhisper` to `/opt/superwhisper/assets/agent-skill/superwhisper`. If you installed that app, you can leave the finding. It never lights the bar.
+- **Unexpected**: you do not recognize the app or the folder it points at. Remove the link, or replace it with a real copy of the file you have read.
+
+Links into Omarchy's own folder, `/usr/share/omarchy`, are expected and are never shown.
+
+## Pin, snooze, or fix
+
+| Situation | What to do |
+| --- | --- |
+| A skill, MCP server, or config changed, and you know why | **Pin** it, so the change becomes the new normal |
+| A finding is a setup you chose on purpose, and you want quiet for now | **Snooze** it with **Acknowledge 7d** or **Acknowledge 30d** |
+| You do not know why it changed, or it adds a real risk | **Fix** it: undo the change, or follow **Recommended fix** |
+
+### Pin a change you trust
+
+Pinning tells OmaKeel "the current setup is fine". It works only for AI agent drift: `agent-skill-drift`, `agent-mcp-drift`, and `agent-config-drift`.
+
+1. Look through every drift finding on the board first. Pinning accepts all of them at once, every skill, MCP server, and config as it is now. You cannot pin just one.
+2. Open a terminal and run:
+
+   ```bash
+   python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan agents-pin
+   ```
+
+   It prints one line for each server, skill, or config it accepted. It changes no agent file. It only updates OmaKeel's own record.
+3. Press **Rescan** on the board. Pinning does not rescan by itself, so the drift findings stay until you do.
+
+The finding's own text says `omakeel-scan agents-pin`. That short form works only if you put the scanner on your `PATH`, so use the full command above.
+
+### Snooze a finding you accept for now
+
+1. Select the finding.
+2. Press **Acknowledge 7d** or **Acknowledge 30d**. Only these two lengths exist.
+3. The finding moves to the **Snoozed** filter and stops counting toward the bar.
+
+A snooze ends early if the finding changes, for example when a fix becomes available or a new program uses a snoozed port. To end it yourself, select it under **Snoozed** and press **Un-snooze**. See [Snoozes](snoozes.md).
+
+Snooze when you are waiting for something, such as a test server you will stop next week. For a drift you trust, pin instead. A pin lasts until the next change, and a snooze runs out.
+
+### Fix a change you did not expect
+
+1. Follow **Recommended fix**, or use **Copy fix prompt** or **Send to agent** to get help from an agent.
+2. For drift you did not cause, put the old file back, or remove the skill or server. Do not pin it.
+3. Press **Rescan** and check that the finding is gone.
 
 ## Open and close the board
 
@@ -50,7 +193,7 @@ Press the **Snoozed** filter on the **Findings** tab to list the findings you ac
 
 ## Quick Start on the board
 
-Press **?** in the board header for a short tour inside the board: what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
+Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
 
 **Open full Help** opens this page on the [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. The address is fixed in the plugin. To close the Quick Start, press **?** again, press **Back to the board**, or press `Esc`.
 
