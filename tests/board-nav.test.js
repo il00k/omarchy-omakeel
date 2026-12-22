@@ -59,7 +59,7 @@ test("on the MCP and Checks tabs every scroll key scrolls the tab", () => {
 
 test("the Quick Start takes every scroll key while it is open, and other keys scroll nothing", () => {
   for (const view of ["findings", "mcp", "checks"]) {
-    for (const key of ["j", "k", "up", "down", "shiftdown", "pageup"]) assert.equal(M.scrollPane(view, key, true), "quickstart")
+    for (const key of ["j", "k", "up", "down", "shiftdown", "shiftup", "pagedown", "pageup"]) assert.equal(M.scrollPane(view, key, true), "quickstart")
     assert.equal(M.scrollPane(view, "", true), "")
     assert.equal(M.scrollPane(view, "", false), "")
   }

@@ -244,6 +244,8 @@ test("on a short laptop board the findings list and the detail show scroll bars,
     assert.equal(p.searchFocused, true)
     assert.equal(p.detailPageFromSearchY, p.detail.height, "Page Down scrolls the detail from the search box")
     assert.equal(p.selectedAfterSearchPage, p.selectedAfterJ)
+    assert.ok(p.detailShiftFromSearchY > p.detailPageFromSearchY, "Shift+Down scrolls the detail from the search box")
+    assert.equal(p.selectedAfterSearchShift, p.selectedAfterJ, "Shift+Down from the search box leaves the list")
     assert.equal(p.searchText, "j", "j still types in the search box")
     assert.equal(p.filteredRows, 1)
     assert.deepEqual([p.listFiltered.overflows, p.listFiltered.shown], [false, false], "the bar hides once the list fits")
@@ -292,6 +294,23 @@ test("on a tall board a pane whose content fits hides its scroll bar and keeps i
     for (const name of ["detail", "mcp"]) {
       assert.deepEqual([p[name].overflows, p[name].shown], [false, false], `${name} fits and hides its bar: ${JSON.stringify(p[name])}`)
       assertGutter(p[name], name, false)
+    }
+  })
+})
+
+test("on the smallest board every button and link in the detail stays clear of its scroll bar", { skip }, () => {
+  const document = lastScan()
+  document.config = { ...document.config, board_width: 1, board_height: 1 }
+  withBoard(document, ({ play }) => {
+    const p = play("panes-narrow")
+    assert.deepEqual([p.card.width, p.card.height], [640, 420])
+    assert.equal(p.sendState, "confirm", "the Send to agent confirmation is measured")
+    assert.deepEqual(p.lengthened, ["Copy proof", "Acknowledge 7d"], "the proof and snooze rows get a longer label")
+    assert.equal(p.lengthenedSend, true, "the Launch button gets a longer label")
+    assert.equal(p.worst.length, 12)
+    for (const w of p.worst) {
+      assert.ok(w.clickable > 0, `${w.name}: something to click`)
+      assert.ok(w.right <= w.textRight, `${w.name}: a button or link runs into the gutter: ${JSON.stringify(w)}`)
     }
   })
 })

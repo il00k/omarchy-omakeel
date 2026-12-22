@@ -21,6 +21,8 @@ import Quickshell
 //                  the scroll bar, and filter the list until it fits
 //   panes-rtl      the short board's panes in a right-to-left layout
 //   panes-fit      on a tall board, the panes whose content fits
+//   panes-narrow   on the smallest board, every finding's detail buttons and
+//                  links, and the Send to agent confirmation, beside the bar
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -467,6 +469,48 @@ ShellRoot {
       harness.stage = nextStep
       return
     }
+    if (harness.scenario === "panes-narrow") {
+      p.worst = []
+      var measure = function(name) {
+        var edge = paneState(detail)
+        var column = paneContent(detail)[0]
+        // Buttons and the CVE links: everything in the detail that takes a click.
+        var hits = []
+        var walk = function(o) {
+          if (!o.visible) return
+          if (o.tooltipText !== undefined || (o.cursorShape === Qt.PointingHandCursor && o.parent !== column)) hits.push(o)
+          for (var i = 0; i < o.children.length; i++) walk(o.children[i])
+        }
+        walk(column)
+        var right = Math.max.apply(null, hits.map(function(o) { return Math.round(o.mapToItem(detail, o.width, 0).x) }))
+        p.worst.push({ name: name, clickable: hits.length, right: right, textRight: edge.textRight, barLeft: edge.barLeft })
+      }
+      harness.steps = []
+      for (var i = 0; i < board.item.rows.length; i++) (function(i) {
+        harness.steps.push(function() { board.item.selectIndex(i) })
+        harness.steps.push(function() { measure(board.item.selected.id) })
+      })(i)
+      // A longer translation: each action row's first button grows. Taking the
+      // first one, a row that does not wrap pushes the rest into the gutter.
+      var lengthen = function(text) {
+        var b = find(paneContent(detail)[0], function(o) { return o.tooltipText !== undefined && o.visible && o.text === text })
+        if (b) b.text = text + " " + text
+        return b !== null
+      }
+      harness.steps.push(function() { board.item.selectIndex(board.item.rows.map(function(f) { return f.id }).indexOf("cve-package-1")) })
+      harness.steps.push(function() { p.lengthened = ["Copy proof", "Acknowledge 7d"].filter(lengthen) })
+      harness.steps.push(function() { measure("longer labels") })
+      harness.steps.push(function() {
+        board.item.selectIndex(0)
+        board.item.sendEvent({ type: "start", finding: board.item.selected })
+        board.item.sendEvent({ type: "agent", serial: board.item.send.serial, exitCode: 0, output: "claude" })
+      })
+      harness.steps.push(function() { p.sendState = board.item.sendState; measure("send confirmation"); p.lengthenedSend = lengthen("Launch Claude Code") })
+      harness.steps.push(function() { measure("send confirmation, longer") })
+      harness.steps.push(function() { p.card = shown(); report(p) })
+      harness.stage = nextStep
+      return
+    }
     if (harness.scenario === "panes-fit") {
       harness.steps = [
         // A finding short enough to fit, and the MCP tab, which is short too.
@@ -534,6 +578,11 @@ ShellRoot {
       function() {
         p.detailPageFromSearchY = detail.contentY
         p.selectedAfterSearchPage = board.item.selectedIndex
+        mouse.keyClick(Qt.Key_Down, Qt.ShiftModifier, 0)
+      },
+      function() {
+        p.detailShiftFromSearchY = detail.contentY
+        p.selectedAfterSearchShift = board.item.selectedIndex
         // j is a letter in the search box: it types, and moves nothing.
         mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
       },

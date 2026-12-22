@@ -61,14 +61,14 @@ When a missing tool stops a switched-on check, the board shows a prerequisite ca
 Every pane that scrolls uses the same scroll bar: the findings list, the selected finding's detail, the **MCP servers** and **Checks** tabs, the notices, and the Quick Start. It is the `PaneBar` inline component in `Panel.qml`.
 
 - While a pane has more than fits, its bar stays on, on the right (on the left in a right-to-left language). It hides once the content fits, within 1 px. The bar can be dragged.
-- The pane always keeps room for the bar and a 12 px gutter beside its content, whether the bar shows or not, so text, cards, code blocks, and buttons never run under it and never rewrap when it appears. The gutter moves to the other side with the bar.
+- The pane always keeps room for the bar and a 12 px gutter beside its content, whether the bar shows or not, so text, cards, code blocks, and buttons never run under it and never rewrap when it appears. The gutter moves to the other side with the bar. The detail's rows of buttons and links wrap rather than run into the gutter, on the smallest board and with longer labels.
 - The handle widens and turns the full foreground color under the pointer and in a drag, inside a bar of fixed width, so the highlight never moves the content. It follows the keys, the wheel, the touchpad, and a drag alike.
 - The mouse wheel and two-finger touchpad scrolling go through Omarchy's `WheelScroll`, so one wheel notch moves the same distance every time and the touchpad moves as far as your fingers.
 - The handle and its track are the popup foreground at `Model.SCROLL_HANDLE_ALPHA` and `Model.SCROLL_TRACK_ALPHA`, and the handle clears 3:1 against both on the stock themes, at rest and highlighted.
 
 The keys scroll the pane `Model.scrollPane` names, by the step `Model.scrollTo` returns, never past either end:
 
-- On the **Findings** tab, `j`, `k`, and the arrows move the list, so `Page Down` and `Page Up` scroll the selected finding's detail by a page and `Shift+Down` and `Shift+Up` by a line. `Page Down` and `Page Up` also work from the search box. A finding you select opens at the top of its detail.
+- On the **Findings** tab, `j`, `k`, and the arrows move the list, so `Page Down` and `Page Up` scroll the selected finding's detail by a page and `Shift+Down` and `Shift+Up` by a line. `Page Down`, `Page Up`, `Shift+Down`, and `Shift+Up` also work from the search box. A finding you select opens at the top of its detail.
 - On the **MCP servers** and **Checks** tabs, `j`, `k`, and the arrows scroll the tab by a line, `Shift` with an arrow does too, and `Page Down` and `Page Up` by a page. Each tab opens at its top. Clicking a tab takes the keys from the search box, so they work at once.
 - While the Quick Start is open, the same keys scroll it instead. See below.
 

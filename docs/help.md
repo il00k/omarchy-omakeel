@@ -110,7 +110,7 @@ If you select another finding or close the board before you confirm, the confirm
 | `Down` and `Up` | Search box | Still move through the findings |
 | `j` and `k` | Search box | Type the letters. Click a finding to leave the search box |
 | `Page Down`, `Page Up` | **Findings** tab, also in the search box | Scroll the selected finding's detail by a page, down to its fix and buttons |
-| `Shift+Down`, `Shift+Up` | **Findings** tab | Scroll the selected finding's detail by a line |
+| `Shift+Down`, `Shift+Up` | **Findings** tab, also in the search box | Scroll the selected finding's detail by a line |
 | `j`, `k`, `Down`, `Up` | **MCP servers** and **Checks** tabs | Scroll the tab by a line |
 | `Page Down`, `Page Up` | **MCP servers** and **Checks** tabs | Scroll the tab by a page |
 | `F11` | Anywhere on the board | Same as **Expand** or **Restore** |

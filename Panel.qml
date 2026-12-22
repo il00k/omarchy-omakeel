@@ -1558,7 +1558,8 @@ Item {
                     text: strings.t("proof.none")
                   }
 
-                  Row {
+                  // Flow, so a longer label wraps rather than running under the scroll bar.
+                  Flow {
                     width: parent.width
                     spacing: Style.space(8)
 
@@ -1669,7 +1670,8 @@ Item {
                         text: cveRow.modelData.circlSummary
                       }
 
-                      Row {
+                      Flow {
+                        width: parent.width
                         spacing: Style.space(12)
                         Label {
                           text: strings.t("detail.arch")
@@ -1799,7 +1801,8 @@ Item {
                     wrapMode: Text.Wrap
                     text: strings.t("send.confirm").arg(root.sendAgent)
                   }
-                  Row {
+                  Flow {
+                    width: parent.width
                     visible: root.selected !== null && root.sendState === "confirm"
                     spacing: Style.space(8)
                     Button {
@@ -1820,7 +1823,8 @@ Item {
                   }
                 }
 
-                Row {
+                Flow {
+                  width: parent.width
                   visible: root.selected !== null && root.selected.snoozed !== true
                   spacing: Style.space(8)
                   Button {
