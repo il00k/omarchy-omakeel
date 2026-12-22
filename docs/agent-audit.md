@@ -112,15 +112,40 @@ without separators or truncation keep their existing ids. Existing unescaped
 baseline entries for servers with `|` or truncated names are carried over to
 the escaped key on the next scan or pin without losing pending drift.
 
-To accept the current state:
+To accept one change you reviewed, press **Pin this change** on its drift
+finding on the board. It accepts only that server, skill or config, and only
+as the board showed it: the new hash for a server or skill, or the settings a
+config gained. Every other drift stays pending. The board then rescans, so the
+card clears. If the entry changed again since the scan the board showed, the
+pin is refused, nothing is accepted, and the board says "It changed again since
+the board showed it. Look at the new change, then pin again." From a terminal,
+the same pin is:
+
+```bash
+omakeel-scan agents-pin --finding 'agent:mcp-drift:/home/you/.cursor/mcp.json:3#|notes'
+```
+
+It exits with 0 once pinned, 2 if the id is not a drift in the last scan, 3 if
+there is no scan yet, and 5 if the drift changed since. It rescans in every
+case but 2 and 3.
+
+To accept the whole current state at once, every server, skill and config,
+also drift the board does not show:
 
 ```bash
 omakeel-scan agents-pin
 ```
 
-It writes only `agents-baseline.json` in the OmaKeel state folder. It prints one
-line per server or skill it accepted, and one per config with risky settings. It
-does not rescan and does not change `latest.json`.
+Both write only `agents-baseline.json` in the OmaKeel state folder, and never
+an agent file. `agents-pin` prints one line per server or skill it accepted,
+and one per config with risky settings. Without `--finding` it does not rescan
+and does not change `latest.json`.
+
+A drift cannot be dismissed as expected: pinning is the way to trust a change.
+A key in a file (`agent-plaintext-secret`, `agent-credential-perms`) cannot be
+dismissed for good either, only snoozed for 7 or 30 days while you move it out.
+Other agent warnings, such as `agent-risky-flag`, can be dismissed once you
+have reviewed them. See [Snoozes](snoozes.md#dismiss-as-expected).
 
 The baseline is read without following a symlink. A baseline that is missing,
 not JSON, or not a regular file counts as no baseline, and the next scan

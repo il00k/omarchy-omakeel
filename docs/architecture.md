@@ -34,20 +34,20 @@ Layered so that the logic is testable without touching the real system.
 | --- | --- | --- |
 | `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests) | None |
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
-| `snooze.py` | Snooze records, expiry, and auto-wake rules | None |
+| `snooze.py` | Snooze and dismissal records, expiry, auto-wake rules, and `dismiss_refusal`, the one rule for what may be dismissed | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
 | `agents.py` | Static audit of the AI agent and MCP setup under your home folder: rules, redaction, symlink checks, shared-server view, and the pinned drift baseline. Reads text only and executes nothing (see [agent-audit.md](agent-audit.md)) | Reads the agent folders with `lstat`, writes the baseline through `state` |
 | `intel.py`, `osv.py`, `circl.py`, `notify.py`, `firmware.py`, `stale.py`, `prereq.py` | The opt-in checks and the prerequisite chooser (see [intel.md](intel.md)). Each one is off by default, takes injected run and fetch functions, and never installs or refreshes anything | Network only through `web.py`, and only when its switch is on |
 | `web.py` | The one HTTP path, for the CISA KEV feed and the opt-in checks. HTTPS only, on port 443, with no user name or password in the URL. Each caller has its own fixed host list: `www.cisa.gov` for KEV, and `api.osv.dev` and `vulnerability.circl.lu` for the opt-in checks, so neither can reach the other's hosts. Every redirect is checked the same way, and more than 5 redirects is refused. One wall-clock budget of 15 seconds covers the name lookup, connecting, the TLS handshake, the response headers, every redirect, and the body. Each socket is tracked from the moment it is created, and a timer shuts it down when the budget runs out, so a slow-drip server cannot hold a scan open. Every response, a redirect's body included, is capped at 1 MiB (8 MiB for the KEV feed, which is about 2 MB), and environment proxies are not used | Network |
 | `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, the agent folders, checks which evidence paths exist, and fetches KEV through `web.py`. The opt-in checks run only when their switch is on | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
-| `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `config`. Wires everything together | Writes state |
+| `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `dismiss`, `config`, `agents-pin` (all, or one drift with `--finding`). Wires everything together | Writes state |
 
 Each scan follows the same steps:
 
 1. Read config and snoozes.
 2. Collect facts. Each source has its own timeout and failure notice (`ARCH_AUDIT_TIMEOUT`, `SS_TIMEOUT`, and so on), and a failure only adds a quiet notice.
-3. Build findings and levels (`model.evaluate`), mark drift against the previous scan, and apply snoozes.
+3. Build findings and levels (`model.evaluate`), mark drift against the previous scan, mark what each finding may offer (`canPin`, `canDismiss`, `dismissBlock`), and apply snoozes and dismissals.
 4. Save the old document as `previous.json`, update snoozes if they changed, then write the new `latest.json` atomically. All of this happens under the scan lock.
 
 A file lock (`<state>/.lock`, `fcntl.flock`) serialises writers, so the timer, the hook, and a Rescan cannot interleave. A scan can take up to two minutes if `arch-audit` is slow, so a second run waits for it to finish. A second, short lock (`<state>/.publish.lock`) covers each write to `latest.json` and `config.json`. Saving the board size takes only that one, so it does not wait for a scan. The same command then copies the size into `latest.json`, but only if the board can read that file and it stays within 4 MiB with the size in it. Otherwise only `config.json` has the size. A running scan reads the size again just before it writes, under the same 4 MiB rule. Changing a switch takes the scan lock first and then the short one, so when `config --set osv=off` returns, no scan is still running with the check on. Atomic writes (temp file, then `os.replace`) mean the widget never reads a half-written file.
@@ -101,7 +101,7 @@ Pure JavaScript with no QML. It validates `latest.json` (schema, levels, kinds, 
 
 `i18n/en.json` holds every string the widget, board, and model show.
 
-Scans, snoozes, and switch changes go through one queue on each surface. Rapid clicks apply in order, and Rescan is disabled while a run is in progress. The board saves its size outside that queue, in a process of its own (`sizeSaver`), one save at a time. `close()` hands whatever is not saved to a detached run before the shell unloads the board, and counts a drag that is still held as let go.
+Scans, snoozes, dismissals, pins, and switch changes go through one queue on each surface, each as an argument array. Rapid clicks apply in order, and Rescan is disabled while a run is in progress. The board saves its size outside that queue, in a process of its own (`sizeSaver`), one save at a time. `close()` hands whatever is not saved to a detached run before the shell unloads the board, and counts a drag that is still held as let go.
 
 ## Data
 
@@ -109,10 +109,10 @@ Scans, snoozes, and switch changes go through one queue on each surface. Rapid c
 | --- | --- | --- | --- |
 | `~/.local/state/omakeel/latest.json` | scanner | widget, board, `status` | Current findings and summary |
 | `~/.local/state/omakeel/previous.json` | scanner | scanner | Drift baseline |
-| `~/.local/state/omakeel/snoozes.json` | scanner | scanner | Snooze records |
+| `~/.local/state/omakeel/snoozes.json` | scanner | scanner | Snooze and dismissal records. A dismissal has `until` and `days` both `null`; see [snoozes.md](snoozes.md#where-snoozes-are-stored) |
 | `~/.config/omakeel/config.json` | scanner (`config`) | scanner | Category switches and the saved board size (the UI reads them from `latest.json`) |
 | `~/.cache/omakeel/kev.json` | scanner | scanner | CISA KEV cache (24 hours) |
-| `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin` | scanner | Pinned hashes of MCP servers and skills, and fingerprints of each config's risky settings, for drift. Read without following a symlink |
+| `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin`, `agents-pin --finding` | scanner | Pinned hashes of MCP servers and skills, and fingerprints of each config's risky settings, for drift. Read without following a symlink |
 | `~/.local/state/omakeel/notified.json` | scanner (`kev_notify`) | scanner | CVE ids already sent as desktop alerts |
 | `~/.cache/omakeel/osv.json`, `circl.json` | scanner (`osv`, `circl`) | scanner | Opt-in lookup caches (24 hours) |
 
@@ -120,7 +120,7 @@ Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 
 ## Document format
 
-`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), `findings`, `mcp` (the shared MCP servers, see [agent-audit.md](agent-audit.md)), and `prereqs` (optional tools and the command to install each, never run). Agent findings use the `ai-agents` category, and their `owasp` and `docs` fields are optional for older documents. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. Older documents without these fields still load, and the board falls back to plain text for them. A package finding with no `fixCheck` says it is not checked yet and asks for a scan. It does not claim the mirror was unreachable.
+`latest.json` has `schema: 1`. The UI rejects any other value rather than guessing. The main fields are `scannedAt`, `config`, `kev` (status and count), `drift`, `summary` (counts, `barVisible`, `woke`), `posture` (kernel and firewall state, or `null` for a check that is off), `findings`, `mcp` (the shared MCP servers, see [agent-audit.md](agent-audit.md)), and `prereqs` (optional tools and the command to install each, never run). Agent findings use the `ai-agents` category, and their `owasp` and `docs` fields are optional for older documents. Each finding has a stable `id` (for example `exposure:tcp:22`), `kind`, `level`, `reach`, `params`, `fix`, `cves`, `kev`, `snoozed`, `snoozeUntil`, `dismissed`, `dismissedAt`, `canDismiss`, `dismissBlock` (`null`, `secret`, `drift` or `urgent`), `canPin`, and the top-level fields added with the review board: `cveDetails`, `fixCheck`, and `evidence`. `summary` also counts `dismissed`, apart from `snoozed`. Older documents without these fields still load, and the board falls back to plain text for them. A package finding with no `fixCheck` says it is not checked yet and asks for a scan. It does not claim the mirror was unreachable.
 
 ## Why it is built this way
 

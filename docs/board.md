@@ -46,6 +46,19 @@ After sending, the board says "Verify by rescanning". Sending a prompt does not 
 
 Control characters are removed, and the fix command is fenced with a fence longer than any backtick run in it.
 
+## Pin, dismiss and restore
+
+Below the cards, the board offers a way to clear an expected finding without a terminal. Which buttons a finding gets comes from the scanner (`canPin`, `canDismiss`, `dismissBlock` in `latest.json`), so the board keeps no list of kinds of its own. A `latest.json` from an older OmaKeel has none of these fields, so it shows neither button until the next scan.
+
+- **Pin this change**, on `agent-mcp-drift`, `agent-skill-drift` and `agent-config-drift`: runs `omakeel-scan agents-pin --finding <id>`. It accepts only that one entry, as the board showed it, then rescans. Its caption: "Trusts this change as it is now. OmaKeel warns again if it changes after this."
+- **Dismiss as expected**, on a finding that is not urgent, not a drift, and not a key or password in a file: runs `omakeel-scan dismiss <id>`. Its caption: "Hides it until something about it changes. Restore it any time from the Dismissed tab."
+- For a key or password in a file, or an urgent finding, the board shows why in place of **Dismiss as expected**. **Acknowledge 7d** and **Acknowledge 30d** stay.
+- **Restore**, on a dismissed finding: runs `omakeel-scan unsnooze <id>`. A caption says when it was dismissed and that it comes back if it changes.
+
+Each command is an argument array, never a shell string, and the finding id is one argument. The board tracks the action it started and says in words what happened, from the scanner's exit code: "Pinning…", "Pinned. Rescanning…" until the new scan is read, "Dismissed as expected.", "Restored.", "It changed again since the board showed it. Look at the new change, then pin again." (exit 5), or "Could not pin:", "Could not dismiss:", "Could not restore:" followed by the scanner's error line. A result shows on the card it came from, and selecting another card clears it. A refused action is not shown as a failed scan.
+
+A dismissed finding has its own **Dismissed** filter and header tile, and does not count toward the bar or show on the peek card. Its row dot is a hollow ring rather than a filled dot, and its subtitle starts with "Dismissed", so the state never depends on color alone. The all-clear line on the peek card adds how many findings are dismissed as expected.
+
 ## MCP servers view
 
 The `MCP servers` tab lists the shared MCP servers the scanner found, read-only. Each row shows the server name, the agents that use it, whether it is shared, whether its config drifted, and how many findings link to it. A finding links to a server when it is in the same config, from the server's line up to the next server's line. Servers that share one line, as in a minified config, link only to findings on that line. A drift links only to the server it is about, and each server's drift has its own id, so two drifted servers on one minified line can be snoozed apart. The board never shows a server's command or arguments, and nothing on this view runs or edits anything. The view stays hidden when the document has no servers.
@@ -102,7 +115,7 @@ The board draws its own fullscreen overlay and sizes its own card, so it can cha
 
 - **Expand** in the header, or `F11`, sets the card to the screen size less a margin, normally at least 24 px on each side. It never makes the card smaller than the default size, so on a screen with little room around that size the margin is smaller. The grip can drag the card closer to the screen edges than **Expand** does, so **Expand** can make such a card smaller. The button then reads **Restore**, which returns to the size you had before.
 - The grip in the bottom-right corner (bottom-left in a right-to-left language) drags the card to any size, from 640×420 up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
-- A card under 640 px high hides the change since the last scan, the count tiles, and the **System posture** strip. The filter tabs still show the counts.
+- A card under 640 px high hides the change since the last scan, the five count tiles, and the **System posture** strip. The filter tabs still show the counts.
 - Notices, such as a failed scan or a snooze that ended, never take the last row of the findings list. When there are more than fit, they scroll in the space that is left. A failed scan is the first notice, and the notices scroll back to it when it happens.
 - The board remembers the size you drag it to, after you close it and after the shell restarts. It saves the size once, when the drag ends, and opens at it next time, fitted to the screen it opens on. Closing the board in the middle of a drag or a save still saves the size. Dragging the grip away and back to where it started changes nothing, so a saved size larger than this screen is kept. Dragging along one side saves only that side, so a size you set for the other one from a terminal stays. The open board shows that size the next time you open it. Dragging from the expanded board saves both sides.
 - The board also remembers whether it was expanded. **Restore**, dragging the grip, and double-clicking the grip each clear that. **Expand** and **Restore** keep the dragged size.

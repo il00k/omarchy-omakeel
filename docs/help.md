@@ -1,6 +1,6 @@
 # Help
 
-This page lists every view, control, key, and command in OmaKeel 1.4.2. If you have just installed it, start with the [Quick Start](quickstart.md). To learn what to do with a finding, read [How to use OmaKeel day to day](#how-to-use-omakeel-day-to-day), [What to do with each finding](#what-to-do-with-each-finding), and [Pin, snooze, or fix](#pin-snooze-or-fix).
+This page lists every view, control, key, and command in OmaKeel 1.4.2. If you have just installed it, start with the [Quick Start](quickstart.md). To learn what to do with a finding, read [How to use OmaKeel day to day](#how-to-use-omakeel-day-to-day), [What to do with each finding](#what-to-do-with-each-finding), and [Pin, dismiss, snooze, or fix](#pin-dismiss-snooze-or-fix).
 
 ## How to use OmaKeel day to day
 
@@ -8,7 +8,7 @@ OmaKeel never changes anything on its own. It looks, tells you what it found, an
 
 1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with a number shows how many urgent and warning findings there are. A shield with **?** means OmaKeel cannot say the machine is clear, for example because a check could not run, the last scan could not be read, or the first scan failed. A shield with **…** means the first scan is running.
 2. **Open the board.** Click the shield to open the peek card, then press **Open board**.
-3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, and **Snoozed** numbers at the top only count the findings. They are not buttons. The **System posture** strip shows the running kernel, whether a reboot is needed, and whether the firewall (ufw) is on. Below the title, a line such as "Since the last scan: 1 new, 0 resolved." tells you what changed. On a short board these are hidden to leave room for the list.
+3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** numbers at the top only count the findings. They are not buttons. The **System posture** strip shows the running kernel, whether a reboot is needed, and whether the firewall (ufw) is on. Below the title, a line such as "Since the last scan: 1 new, 0 resolved." tells you what changed. On a short board these are hidden to leave room for the list.
 4. **Narrow the list.** Press a filter button above the search box, such as **Urgent (3)** or **Warning (1)**, to see only those findings. The filters always show the counts, also on a short board. You can also type in the search box, for example a package name, a port number, or `drift`.
 5. **Pick a finding.** Click it, or press `j` and `k`. Its detail on the right has these cards:
    - **Overview** says what was found and why it matters.
@@ -16,7 +16,7 @@ OmaKeel never changes anything on its own. It looks, tells you what it found, an
    - **CVEs** (package findings only) lists each known flaw, with links to the Arch Security Tracker and NVD.
    - **Recommended fix** says what to do.
 6. **Choose how to fix it.** OmaKeel never runs a fix for you:
-   - **Copy fix** copies a command. It shows only when the fix has a command. Paste it into a terminal, read it, and run it yourself. Some findings have no command. For drift, use the full command in [Pin a change you trust](#pin-a-change-you-trust).
+   - **Copy fix** copies a command. It shows only when the fix has a command. Paste it into a terminal, read it, and run it yourself. Some findings have no command. For drift you reviewed and trust, press **Pin this change** instead. See [Pin a change you trust](#pin-a-change-you-trust).
    - **Copy fix prompt** copies a ready-made request for the agent you pick under **Prompt for**. Paste it into that agent.
    - **Send to agent** opens your default AI agent with the finding, but only after you press **Launch**. That press only starts the agent. Claude Code, Codex, Grok, Antigravity, and Pi start in a plan or read-only mode. Other agents start with their own permission settings, so check them. Either way, read each change the agent proposes before you allow it. See [Send to agent](#send-to-agent).
 7. **Press Rescan.** When the scan ends, a fixed finding is gone from the list, and the header counts it as resolved. Sending a finding to an agent does not mark it fixed. Only a rescan does.
@@ -31,6 +31,7 @@ Knowing who made a change is not the same as knowing it is safe. Even when you m
 
 - Fix exposed keys and unsafe permissions, even ones you added.
 - Pin only drift you have reviewed and trust.
+- Dismiss only a warning you checked, expect to keep, and want to see again if it changes.
 - Snooze only when you understand the risk that is left and accept it.
 
 ### Packages and CVEs
@@ -55,7 +56,7 @@ A port finding (an id such as `exposure:tcp:9000`) means a program is listening 
 
 1. Look at **Proof & location**. It names the port and, when OmaKeel can see them, the program behind it (for example `sshd` or `node`) and any Docker container.
 2. Decide whether you know that program:
-   - **You started it on purpose**, such as a development server you are testing: it is expected. If only this computer needs it, set the program to listen on `127.0.0.1` instead, and the finding goes away. If other machines must reach it, check that the firewall allows only what you mean to allow. Snooze it with **Acknowledge 7d** or **Acknowledge 30d** only when you accept that it can be reached.
+   - **You started it on purpose**, such as a development server you are testing: it is expected. If only this computer needs it, set the program to listen on `127.0.0.1` instead, and the finding goes away. If other machines must reach it, check that the firewall allows only what you mean to allow. When you accept that it can be reached and expect it to stay, press **Dismiss as expected**. It comes back on its own if a new program uses the port. For a short test, snooze it with **Acknowledge 7d** or **Acknowledge 30d** instead.
    - **You do not recognize it**: stop or remove the program, or turn the firewall on (see the next part).
 3. Press **Rescan** after any change.
 
@@ -100,7 +101,7 @@ These findings come from the files in your home folder that set up your AI agent
 3. Decide:
    - **You did not add it, or you do not know what it is**: treat it as a real problem. Remove or undo the setting. Press **Copy fix prompt** or **Send to agent** if you want an agent to explain it and help.
    - **A key or a login file**: fix it, even if you put it there. Move the key out of the file, make a new key at the provider, and turn off the old one. For a login file, make it readable only by you.
-   - **A setting you added on purpose**, for example `bypassPermissions`: think about what an agent could do with it on this computer, and remove it if you do not need it. If you keep it after that review, accept an `agent-config-drift` with [Pin](#pin-a-change-you-trust). The other findings cannot be pinned, so snooze them only if you accept the risk.
+   - **A setting you added on purpose**, for example `bypassPermissions`: think about what an agent could do with it on this computer, and remove it if you do not need it. If you keep it after that review, accept an `agent-config-drift` with [Pin](#pin-a-change-you-trust). The other findings cannot be pinned. A warning you reviewed and keep, such as `agent-risky-flag`, can be [dismissed as expected](#dismiss-a-finding-you-expect). A key or a login file can never be dismissed for good, only snoozed while you fix it.
 4. Press **Rescan**.
 
 #### Skill, MCP, and config drift
@@ -116,7 +117,7 @@ Drift is often expected. Agents update their own skills. Claude's cloud-synced s
 1. Read the path in the finding's title and in **Proof & location**.
 2. Ask whether you, or a program you trust, changed it lately. A path under `~/.claude/skills/synced/`, a plugin update, or a server you just reconfigured is a likely cause. A likely cause is not proof that the change is safe.
 3. Press **Open file**, or **Open folder**, and read it. For a skill, look for instructions you did not expect, such as sending files somewhere or running a download.
-4. If you reviewed the change and trust it, pin it with the steps in [Pin a change you trust](#pin-a-change-you-trust).
+4. If you reviewed the change and trust it, press **Pin this change**. See [Pin a change you trust](#pin-a-change-you-trust).
 5. If not, put the old file or command back, or remove the skill or server, then press **Rescan**.
 
 A skill or MCP drift is a **Warning** on the first scan that sees it and **Quiet** on later scans. It stays on the board until you pin it. A config drift stays a **Warning** until you pin or snooze it.
@@ -130,33 +131,58 @@ A skill or MCP drift is a **Warning** on the first scan that sees it and **Quiet
 
 Links into Omarchy's own folder, `/usr/share/omarchy`, are expected and are never shown.
 
-## Pin, snooze, or fix
+## Pin, dismiss, snooze, or fix
 
 | Situation | What to do |
 | --- | --- |
-| A skill, MCP server, or config changed, and you reviewed the change and trust it | **Pin** it, so the change becomes the new normal |
+| A skill, MCP server, or config changed, and you reviewed the change and trust it | **Pin** it with **Pin this change**, so the change becomes the new normal |
+| A warning is expected and stays that way, such as a server you run on purpose, and you want it back only if it changes | **Dismiss** it with **Dismiss as expected** |
 | You understand a finding's risk and accept it for now, such as a test server you will stop next week | **Snooze** it with **Acknowledge 7d** or **Acknowledge 30d** |
 | You do not know why it changed, it exposes a key, or it adds a risk you do not accept | **Fix** it: undo the change, or follow **Recommended fix** |
 
 ### Pin a change you trust
 
-Pinning tells OmaKeel "the current setup is fine". It works only for AI agent drift: `agent-skill-drift`, `agent-mcp-drift`, and `agent-config-drift`.
+Pinning tells OmaKeel "this change is fine". It works only for AI agent drift: `agent-skill-drift`, `agent-mcp-drift`, and `agent-config-drift`.
 
-Pinning accepts everything as it is on disk right now: every skill, MCP server, and config, also changes the board does not show you. You cannot pin just one.
+1. Select the drift finding and review it, as in [Skill, MCP, and config drift](#skill-mcp-and-config-drift).
+2. Press **Pin this change**. Under the button, the board says "Pinning…", then "Pinned. Rescanning…".
+3. The board rescans by itself, and the card is gone. Other drifts stay on the board until you review and pin them too.
 
-1. Press **Rescan**, so the board shows the latest changes.
-2. Press the **All** filter and clear the search box. **All** also lists snoozed findings.
-3. Review every drift finding, snoozed ones too. Do not pin while any change is still unexplained.
-4. Open a terminal and run:
+**Pin this change** accepts only that one skill, MCP server, or config, as it was when the board showed it. If it changed again since then, nothing is pinned, and the board says "It changed again since the board showed it. Look at the new change, then pin again." The rescan then shows the new change. A pin changes no agent file. It only updates OmaKeel's own record. If the file changes again later, OmaKeel warns again.
 
-   ```bash
-   python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan agents-pin
-   ```
+From a terminal, the same pin for one finding is:
 
-   It prints one line for each server, skill, or config it accepted. It changes no agent file. It only updates OmaKeel's own record.
-5. Press **Rescan** on the board. Pinning does not rescan by itself, so the drift findings stay until you do.
+```bash
+python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan agents-pin --finding 'agent:skill-drift:/home/you/.claude/skills/demo/SKILL.md'
+```
 
-The finding's own text gives the short form, `omakeel-scan agents-pin`. After a normal install, a terminal does not know that short name, so use the full command above.
+Take the finding id from `omakeel-scan status`, and keep the quotes. Without `--finding`, `agents-pin` accepts everything as it is on disk right now: every skill, MCP server, and config, also changes the board does not show you. It does not rescan, so press **Rescan** afterwards. Before you run it, press **Rescan**, press the **All** filter, clear the search box, and review every drift finding, snoozed ones too.
+
+The finding's own text gives the short form, `omakeel-scan agents-pin`. After a normal install, a terminal does not know that short name, so use the full path above.
+
+### Dismiss a finding you expect
+
+**Dismiss as expected** hides a finding until something about it changes. Use it for a warning you checked and expect to keep, so you do not have to acknowledge it again every 7 or 30 days.
+
+1. Select the finding.
+2. Read the caption above **Dismiss as expected**, then press it. The board says "Dismissed as expected."
+3. The finding moves to the **Dismissed** filter. It stops counting toward the bar, and its dot in the list becomes a hollow ring.
+
+A dismissed finding comes back by itself, with a note on the board, when:
+
+- it changes, for example a new program uses the port, the installed version changes, or a file gains a setting,
+- a fix becomes available, or its severity changes,
+- it becomes urgent, for example when a running program starts to use a package.
+
+To bring it back yourself, select it under **Dismissed** and press **Restore**.
+
+Some findings cannot be dismissed for good. The board says why in place of the button:
+
+- **A key or password in a file** (`agent-plaintext-secret`, `agent-credential-perms`): move it out of the file. You can acknowledge it for 7 or 30 days while you do.
+- **An urgent finding**: fix it, or acknowledge it for 7 or 30 days.
+- **AI agent drift**: use **Pin this change** instead.
+
+See [Snoozes](snoozes.md#dismiss-as-expected).
 
 ### Snooze a finding you accept for now
 
@@ -168,7 +194,7 @@ A snooze hides a finding. It does not make it safe. Snooze only when you underst
 
 A snooze ends early if the finding changes, for example when a fix becomes available or a new program uses a snoozed port. To end it yourself, select it under **Snoozed** and press **Un-snooze**. See [Snoozes](snoozes.md).
 
-For a drift you reviewed and trust, pin instead. A pin lasts until the next change, and a snooze runs out.
+For a drift you reviewed and trust, pin instead. For a warning you expect to keep, dismiss it. A pin or a dismissal lasts until the next change, and a snooze runs out.
 
 ### Fix a change you did not expect
 
@@ -190,11 +216,11 @@ To close the board, press **Close**, press `Esc`, or click the dimmed backdrop. 
 
 ## Views
 
-The board has three tabs: **Findings**, **MCP servers**, and **Checks**. Snoozed findings are not a tab of their own. They are a filter on the **Findings** tab.
+The board has three tabs: **Findings**, **MCP servers**, and **Checks**. Snoozed and dismissed findings are not tabs of their own. They are filters on the **Findings** tab.
 
 ### Findings
 
-The list is on the left, and the selected finding is on the right. Host, AI agent, and opt-in findings share the one list. The colored dot on a row shows its level: urgent, warning, or quiet. [Scoring rules](scoring.md) explains the levels.
+The list is on the left, and the selected finding is on the right. Host, AI agent, and opt-in findings share the one list. The colored dot on a row shows its level: urgent, warning, or quiet. A hollow ring means the finding is dismissed, and its subtitle starts with "Dismissed". [Scoring rules](scoring.md) explains the levels.
 
 ### MCP servers
 
@@ -222,6 +248,10 @@ When a switched-on check needs a tool that is not installed, the tab also shows 
 
 Press the **Snoozed** filter on the **Findings** tab to list the findings you acknowledged. They do not count toward the bar. The **All** filter lists them too. See [Snoozes](snoozes.md).
 
+### Dismissed
+
+Press the **Dismissed** filter on the **Findings** tab to list the findings you dismissed as expected. They do not count toward the bar, and the peek card leaves them out. The **All** filter lists them too. Select one and press **Restore** to bring it back.
+
 ## Quick Start on the board
 
 Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
@@ -235,16 +265,16 @@ Press **?** in the board header for a short tour inside the board. Its first lin
 | **?** | Opens or closes the [Quick Start](#quick-start-on-the-board) |
 | **Expand** / **Restore** | Fills the screen with a margin, or goes back to the default size |
 | **Close** | Closes the board |
-| **Urgent**, **Warning**, **Quiet**, and **Snoozed** tiles | Show the counts. They are not buttons |
+| **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** tiles | Show the counts. They are not buttons |
 | **System posture** | Shows the running kernel, whether a reboot is needed, and the firewall state |
 | **Rescan** | Runs every check that is switched on. It reads "Scanning this machine" while the board is busy |
 | **Host CVEs**, **Kernel and reboot**, **Firewall and ports** | Switch that check on or off, then rescan. They are the same switches as on the **Checks** tab, not filters |
 
-The header also shows the time of the last scan, and how many findings are new or resolved since the one before. **Rescan** and the switches are disabled while the board runs a scan or a change of its own, such as a switch or a snooze. A scan started elsewhere, such as from the peek card, a terminal, or the daily timer, does not disable them. If you press **Rescan** during such a scan, the board waits for it to end and then runs its own.
+The header also shows the time of the last scan, and how many findings are new or resolved since the one before. **Rescan** and the switches are disabled while the board runs a scan or a change of its own, such as a switch, a snooze, a pin, or a dismissal. A scan started elsewhere, such as from the peek card, a terminal, or the daily timer, does not disable them. If you press **Rescan** during such a scan, the board waits for it to end and then runs its own.
 
 ### Filters and search
 
-On the **Findings** tab, the filters are **All**, **Urgent**, **Warning**, **Quiet**, and **Snoozed**, each with its count. The search box narrows the current filter. It matches package names, versions, severities, CVE ids, ports, processes, containers, agents, OWASP tags, MCP servers, hosts, and finding ids.
+On the **Findings** tab, the filters are **All**, **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed**, each with its count. The search box narrows the current filter. It matches package names, versions, severities, CVE ids, ports, processes, containers, agents, OWASP tags, MCP servers, hosts, and finding ids.
 
 ## Actions on a finding
 
@@ -260,6 +290,11 @@ A button appears only when it applies to the selected finding. The copy buttons 
 | **Send to agent** | **Recommended fix** | Asks you to confirm, then opens your default agent with the finding |
 | **Acknowledge 7d** / **Acknowledge 30d** | Below the cards | Snoozes the finding for 7 or 30 days. It can wake early if the finding changes |
 | **Un-snooze** | Below the cards | Replaces the two **Acknowledge** buttons on a snoozed finding, and ends the snooze |
+| **Pin this change** | Below the cards | On AI agent drift only. Accepts this one change and rescans. See [Pin a change you trust](#pin-a-change-you-trust) |
+| **Dismiss as expected** | Below the cards | Hides the finding until it changes. Not offered for a key or password in a file, for drift, or for urgent findings. See [Dismiss a finding you expect](#dismiss-a-finding-you-expect) |
+| **Restore** | Below the cards | Replaces the other buttons on a dismissed finding, and shows it again |
+
+Under these buttons, the board says what the last pin, dismissal, or restore did, in words: for example "Pinning…", "Dismissed as expected.", "Restored.", or "Could not pin:" followed by the reason.
 
 In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. An underlined OWASP tag opens its reference page.
 
@@ -330,13 +365,15 @@ python3 bin/omakeel-scan scan --if-missing                 # scan only when ther
 python3 bin/omakeel-scan status                            # show the last scan and the finding ids
 python3 bin/omakeel-scan status --json                     # print the last scan as JSON
 python3 bin/omakeel-scan snooze exposure:tcp:9000 --days 7 # hide one finding for 7 or 30 days
-python3 bin/omakeel-scan unsnooze exposure:tcp:9000        # show it again
+python3 bin/omakeel-scan unsnooze exposure:tcp:9000        # show a snoozed or dismissed finding again
+python3 bin/omakeel-scan dismiss exposure:tcp:9000         # hide one expected finding until it changes
 python3 bin/omakeel-scan config                            # show the check switches
 python3 bin/omakeel-scan config --set kernel=off           # switch a check on or off
 python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  # save a board size in pixels
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded
 python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers, skills and risky settings
+python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan
 python3 bin/omakeel-scan read-latest                       # print latest.json, for the bar and the board
 python3 bin/omakeel-scan open-check -- /etc/pacman.conf    # print the folder or text file that is safe to open
 python3 bin/omakeel-scan --help                            # list the commands
@@ -345,23 +382,24 @@ python3 bin/omakeel-scan --help                            # list the commands
 - `exposure:tcp:9000` is an example. Take a real finding id from `status`.
 - `--days` accepts only `7` or `30`.
 - `unsnooze` does not check that the finding id exists. An unknown id also exits with `0`.
-- `config --set` and `agents-pin` do not rescan. Run `scan` afterwards to update the bar and the board.
+- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself.
 - `open-check` only prints the answer. It opens nothing.
 - Add `--help` after a command to see its options, for example `python3 bin/omakeel-scan snooze --help`.
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The command worked. A scan that finds problems also exits with `0` |
-| `2` | `snooze` got a finding id that is not in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
+| `2` | `snooze` or `dismiss` got a finding id that is not in the last scan, `agents-pin --finding` got an id that is not a drift in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
 | `3` | There is no scan yet |
-| `4` | `read-latest` refused the file, or `open-check` found nothing safe to open |
+| `4` | `read-latest` refused the file, `open-check` found nothing safe to open, or `dismiss` refused a finding that cannot be dismissed for good |
+| `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan. It still rescanned |
 
 ## Files
 
 | Path | What it holds |
 | --- | --- |
 | `~/.local/state/omakeel/latest.json` | The last scan |
-| `~/.local/state/omakeel/snoozes.json` | Your snoozes |
+| `~/.local/state/omakeel/snoozes.json` | Your snoozes and dismissals |
 | `~/.config/omakeel/config.json` | The check switches |
 
 If you set `XDG_STATE_HOME` or `XDG_CONFIG_HOME`, OmaKeel uses those folders instead.
@@ -374,7 +412,7 @@ If you set `XDG_STATE_HOME` or `XDG_CONFIG_HOME`, OmaKeel uses those folders ins
 - [AI agent and MCP audit](agent-audit.md): what is read, and the pinned baseline
 - [Opt-in intelligence](intel.md): the five checks that are off by default
 - [The board](board.md): how the board works in detail
-- [Snoozes](snoozes.md): when a snooze wakes early
+- [Snoozes](snoozes.md): when a snooze or a dismissal wakes early
 - [Architecture](architecture.md): the scanner, the bar widget, the board, and the data files
 - [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki): the same topics as wiki pages
 - [Issues](https://github.com/il00k/omarchy-omakeel/issues): report a problem
