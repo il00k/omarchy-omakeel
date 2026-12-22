@@ -18,7 +18,7 @@ OmaKeel never changes anything on its own. It looks, tells you what it found, an
 6. **Choose how to fix it.** OmaKeel never runs a fix for you:
    - **Copy fix** copies a command. It shows only when the fix has a command. Paste it into a terminal, read it, and run it yourself. Some findings have no command. For drift, use the full command in [Pin a change you trust](#pin-a-change-you-trust).
    - **Copy fix prompt** copies a ready-made request for the agent you pick under **Prompt for**. Paste it into that agent.
-   - **Send to agent** opens your default AI agent with the finding, but only after you press **Launch**. That press only starts the agent. What the agent may do after that depends on its own permission settings, so check them, and read each change it proposes before you allow it.
+   - **Send to agent** opens your default AI agent with the finding, but only after you press **Launch**. That press only starts the agent. Claude Code, Codex, Grok, Antigravity, and Pi start in a plan or read-only mode. Other agents start with their own permission settings, so check them. Either way, read each change the agent proposes before you allow it. See [Send to agent](#send-to-agent).
 7. **Press Rescan.** When the scan ends, a fixed finding is gone from the list, and the header counts it as resolved. Sending a finding to an agent does not mark it fixed. Only a rescan does.
 
 If you are not sure what a finding means for you, read the next section before you change anything.
@@ -67,17 +67,22 @@ A Docker port is always **Urgent**, because Docker goes around ufw. Publish it o
 
 The **System posture** strip and these findings cover how the machine as a whole is set up.
 
-- **Firewall off or missing** (`firewall-off`, Warning): Omarchy uses ufw. The fix copies the command to turn it on. If you connect to this computer over SSH from another one, allow SSH first, or you can lock yourself out. See the next point.
-- **SSH**: OmaKeel has no SSH check of its own. An SSH server shows up as a port finding, on port 22 by default (`exposure:tcp:22`, program `sshd`).
-  - If you never log in to this computer from another one, you can stop and disable it with `sudo systemctl disable --now sshd`.
-  - If you do, first find the port your SSH server really uses. It is the port in the finding with program `sshd`. Allow that port before you turn the firewall on: `sudo ufw allow OpenSSH` covers port 22 only, so for another port use `sudo ufw allow <port>/tcp`. Keep your current SSH session open, and check that a new session can log in before you close it.
+- **Firewall off or missing** (`firewall-off`, Warning): Omarchy uses ufw. The fix copies a command that turns it on, and when ufw is missing, installs it and turns it on in one go. If you connect to this computer over SSH from another one, do not run that command as it is. Follow the SSH steps below first, or you can lock yourself out.
+- **SSH**: OmaKeel has no SSH check of its own. An SSH server can show up as a port finding, on port 22 by default (`exposure:tcp:22`). The finding does not always name the program, and an SSH server that listens on only one network address has no finding at all. So check the port yourself.
+  - If you never log in to this computer from another one, you can stop and disable SSH with `sudo systemctl disable --now sshd`.
+  - If you do log in from another computer, keep your current SSH session open and follow these steps:
+    1. Find the port SSH listens on: `sudo ss -tlnp | grep ssh`. The number after the last `:` in the address is the port, usually `22`.
+    2. If ufw is missing, install it, but do not turn it on yet: `sudo pacman -Syu --needed ufw`.
+    3. Allow that port: `sudo ufw allow 22/tcp`, with your own port in place of `22`. For port 22, `sudo ufw allow SSH`, Omarchy's name for it, does the same.
+    4. Turn the firewall on: `sudo ufw enable`.
+    5. Open a second SSH session from the other computer. Close the first one only once the second one logs in.
 - **Reboot needed** (`kernel-reboot`, Urgent): a newer kernel is installed, and its fixes start only after a reboot. Save your work and reboot when it suits you.
 
 Make these changes one at a time, then press **Rescan**, so you can see what each one did.
 
 ### AI agents and MCP servers
 
-These findings come from the files in your home folder that set up your AI agents (Claude Code, Codex, Gemini, Cursor, and others) and their MCP servers, the add-on tools an agent can start. OmaKeel only reads these files. It never runs an agent or a server.
+These findings come from the files in your home folder that set up your AI agents (Claude Code, Codex, Gemini, Cursor, and others) and their MCP servers, the add-on tools an agent can start. The scanner only reads these files. Scanning never starts an agent or an MCP server.
 
 #### Keys, hidden instructions, and risky settings
 
