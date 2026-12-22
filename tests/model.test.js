@@ -10,7 +10,7 @@ const root = path.join(__dirname, "..")
 // require it as is. Copy it to a temp .cjs file with the pragma dropped and a
 // module.exports tail added, require that copy, then delete it. Model.js stays
 // untouched, so QML loads exactly what ships.
-const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "rowSubtitle", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "BADGE_TINT", "barState", "coverageLine", "barHeadline"]
+const EXPORTS = ["parseDocument", "fill", "describe", "reachText", "wakeText", "copyable", "tooltip", "driftLine", "barShown", "SCHEMA", "BAR_PREVIEW", "isCveId", "safeUrl", "cveLinks", "findingStatus", "matchesQuery", "matchesFilter", "boardFindings", "barPreview", "indexOfFinding", "quietSummary", "reachDetail", "filterCounts", "postureRows", "typeText", "isLocalPath", "isTextPath", "fileUrl", "openTarget", "evidencePaths", "proofLines", "copyablePath", "fixPlan", "rowContext", "rowSubtitle", "versionLine", "mirrorLine", "SECONDARY_ALPHA", "BADGE_TINT", "barState", "coverageLine", "barHeadline", "BOARD_FILTERS", "shownLevel", "findingActions", "actionArgs", "actionReduce", "actionText", "ACTION_IDLE", "ACTION_EXIT_CHANGED"]
 
 function loadModel() {
   const source = fs.readFileSync(path.join(root, "Model.js"), "utf8").replace(/^\.pragma library\s*/, "")
@@ -505,11 +505,12 @@ test("filterCounts gives a live count for every board tab, and All includes snoo
     finding({ id: "c", level: "warning" }),
     finding({ id: "d", level: "quiet" }),
     finding({ id: "e", level: "urgent", snoozed: true }),
+    finding({ id: "f", level: "warning", dismissed: true }),
     null,
   ]
-  assert.deepEqual(M.filterCounts(findings), { all: 5, urgent: 2, warning: 1, quiet: 1, snoozed: 1 })
-  assert.deepEqual(M.filterCounts([]), { all: 0, urgent: 0, warning: 0, quiet: 0, snoozed: 0 })
-  for (const key of ["urgent", "warning", "quiet", "snoozed"]) {
+  assert.deepEqual(M.filterCounts(findings), { all: 6, urgent: 2, warning: 1, quiet: 1, snoozed: 1, dismissed: 1 })
+  assert.deepEqual(M.filterCounts([]), { all: 0, urgent: 0, warning: 0, quiet: 0, snoozed: 0, dismissed: 0 })
+  for (const key of ["urgent", "warning", "quiet", "snoozed", "dismissed"]) {
     assert.equal(M.filterCounts(findings)[key], M.boardFindings(findings, key, "").length, key)
   }
 })
@@ -802,6 +803,109 @@ test("rowSubtitle joins Snoozed and the context with a separator only when both 
     snoozed + " · Running 6.9.2 · newer 6.9.3")
   assert.equal(M.rowSubtitle(finding({ kind: "kernel-reboot", params: { running: "6.9.2", newest: "6.9.3" } }), t), "Running 6.9.2 · newer 6.9.3")
   assert.equal(M.rowSubtitle(finding({ kind: "tool-kev-stale" }), t), "")
+  const dismissed = en["section.dismissed"]
+  assert.equal(dismissed, "Dismissed")
+  assert.equal(M.rowSubtitle(finding({ kind: "tool-kev-stale", dismissed: true }), t), dismissed)
+  assert.equal(M.rowSubtitle(finding({ kind: "kernel-reboot", dismissed: true, params: { running: "6.9.2", newest: "6.9.3" } }), t),
+    dismissed + " · Running 6.9.2 · newer 6.9.3")
+})
+
+// ---- dismiss and pin
+
+test("a dismissed finding has its own tab, never counts as its level, and stays off the bar card", () => {
+  const dismissed = finding({ id: "d", level: "warning", dismissed: true, dismissedAt: 5 })
+  assert.equal(M.findingStatus(dismissed), "dismissed")
+  assert.equal(M.findingStatus(finding({ level: "warning", dismissed: false })), "warning")
+  assert.equal(M.findingStatus(finding({ level: "warning" })), "warning", "an older document has no dismissed field")
+  assert.ok(M.BOARD_FILTERS.includes("dismissed"))
+  assert.deepEqual(M.boardFindings([dismissed, finding({ id: "w", level: "warning" })], "dismissed", "").map((f) => f.id), ["d"])
+  assert.deepEqual(M.boardFindings([dismissed], "warning", ""), [])
+  assert.equal(M.shownLevel(dismissed), "quiet")
+  const preview = M.barPreview([dismissed, finding({ id: "u", level: "urgent", dismissed: true })])
+  assert.deepEqual([preview.total, preview.quietOnly], [0, true])
+})
+
+test("the all-clear line also names what was dismissed as expected, and older summaries still read", () => {
+  assert.equal(M.quietSummary({ quiet: 0, snoozed: 0, dismissed: 2 }, t), "All clear. Nothing on this machine needs attention. 2 dismissed as expected.")
+  assert.equal(M.quietSummary({ quiet: 3, snoozed: 1, dismissed: 1 }, t), "All clear. 3 quiet and 1 snoozed items on the board. 1 dismissed as expected.")
+  assert.equal(M.quietSummary({ quiet: 3, snoozed: 0 }, t), "All clear. 3 quiet items on the board.")
+  const doc = M.parseDocument(JSON.stringify({ schema: 1, summary: { urgent: 0, warning: 0, quiet: 0, snoozed: 0 }, findings: [] }))
+  assert.equal(doc.summary.dismissed, 0)
+})
+
+test("the new wake reasons say why a dismissal ended", () => {
+  assert.equal(M.wakeText({ id: "pkg:a", reason: "urgent" }, t), "pkg:a woke early: it became urgent.")
+  assert.equal(M.wakeText({ id: "agent:x", reason: "cannot-dismiss" }, t), "agent:x woke early: it cannot be dismissed for good.")
+})
+
+test("the detail pane offers Pin, Dismiss, Restore and the reason Dismiss is missing from the scanner's fields alone", () => {
+  const actions = (fields) => M.findingActions(finding(fields))
+  const drift = actions({ kind: "agent-mcp-drift", canPin: true, canDismiss: false, dismissBlock: "drift" })
+  assert.deepEqual([drift.pin, drift.dismiss, drift.blocked, drift.acknowledge], [true, false, "", true])
+  const port = actions({ kind: "exposure-listener", level: "quiet", canDismiss: true, dismissBlock: null })
+  assert.deepEqual([port.pin, port.dismiss, port.blocked], [false, true, ""])
+  assert.equal(actions({ kind: "agent-plaintext-secret", canDismiss: false, dismissBlock: "secret" }).blocked, "dismiss.block.secret")
+  assert.equal(actions({ level: "urgent", canDismiss: false, dismissBlock: "urgent" }).blocked, "dismiss.block.urgent")
+  for (const key of ["dismiss.block.secret", "dismiss.block.urgent", "pin.button", "pin.hint", "dismiss.button", "dismiss.hint", "dismissed.on", "restore"])
+    assert.equal(typeof en[key], "string", key)
+  assert.match(en["dismiss.block.secret"], /can't be dismissed for good/)
+  // Hidden findings offer only their way back.
+  const gone = actions({ canDismiss: true, canPin: true, dismissed: true, dismissedAt: 1 })
+  assert.deepEqual([gone.pin, gone.dismiss, gone.acknowledge, gone.restore, gone.unsnooze], [false, false, false, true, false])
+  const snoozed = actions({ canDismiss: true, snoozed: true })
+  assert.deepEqual([snoozed.dismiss, snoozed.unsnooze, snoozed.restore], [false, true, false])
+  // An older document has none of the new fields: no Pin, no Dismiss, no note.
+  const older = M.findingActions({ id: "x", kind: "agent-mcp-drift", level: "warning" })
+  assert.deepEqual([older.pin, older.dismiss, older.blocked, older.acknowledge], [false, false, "", true])
+  assert.equal(M.findingActions(null).acknowledge, false)
+})
+
+test("each action runs the scanner with an argv array, never a shell line", () => {
+  assert.deepEqual(M.actionArgs("pin", "agent:mcp-drift:/a b;c"), ["agents-pin", "--finding", "agent:mcp-drift:/a b;c"])
+  assert.deepEqual(M.actionArgs("dismiss", "exposure:tcp:9000"), ["dismiss", "exposure:tcp:9000"])
+  assert.deepEqual(M.actionArgs("restore", "exposure:tcp:9000"), ["unsnooze", "exposure:tcp:9000"])
+  assert.equal(M.actionArgs("rm", "x"), null)
+  assert.equal(M.actionArgs("pin", ""), null)
+})
+
+test("a pin says Pinning, then Pinned and Rescanning, and clears once the board reads the new scan", () => {
+  let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d" })
+  assert.equal(M.actionText(a, "agent:d", t), "Pinning…")
+  assert.equal(M.actionText(a, "other", t), "Pinning…", "progress shows on any card")
+  assert.equal(M.actionReduce(a, { type: "start", kind: "dismiss", finding: "x" }), a, "one action at a time")
+  assert.equal(M.actionReduce(a, { type: "exited", serial: 0, exitCode: 1 }), a, "a scan the action did not start leaves it")
+  a = M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 0, error: "" })
+  assert.equal(M.actionText(a, "next", t), "Pinned. Rescanning…")
+  assert.equal(M.actionReduce(a, { type: "select", finding: "next" }), a)
+  a = M.actionReduce(a, { type: "read" })
+  assert.equal(M.actionText(a, "agent:d", t), "")
+})
+
+test("a pin refused because the drift moved, or that fails, says so in words on its card", () => {
+  const start = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "pin", finding: "agent:d" })
+  const moved = M.actionReduce(start, { type: "exited", serial: start.serial, exitCode: M.ACTION_EXIT_CHANGED, error: "x" })
+  assert.equal(M.actionText(moved, "agent:d", t), "It changed again since the board showed it. Look at the new change, then pin again.")
+  assert.equal(M.actionReduce(moved, { type: "read" }), moved, "the message stays after the rescan")
+  const failed = M.actionReduce(start, { type: "exited", serial: start.serial, exitCode: 2, error: "No AI agent drift named agent:d to pin." })
+  assert.equal(M.actionText(failed, "agent:d", t), "Could not pin: No AI agent drift named agent:d to pin.")
+  assert.equal(M.actionText(M.actionReduce(start, { type: "exited", serial: start.serial, exitCode: 1, error: "" }), "agent:d", t),
+    "Could not pin: the scanner stopped with an error.")
+  assert.equal(M.actionText(failed, "other", t), "", "a result shows only on the card it came from")
+  assert.equal(M.actionText(M.actionReduce(failed, { type: "select", finding: "other" }), "agent:d", t), "", "picking another card clears it")
+})
+
+test("dismiss and restore say Dismissed as expected and Restored, or why they could not", () => {
+  let a = M.actionReduce(M.ACTION_IDLE, { type: "start", kind: "dismiss", finding: "p" })
+  assert.equal(M.actionText(a, "p", t), "Dismissing…")
+  const done = M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 0 })
+  assert.equal(M.actionText(done, "p", t), "Dismissed as expected.")
+  assert.equal(M.actionReduce(done, { type: "read" }), done)
+  const refused = M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 4, error: "Urgent findings can't be dismissed for good." })
+  assert.equal(M.actionText(refused, "p", t), "Could not dismiss: Urgent findings can't be dismissed for good.")
+  a = M.actionReduce(done, { type: "start", kind: "restore", finding: "p" })
+  assert.equal(a.serial, done.serial + 1)
+  assert.equal(M.actionText(M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 0 }), "p", t), "Restored.")
+  assert.equal(M.actionText(M.actionReduce(a, { type: "exited", serial: a.serial, exitCode: 3, error: "No scan yet." }), "p", t), "Could not restore: No scan yet.")
 })
 
 test("versionLine and mirrorLine say what is installed, fixed, and on your mirror now", () => {

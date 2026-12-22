@@ -42,7 +42,9 @@ function withBoard(document, use) {
     fs.writeFileSync(at("state", "omakeel", "latest.json"), JSON.stringify(document))
     // Only the scan itself fails, so nothing on this machine is scanned.
     fs.writeFileSync(at("bin", "python3"),
-      '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
+      '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\n'
+      // A pin rescans the whole machine, so here it answers as a drift that moved since the board showed it.
+      + '[ "$2" = agents-pin ] && { echo "the test drift moved" >&2; exit 5; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
         encoding: "utf8",
@@ -312,5 +314,58 @@ test("on the smallest board every button and link in the detail stays clear of i
       assert.ok(w.clickable > 0, `${w.name}: something to click`)
       assert.ok(w.right <= w.textRight, `${w.name}: a button or link runs into the gutter: ${JSON.stringify(w)}`)
     }
+  })
+})
+
+// The preview scan, with the fields a scan of this version adds: a drift that
+// can be pinned, a port that can be dismissed, a key that cannot, and a
+// finding already dismissed. The board is as narrow as it goes, and just tall
+// enough to show the header tiles, which a short board hides.
+function actionsScan() {
+  const document = lastScan()
+  document.config = { ...document.config, board_width: 1, board_height: 700 }
+  // The scanner rewrites the document on a dismiss; the preview's drift is only a sketch of one.
+  document.drift = null
+  document.summary = { ...document.summary, quiet: 1, dismissed: 1, drift: null }
+  for (const f of document.findings) {
+    const block = { "agent-plaintext-secret": "secret", "agent-mcp-drift": "drift" }[f.kind] || (f.level === "urgent" ? "urgent" : null)
+    // A real scan writes every field a snooze record copies; the preview leaves some out.
+    f.severity = f.severity === undefined ? null : f.severity
+    f.fixed = f.fixed === undefined ? null : f.fixed
+    Object.assign(f, { dismissed: false, dismissedAt: null, canDismiss: block === null && !f.snoozed, dismissBlock: block, canPin: f.kind === "agent-mcp-drift" })
+  }
+  Object.assign(document.findings.find((f) => f.id === "stale-app-1"), { dismissed: true, dismissedAt: 1700000000 })
+  return document
+}
+
+test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss and Restore work from the card", { skip }, () => {
+  withBoard(actionsScan(), ({ play }) => {
+    const p = play("actions")
+    assert.deepEqual([p.card.width, p.card.height], [640, 700])
+    assert.deepEqual(p.tiles.map((tile) => tile.label), ["Urgent", "Warning", "Quiet", "Snoozed", "Dismissed"])
+    assert.equal(p.tiles[4].tally, 1)
+    assert.equal(new Set(p.tiles.map((tile) => tile.width)).size, 1, "the five tiles share the row evenly")
+    assert.ok(p.tiles[4].width >= 80, `the tiles stay readable: ${JSON.stringify(p.tiles)}`)
+    assert.ok(p.tilesRight <= p.tilesRow, `the tiles fit the header: ${p.tilesRight} in ${p.tilesRow}`)
+    assert.equal(p.tab, true, "the Dismissed tab shows its count")
+    assert.deepEqual(p.ring, { fill: 0, border: 2 }, "a dismissed row's dot is a hollow ring")
+    assert.equal(p.dot.border, 0, "other rows keep a filled dot")
+
+    assert.deepEqual([p.drift.pin, p.drift.pinHint, p.drift.dismiss, p.drift.acknowledge], [true, true, false, true], "a drift offers Pin, not Dismiss")
+    assert.deepEqual([p.secret.dismiss, p.secret.secretNote, p.secret.acknowledge, p.secret.pin], [false, true, true, false], "a key in a file says why it cannot be dismissed")
+    assert.deepEqual([p.dismissed.restore, p.dismissed.dismissedNote, p.dismissed.acknowledge, p.dismissed.dismiss], [true, true, false, false])
+    assert.match(p.dismissedSubtitle, /^Dismissed/)
+    assert.deepEqual([p.open.dismiss, p.open.dismissHint, p.open.pin], [true, true, false])
+
+    assert.equal(p.whileDismissing, "Dismissing…")
+    assert.equal(p.selectedAfterDismiss, "exposure-listener-1", "the card stays selected")
+    assert.deepEqual([p.afterDismiss.status, p.afterDismiss.restore, p.afterDismiss.dismissedNote, p.afterDismissCount],
+      ["Dismissed as expected.", true, true, 1])
+    assert.deepEqual([p.afterRestore.status, p.afterRestore.dismiss, p.afterRestoreCount], ["Restored.", true, 0])
+
+    assert.equal(p.whilePinning, "Pinning…")
+    assert.equal(p.afterPin.status, "It changed again since the board showed it. Look at the new change, then pin again.")
+    assert.equal(p.scanFailed, false, "a refused pin is not shown as a failed scan")
+    assert.equal(p.otherCard, "", "the result stays on its own card")
   })
 })
