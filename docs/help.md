@@ -194,7 +194,7 @@ A snooze hides a finding. It does not make it safe. Snooze only when you underst
 
 A snooze ends early if the finding changes, for example when a fix becomes available or a new program uses a snoozed port. To end it yourself, select it under **Snoozed** and press **Un-snooze**. See [Snoozes](snoozes.md).
 
-For a drift you reviewed and trust, pin instead. For a warning you expect to keep, dismiss it. A pin or a dismissal lasts until the next change, and a snooze runs out.
+For a drift you reviewed and trust, pin instead. For a warning or quiet finding you expect to keep, dismiss it. A pin or a dismissal lasts until the next change, and a snooze runs out.
 
 ### Fix a change you did not expect
 
