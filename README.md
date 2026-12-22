@@ -153,7 +153,7 @@ node --test tests/                               # same suite, directory form
 omarchy plugin validate .                        # manifest and entry points
 ```
 
-GitHub Actions runs the scanner and widget tests on every pull request and on pushes to `main` (`ci.yml`), along with actionlint, zizmor, CodeQL, dependency review, and Semgrep. Mend Renovate keeps GitHub Actions pinned and updated through `renovate.json`.
+GitHub Actions runs the scanner and widget tests on every pull request and on pushes to `main` (`ci.yml`), along with actionlint, zizmor, CodeQL, dependency review, and Semgrep. Native GitHub Dependabot keeps GitHub Actions pinned and updated through `.github/dependabot.yml`.
 
 The scanner keeps parsing, scoring, snoozing, and I/O in separate modules, so the logic is tested without root, a firewall, or network access. See [docs/architecture.md](docs/architecture.md).
 
