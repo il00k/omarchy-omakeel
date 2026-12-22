@@ -118,7 +118,7 @@ Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel
 ## Documentation
 
 - [Quick Start](docs/quickstart.md): install, read the first scan, and open the board in five minutes
-- [Help](docs/help.md): every view, button, key, and command
+- [Help](docs/help.md): how to use OmaKeel day to day, what to do with each finding, when to pin, snooze, or fix, and every view, button, key, and command
 - [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
 - [Scoring rules](docs/scoring.md): what each level means and why
 - [AI agent and MCP audit](docs/agent-audit.md): what is read, the OWASP mapping, levels, and the pinned baseline

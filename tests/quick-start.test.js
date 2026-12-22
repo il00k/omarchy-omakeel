@@ -89,6 +89,15 @@ test("the Quick Start covers the levels, the board, the checks and the read-only
     for (const word of words) assert.ok(text.includes(word), `${topic}: "${word}" is missing`)
 })
 
+test("the intro points to the Help section on what to do with a finding, by its real heading", () => {
+  const intro = strings["quickstart.intro"]
+  for (const word of ["fix", "snooze", "pin", "Open full Help"]) assert.ok(intro.includes(word), `"${word}" is missing`)
+  assert.ok(intro.length <= 160, `the intro is ${intro.length} characters`)
+  const headings = read("docs/help.md").split("\n").filter((line) => line.startsWith("## ")).map((line) => line.slice(3))
+  const named = headings.filter((heading) => intro.includes(heading))
+  assert.deepEqual(named, ["What to do with each finding"])
+})
+
 test("the Quick Start stays a 30-second read, not a copy of Help", () => {
   assert.equal(M.QUICK_START.length, 4)
   const lines = M.QUICK_START.flatMap((card) => card.lines)
