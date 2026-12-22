@@ -519,7 +519,7 @@ var HELP_URL = "https://github.com/il00k/omarchy-omakeel/wiki/Help"
 // The in-app Quick Start, as i18n keys: one card per topic, a heading and a
 // few short lines. The full Help page holds everything else.
 var QUICK_START = [
-  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.hidden", "quickstart.status.unknown"] },
+  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.hidden", "quickstart.status.unknown", "quickstart.status.scanning"] },
   { heading: "quickstart.board", lines: ["quickstart.board.move", "quickstart.board.grip", "quickstart.board.expand", "quickstart.board.remember"] },
   { heading: "quickstart.checks", lines: ["quickstart.checks.cves", "quickstart.checks.kernel", "quickstart.checks.ports", "quickstart.checks.agents", "quickstart.checks.optin"] },
   { heading: "quickstart.safe", lines: ["quickstart.safe.read", "quickstart.safe.agents", "quickstart.safe.fixes"] }
@@ -540,6 +540,16 @@ function listStep(view, key, searchFocused, quickStart) {
   if (key === "down" || (key === "j" && !searchFocused)) return 1
   if (key === "up" || (key === "k" && !searchFocused)) return -1
   return 0
+}
+
+// Where a key scrolls the Quick Start: a line for j, k and the arrows, a
+// page for Page Up and Page Down, never past either end. Other keys leave it.
+var QUICK_START_STEPS = { down: 1, j: 1, up: -1, k: -1 }
+
+function quickStartScroll(contentY, key, height, contentHeight, line) {
+  var step = key === "pagedown" ? height : key === "pageup" ? -height
+    : QUICK_START_STEPS.hasOwnProperty(key) ? QUICK_START_STEPS[key] * line : 0
+  return Math.max(0, Math.min(contentY + step, Math.max(0, contentHeight - height)))
 }
 
 // Urgent and warning titles for the bar popover. Quiet and snoozed findings

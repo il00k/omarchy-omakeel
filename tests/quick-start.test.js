@@ -14,12 +14,18 @@ const keys = M.QUICK_START.flatMap((card) => [card.heading, ...card.lines])
 const shown = keys.map((key) => strings[key])
 const text = shown.join("\n")
 
-// The Quick Start pane in Panel.qml, from its comment to the end of the card.
+// The Quick Start pane in Panel.qml: the item that holds id: quickStartPane,
+// from its opening line to the brace that closes it.
 function paneSource() {
-  const panel = read("Panel.qml")
-  const start = panel.indexOf("// The Quick Start: a short tour")
-  assert.ok(start > 0, "the Quick Start pane is in Panel.qml")
-  return panel.slice(start)
+  const lines = read("Panel.qml").split("\n")
+  const at = lines.findIndex((line) => line.trim() === "id: quickStartPane")
+  assert.ok(at > 0, "the Quick Start pane is in Panel.qml")
+  const open = lines[at - 1]
+  assert.match(open, /\{$/)
+  const indent = open.match(/^ */)[0]
+  const end = lines.findIndex((line, i) => i > at && line === indent + "}")
+  assert.ok(end > at, "the pane's block closes")
+  return lines.slice(at - 1, end + 1).join("\n")
 }
 
 // ---- the Help link
@@ -74,10 +80,10 @@ test("every Quick Start key Panel.qml asks for is in en.json", () => {
 
 test("the Quick Start covers the levels, the board, the checks and the read-only promise", () => {
   const needed = {
-    levels: ["Urgent", "Warning", "Quiet", "Always show icon in bar", "A ? on the bar icon", "could not run"],
+    levels: ["Urgent", "Warning", "Quiet", "Always show icon in bar", "A ? on the bar icon", "could not run", "failed", "first scan is running"],
     board: ["grip", "Expand", "F11", "board_width", "board_height", "board_expanded", "Esc"],
     checks: ["Host CVEs", "KEV", "Kernel", "reboot", "Ports", "firewall", "MCP", "Opt-in"],
-    readOnly: ["only reads", "never edits", "never starts an MCP server", "npx", "uvx"],
+    readOnly: ["only reads", "never edits", "never starts an MCP server", "npx", "uvx", "clipboard", "only after you confirm"],
   }
   for (const [topic, words] of Object.entries(needed))
     for (const word of words) assert.ok(text.includes(word), `${topic}: "${word}" is missing`)
@@ -102,6 +108,25 @@ test("list keys stay off while the Quick Start is open, and come back when it cl
   assert.equal(M.listStep("findings", "j", false, false), 1)
   assert.equal(M.listStep("findings", "k", false, false), -1)
   assert.equal(M.listStep("findings", "down", false), 1, "an old caller with no Quick Start flag still moves")
+})
+
+test("keys scroll the Quick Start a line or a page, and never past either end", () => {
+  const line = 54
+  const page = 400
+  const content = 1000
+  const end = content - page
+  assert.equal(M.quickStartScroll(0, "down", page, content, line), line)
+  assert.equal(M.quickStartScroll(0, "j", page, content, line), line)
+  assert.equal(M.quickStartScroll(100, "up", page, content, line), 100 - line)
+  assert.equal(M.quickStartScroll(100, "k", page, content, line), 100 - line)
+  assert.equal(M.quickStartScroll(0, "pagedown", page, content, line), page)
+  assert.equal(M.quickStartScroll(500, "pageup", page, content, line), 100)
+  assert.equal(M.quickStartScroll(end - 10, "pagedown", page, content, line), end, "stops at the end")
+  assert.equal(M.quickStartScroll(end, "j", page, content, line), end)
+  assert.equal(M.quickStartScroll(10, "pageup", page, content, line), 0, "stops at the top")
+  assert.equal(M.quickStartScroll(0, "k", page, content, line), 0)
+  assert.equal(M.quickStartScroll(0, "pagedown", page, 300, line), 0, "content that fits never scrolls")
+  assert.equal(M.quickStartScroll(120, "", page, content, line), 120, "other keys leave it")
 })
 
 test("Escape closes the Quick Start before the board, and every open starts with it closed", () => {

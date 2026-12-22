@@ -9,7 +9,8 @@ import Quickshell
 //   drag-close     drag the grip and close with the button still down
 //   expand-close   press Expand and close at once
 //   drag-expanded  drag the expanded board and let go, then close
-//   quick-start    click ?, check the Quick Start, then press Escape twice
+//   quick-start    click ?, hover, Tab and type under the Quick Start, scroll
+//                  it with keys, then press Escape twice
 ShellRoot {
   id: harness
   readonly property string scenario: Quickshell.env("OMAKEEL_SCENARIO")
@@ -109,6 +110,8 @@ ShellRoot {
   }
 
   property var quick: ({})
+  property var pane: null
+  property var covered: null
 
   function visibleText(part) {
     var hit = find(content(), function(o) { return typeof o.text === "string" && o.text === part })
@@ -133,14 +136,58 @@ ShellRoot {
     harness.quick.paneInCard = pane !== null && pane.height > 0
       && pane.mapToItem(content(), 0, pane.height).y <= content().height
     harness.quick.during = shown()
-    // j would move the hidden list if the Quick Start let it through.
-    harness.quick.selectedBefore = board.item.selectedIndex
+    harness.pane = pane
+    harness.quick.board = boardState()
+    // Rescan sits under the Quick Start: the pointer over it must not reach it.
+    harness.covered = find(content(), function(o) { return o.text === "Rescan" && o.hot !== undefined })
+    mouse.mouseMove(harness.covered, harness.covered.width / 2, harness.covered.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+    // Tab or Shift+Tab would reach the hidden search box, and j or x would type
+    // into it or move the list.
+    mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
     mouse.keyClick(Qt.Key_J, Qt.NoModifier, 0)
+    mouse.keyClick(Qt.Key_Backtab, Qt.ShiftModifier, 0)
+    mouse.keyClick(Qt.Key_X, Qt.NoModifier, 0)
+    harness.stage = checkCovered
+  }
+
+  // What the covered findings board shows: a change here is a leak.
+  function boardState() {
+    var search = find(content(), function(o) { return o.placeholderText !== undefined })
+    return { query: board.item.query, rows: board.item.rows.map(function(f) { return f.id }).join(","),
+      selected: board.item.selectedIndex, searchFocused: search.activeFocus, searchText: search.text }
+  }
+
+  function checkCovered() {
+    harness.quick.boardAfterKeys = boardState()
+    harness.quick.coveredHovered = harness.covered.hot
+    harness.pane.contentY = 0
+    mouse.keyClick(Qt.Key_Down, Qt.NoModifier, 0)
+    harness.stage = checkLine
+  }
+
+  function checkLine() {
+    harness.quick.lineY = harness.pane.contentY
+    mouse.keyClick(Qt.Key_PageDown, Qt.NoModifier, 0)
+    harness.stage = checkPage
+  }
+
+  function checkPage() {
+    harness.quick.pageY = harness.pane.contentY
+    for (var i = 0; i < 10; i++) mouse.keyClick(Qt.Key_PageDown, Qt.NoModifier, 0)
+    harness.stage = checkEnd
+  }
+
+  function checkEnd() {
+    harness.quick.endY = harness.pane.contentY
+    harness.quick.maxY = harness.pane.contentHeight - harness.pane.height
+    for (var i = 0; i < 10; i++) mouse.keyClick(Qt.Key_PageUp, Qt.NoModifier, 0)
+    mouse.keyClick(Qt.Key_K, Qt.NoModifier, 0)
     harness.stage = firstEscape
   }
 
   function firstEscape() {
-    harness.quick.selectedAfter = board.item.selectedIndex
+    harness.quick.topY = harness.pane.contentY
+    harness.quick.boardAfterScroll = boardState()
     mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
     harness.stage = secondEscape
   }

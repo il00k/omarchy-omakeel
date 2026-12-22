@@ -58,10 +58,10 @@ When a missing tool stops a switched-on check, the board shows a prerequisite ca
 
 ## Quick Start
 
-The **?** button in the header opens a short Quick Start over the tabs, below the header. It has four cards: the levels and the bar icon, moving around and resizing the board, what OmaKeel checks, and what it never does. The text is the `quickstart.*` keys in `i18n/en.json`, listed in order by `Model.QUICK_START`. The pane scrolls when it does not fit.
+The **?** button in the header opens a short Quick Start over everything below the title row. The title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. It has four cards: the levels and the bar icon, moving around and resizing the board, what OmaKeel checks, and what it never does. The text is the `quickstart.*` keys in `i18n/en.json`, listed in order by `Model.QUICK_START`. The pane scrolls when it does not fit.
 
 - It opens only from **?** and closes with **?**, **Back to the board**, or `Esc`. The first `Esc` closes the Quick Start, and the next one closes the board. Every open of the board starts with it closed.
-- While it is open, `j`, `k`, and the arrow keys do not move the findings list under it, and it takes clicks and the wheel so nothing under it reacts. `F11` still expands or restores the board.
+- While it is open, every control it covers is disabled, so neither `Tab` nor the pointer reaches the search box, the list, or a button under it, not even as a hover. `j`, `k`, and the arrow keys scroll it by a line and `Page Up` and `Page Down` by a page, never past either end, and never move the findings list under it. `F11` still expands or restores the board.
 - It never changes the board's size or saves anything. The grip stays on top and works while it is open.
 - **Open full Help** passes the fixed address `Model.HELP_URL`, `https://github.com/il00k/omarchy-omakeel/wiki/Help`, to `Qt.openUrlExternally`. No shell runs, and no part of the address comes from `latest.json`.
 - It draws on the popup background and the same cards and buttons as the rest of the board, so it keeps the contrast checked below.

@@ -50,7 +50,7 @@ Press the **Snoozed** filter on the **Findings** tab to list the findings you ac
 
 ## Quick Start on the board
 
-Press **?** in the board header for a short tour inside the board: what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers the tabs, not the header, and scrolls when the board is small. Your tab, filter, selection, and board size stay as they were.
+Press **?** in the board header for a short tour inside the board: what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. It scrolls when the board is small: use the wheel, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
 
 **Open full Help** opens this page on the [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. The address is fixed in the plugin. To close the Quick Start, press **?** again, press **Back to the board**, or press `Esc`.
 
@@ -110,10 +110,12 @@ If you select another finding or close the board before you confirm, the confirm
 | `Down` and `Up` | Search box | Still move through the findings |
 | `j` and `k` | Search box | Type the letters. Click a finding to leave the search box |
 | `F11` | Anywhere on the board | Same as **Expand** or **Restore** |
+| `j`, `k`, `Down`, `Up` | Quick Start open | Scroll the Quick Start by a line |
+| `Page Down`, `Page Up` | Quick Start open | Scroll the Quick Start by a page |
 | `Esc` | Quick Start open | Closes the Quick Start and leaves the board open |
 | `Esc` | Anywhere else on the board, also in the search box | Closes the board |
 
-On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list.
+On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. While the Quick Start is open they scroll it instead, and `Tab` does not reach the search box under it.
 
 ### Mouse
 

@@ -275,6 +275,8 @@ Item {
     if (key === Qt.Key_K) return "k"
     if (key === Qt.Key_Down) return "down"
     if (key === Qt.Key_Up) return "up"
+    if (key === Qt.Key_PageDown) return "pagedown"
+    if (key === Qt.Key_PageUp) return "pageup"
     return ""
   }
 
@@ -864,7 +866,8 @@ Item {
         Keys.onPressed: function(event) {
           // List keys move the findings list only, so the MCP and Checks tabs
           // keep their own scrolling and the search box keeps j and k.
-          var step = Model.listStep(root.view, root.keyName(event.key), searchField.activeFocus, root.quickStart)
+          var key = root.keyName(event.key)
+          var step = Model.listStep(root.view, key, searchField.activeFocus, root.quickStart)
           if (event.key === Qt.Key_Escape) {
             // Escape closes the Quick Start first, so it never closes the board under it.
             if (root.quickStart) root.toggleQuickStart()
@@ -873,6 +876,10 @@ Item {
           } else if (event.key === Qt.Key_F11) {
             // F11 expands or restores the board, as in most desktop apps.
             root.toggleExpanded()
+            event.accepted = true
+          } else if (root.quickStart && key !== "") {
+            quickStartFlick.contentY = Model.quickStartScroll(quickStartFlick.contentY, key,
+              quickStartFlick.height, quickStartFlick.contentHeight, root.findingRowHeight)
             event.accepted = true
           } else if (step !== 0) {
             root.selectDelta(step)
@@ -1041,6 +1048,7 @@ Item {
           }
 
           Row {
+            enabled: !root.quickStart
             width: parent.width
             spacing: Style.space(8)
 
@@ -1097,6 +1105,7 @@ Item {
           // finding, and scroll past that.
           Flickable {
             id: notices
+            enabled: !root.quickStart
             readonly property real tabRoom: root.view === "findings" ? findingList.y + root.findingRowHeight : Style.space(160)
             readonly property real room: boardColumn.height - notices.y - tabsRule.height - viewTabs.height
               - boardColumn.spacing * 3 - notices.tabRoom
@@ -1168,6 +1177,7 @@ Item {
           // document has some), and the Checks switches.
           Row {
             id: viewTabs
+            enabled: !root.quickStart
             width: parent.width
             spacing: Style.space(6)
 
@@ -1192,8 +1202,11 @@ Item {
             }
           }
 
-          // Master-detail
+          // Master-detail. This and every other control under the header is
+          // disabled while the Quick Start covers it, so neither Tab nor the
+          // pointer can reach the search box, the list or a button behind it.
           Row {
+            enabled: !root.quickStart
             width: parent.width
             height: parent.height - y
             spacing: Style.space(12)
@@ -1778,6 +1791,7 @@ Item {
           // run the scanner's config command exactly as the header buttons do.
           Flickable {
             id: otherFlick
+            enabled: !root.quickStart
             visible: root.view !== "findings"
             width: parent.width
             height: parent.height - y
@@ -1938,7 +1952,7 @@ Item {
         // The Quick Start: a short tour of the board under the header, with a
         // link to the full Help. It is drawn over the tabs rather than in
         // place of them, so the header, the grip and the board's size stay as
-        // they are, and nothing under it takes a click or the wheel.
+        // they are, and nothing under it takes a click, a hover or the wheel.
         Rectangle {
           id: quickStartPane
           visible: root.quickStart
@@ -1950,6 +1964,7 @@ Item {
 
           MouseArea {
             anchors.fill: parent
+            hoverEnabled: true
             acceptedButtons: Qt.AllButtons
             onWheel: function(wheel) { wheel.accepted = true }
           }
