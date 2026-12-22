@@ -85,7 +85,7 @@
   "pin.button": "Pin this change",
   "pin.hint": "Trusts this change as it is now. OmaKeel warns again if it changes after this.",
   "dismiss.button": "Dismiss as expected",
-  "dismiss.hint": "Hides it until something about it changes. Restore it any time from the Dismissed tab.",
+  "dismiss.hint": "Hides it until something about it changes. Press Restore finding on the Dismissed tab to bring it back.",
   "dismiss.block.secret": "A key or password in a file can't be dismissed for good. Move it out of the file, or acknowledge it for 7 or 30 days while you do.",
   "dismiss.block.urgent": "Urgent findings can't be dismissed for good. Fix it, or acknowledge it for 7 or 30 days.",
   "dismissed.on": "Dismissed as expected on %1. It comes back if it changes.",

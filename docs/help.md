@@ -158,11 +158,11 @@ python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan agent
 
 Take the finding id from `omakeel-scan status`, and keep the quotes. Without `--finding`, `agents-pin` accepts everything as it is on disk right now: every skill, MCP server, and config, also changes the board does not show you. It does not rescan, so press **Rescan** afterwards. Before you run it, press **Rescan**, press the **All** filter, clear the search box, and review every drift finding, snoozed ones too.
 
-The finding's own text gives the short form, `omakeel-scan agents-pin`. After a normal install, a terminal does not know that short name, so use the full path above.
+On the board, the finding's **Recommended fix** says to press **Pin this change**, which is the safe way. Do not paste a bare `omakeel-scan agents-pin` from anywhere to pin one finding: without `--finding` it accepts every drift at once. After a normal install, a terminal does not know the short name `omakeel-scan`, so use the full path above.
 
 ### Dismiss a finding you expect
 
-**Dismiss as expected** hides a finding until something about it changes. Use it for a warning you checked and expect to keep, so you do not have to acknowledge it again every 7 or 30 days.
+**Dismiss as expected** hides a finding until something about it changes. Use it for a warning or quiet finding you checked and expect to keep, so you do not have to acknowledge it again every 7 or 30 days.
 
 1. Select the finding.
 2. Read the caption above **Dismiss as expected**, then press it. The board says "Dismissed as expected."
@@ -250,7 +250,7 @@ Press the **Snoozed** filter on the **Findings** tab to list the findings you ac
 
 ### Dismissed
 
-Press the **Dismissed** filter on the **Findings** tab to list the findings you dismissed as expected. They do not count toward the bar, and the peek card leaves them out. The **All** filter lists them too. Select one and press **Restore** to bring it back.
+Press the **Dismissed** filter on the **Findings** tab to list the findings you dismissed as expected. They do not count toward the bar, and the peek card leaves them out. The **All** filter lists them too. Select one and press **Restore finding** to bring it back.
 
 ## Quick Start on the board
 

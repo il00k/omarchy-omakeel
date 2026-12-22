@@ -145,7 +145,11 @@ def _change_snooze(paths, now, finding_id, mode):
     """Set a snooze (mode 7 or 30), dismiss a finding (mode DISMISS) or clear either (mode None),
     then refresh latest.json.
 
-    Returns (document, exit_code, message). The document is None on failure.
+    A dismissal is stored in snoozes.json only, and latest.json is left as
+    it is: the caller's rescan applies it with every wake rule and publishes
+    the result once, so the bar and board never show a dismissal that the
+    rescan then undoes. Returns (document, exit_code, message). The document
+    is None on failure.
     """
     with state.locked(paths.state_dir), state.locked(paths.state_dir, state.PUBLISH_LOCK):
         document = _load_document(paths)
@@ -162,6 +166,8 @@ def _change_snooze(paths, now, finding_id, mode):
             if refusal is not None:
                 return None, EXIT_REFUSED, DISMISS_REFUSED[refusal].format(id=finding_id)
             records[finding_id] = snooze.make_dismiss(finding, now)
+            state.write_json(paths.snoozes, snooze.dump_store(records))
+            return document, EXIT_OK, ""
         else:
             records[finding_id] = snooze.make(finding, mode, now)
         refreshed, kept = model.refresh(document, records, now)
@@ -336,8 +342,10 @@ def main(argv=None, env=None, now=None, deps=None):
             sys.stderr.write(message + "\n")
             return code
         if mode == DISMISS:
-            # The dismissal was judged against the last scan. Scan now, so a
-            # finding that is urgent, or not what latest.json said, wakes at once.
+            # The dismissal was judged against the last scan and is not
+            # published yet. This scan applies it to what is on the machine
+            # now, so a finding that is urgent, or not what latest.json said,
+            # is never shown as dismissed.
             document = _scan(paths, now, deps)
             # A finding missing from the rescan is either gone, which drops the
             # record, or under a check that did not run, which keeps it. Neither

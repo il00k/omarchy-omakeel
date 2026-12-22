@@ -412,6 +412,32 @@ class DismissCommandTests(CliTestCase):
         self.assertFalse(self.finding("pkg:openssl", doc)["dismissed"])
         self.assertIn({"id": "pkg:openssl", "reason": "urgent"}, doc["summary"]["woke"])
 
+    def test_a_dismiss_publishes_nothing_hidden_before_its_rescan_has_judged_it(self):
+        self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
+        self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
+        self.machine.routes["pacman -Ql"] = (0, "openssl /usr/lib/libssl.so.3\n", "")
+        self.machine.invoke("scan", now=NOW + 1)
+        before = self.machine.document()
+        pid_dir = os.path.join(self.machine.proc, "4242")
+        os.makedirs(pid_dir)
+        self.machine.write(os.path.join(pid_dir, "maps"), "7f00-7f10 r-xp 0 08:01 1 /usr/lib/libssl.so.3\n")
+        # What the bar and board could read while the rescan runs.
+        published = []
+        real_scan = cli._scan
+
+        def watching_scan(*args, **kwargs):
+            published.append(self.machine.document())
+            return real_scan(*args, **kwargs)
+
+        with unittest.mock.patch.object(cli, "_scan", watching_scan):
+            code, _, _ = self.machine.invoke("dismiss", "pkg:openssl", now=NOW + 2)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertEqual(published, [before], "latest.json is untouched until the rescan publishes")
+        after = self.machine.document()
+        self.assertFalse(self.finding("pkg:openssl", after)["dismissed"])
+        self.assertTrue(after["summary"]["barVisible"])
+        self.assertEqual(after["summary"]["dismissed"], 0)
+
     def test_a_dismiss_whose_rescan_cannot_run_the_check_keeps_the_dismissal_and_says_so(self):
         self.machine.routes["arch-audit --json"] = (0, fixture("arch-audit.json"), "")
         self.machine.routes["pacman -Q"] = (0, "openssl 3.4.0-1\n", "")
