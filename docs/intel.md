@@ -149,7 +149,8 @@ and neither uses `sudo`.
     --disable-telemetry --timeout <n>s --image-src docker --format json
     --scanners vuln,secret,misconfig --image-config-scanners misconfig,secret
     --severity HIGH,CRITICAL --list-all-pkgs=false --skip-db-update
-    --skip-java-db-update --skip-check-update --offline-scan -- sha256:<image id>
+    --skip-java-db-update --skip-check-update --offline-scan --ignorefile=
+    --secret-config= -- sha256:<image id>
   ```
 
   It is one fixed list of words, never a shell line, and the only value in it
@@ -157,7 +158,10 @@ and neither uses `sudo`.
   after `--`. `--image-src docker` reads Docker's own copy, so nothing is ever
   downloaded from a registry. Licenses are never scanned. `--config /dev/null`
   and a scanner that drops every `TRIVY_*` setting keep a stray `trivy.yaml`
-  or environment variable from adding a scanner or a server. Without Trivy's
+  or environment variable from adding a scanner or a server, and
+  `--ignorefile=` and `--secret-config=` (an empty value turns each off) keep a
+  `.trivyignore` or `trivy-secret.yaml` in the working folder (the home folder,
+  for the daily timer) from hiding a finding. Without Trivy's
   separate Java data (a much larger download that OmaKeel never starts), Java
   archives (`*.jar`, `*.war`, `*.ear`, `*.par`) are skipped with
   `--skip-files`, and the board says so; the rest of the image is still read.
@@ -199,7 +203,10 @@ The accepted shape is exactly what real Trivy 0.77 writes, captured from six loc
 service, a Node.js image, a static Go binary close to a scratch image, and two app images, one with Java
 archives). Every report had `SchemaVersion` 2, `ArtifactType` `container_image`, and exactly one image config
 entry (`Class` `config`, `Type` `dockerfile`, `Target` the image id). The other entries were `os-pkgs` and
-`lang-pkgs` (the Go binary image had no `os-pkgs` at all), plus `secret` for a file with a key. A clean entry
+`lang-pkgs` (the Go binary image had no `os-pkgs` at all), plus `secret` for a file with a key. A `secret`
+entry can have no `Secrets` key at all: Trivy keeps the entry for a file whose only hits were below High
+after the severity filter removed them (seen on two recipesage api images), and it means no serious secret
+in that file. A clean entry
 leaves its list out; it is never `null` or empty. With only High and Critical asked for, every row's
 `Severity` is `HIGH` or `CRITICAL`, spelled so. A hole's `Status` is one of Trivy's own (`affected`, `fixed`,
 `fix_deferred`, `will_not_fix` were seen), a `fixed` hole names its `FixedVersion`, and a misconfiguration is

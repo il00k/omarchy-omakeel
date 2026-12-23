@@ -158,6 +158,9 @@ def scan_command(image_id, timeout, java=False):
             "--scanners", "vuln,secret,misconfig", "--image-config-scanners", "misconfig,secret",
             "--severity", "HIGH,CRITICAL", "--list-all-pkgs=false",
             "--skip-db-update", "--skip-java-db-update", "--skip-check-update", "--offline-scan",
+            # An ignore file or a secret rules file in the working folder (the home folder, for the timer) must not
+            # hide a finding: an empty value turns each off.
+            "--ignorefile=", "--secret-config=",
             *skip, "--", image_id]
 
 
@@ -274,7 +277,8 @@ def _rank(vuln):
 # OmaKeel asks only for High and Critical, so every row's Severity is HIGH or CRITICAL, spelled so. A report is
 # for one image (ArtifactType container_image), and always has exactly one image-config entry (Class config,
 # Target the image id), from --image-config-scanners. Other entries are os-pkgs, lang-pkgs, an in-image file's
-# config, or secret. An empty list is left out, never null. Anything else is "could not check", never clean.
+# config, or secret (with no Secrets key when every hit in the file was below High). An empty list is left out,
+# never null. Anything else is "could not check", never clean.
 REPORT_SEVERITIES = ("HIGH", "CRITICAL")
 RESULT_CLASSES = ("os-pkgs", "lang-pkgs", "config", "secret")
 RESULT_KEYS = frozenset(("Target", "Class", "Type", "Vulnerabilities", "Misconfigurations", "MisconfSummary",
@@ -399,9 +403,8 @@ def parse_report(text, image_id):
                 seen.add((vuln["id"], vuln["pkg"]))
                 vulns.append(vuln)
                 total_vulns += 1
-        # Trivy writes a secret entry only for a file with secrets in it.
-        if result["Class"] == "secret" and "Secrets" not in result:
-            _refuse("a secret entry with no secrets")
+        # A secret entry with no Secrets key is real: Trivy keeps the entry for a file whose only hits were below
+        # High, after --severity removed them. It means no serious secret in that file. Null or [] is still refused.
         for raw in _entries(result, "Secrets"):
             secret = _trivy_secret(target, raw)
             total_secrets += 1

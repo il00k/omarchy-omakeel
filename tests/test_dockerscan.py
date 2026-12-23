@@ -1484,7 +1484,8 @@ def malformed_shapes(image):
         "secret rule unreadable": with_secret(RuleID="no spaces allowed"),
         "secret title missing": with_secret(Title=...),
         "secret category not text": with_secret(Category=None),
-        "a secret entry with no secrets": results(os_pkgs, config, {"Target": "/app/.env", "Class": "secret"}),
+        "secret entry with Secrets empty": results(os_pkgs, config, dict(secret_result, Secrets=[])),
+        "secret entry with Secrets text": results(os_pkgs, config, dict(secret_result, Secrets="aws")),
     }
 
 
@@ -1500,6 +1501,35 @@ class StrictReportTests(DeepCase):
         self.assertEqual(dockerscan.parse_report(json.dumps(go_binary), image)["vulnCount"], 0)
         self.assertEqual(dockerscan.parse_report(support.fixture("trivy-image.json").replace("@@IMAGE_HEX@@", image[7:]),
                                                  image)["vulnCount"], 5)
+
+    def test_a_secret_entry_left_with_no_secrets_after_the_severity_filter_is_a_clean_file(self):
+        # Real Trivy 0.77 (recipesage api images): a file whose only secret hits were Low keeps its entry, with
+        # Target and Class and no Secrets key, once --severity HIGH,CRITICAL has removed them.
+        image = image_id(1)
+        data = json.loads(real_report(image, [high("CVE-2026-0001", fixed="2")]))
+        data["Results"].append({"Target": "/app/node_modules/stripe/README.md", "Class": "secret"})
+        report = dockerscan.parse_report(json.dumps(data), image)
+        self.assertEqual((report["vulnCount"], report["secretCount"], report["fixable"]), (1, 0, 1))
+
+    def test_a_real_trivy_report_with_low_only_secret_entries_is_read_in_full(self):
+        # tests/fixtures/trivy-recipesage-api.json is real Trivy 0.77 output for the public image
+        # julianpoy/recipesage-selfhost:api-v4.1.0, redacted to the fields OmaKeel reads and 12 holes per entry.
+        # Three of its secret entries had only Low hits, so they are left with no Secrets key.
+        real = json.loads(support.fixture("trivy-recipesage-api.json"))
+        stubs = [r for r in real["Results"] if r["Class"] == "secret"]
+        self.assertEqual([sorted(r) for r in stubs], [["Class", "Target"]] * 3)
+        report = dockerscan.parse_report(json.dumps(real), real["ArtifactName"])
+        self.assertEqual(report["secretCount"], 0)
+        self.assertGreater(report["vulnCount"], 0)
+        # In a scan: read, its holes shown, never "could not check".
+        image = self.shop()
+        text = json.dumps(real).replace(real["ArtifactName"], image)
+        self.trivy.reports[image] = text
+        self.turn_on()
+        doc = self.scan()
+        self.assertIn(f"docker:vuln:{short(image)}", self.deep(doc))
+        self.assertNotIn(f"tool:docker-scan:{short(image)}", self.deep(doc))
+        self.assertEqual((doc["dockerDeep"]["read"], doc["dockerDeep"]["failed"]), (1, 0))
 
     def test_every_malformed_shape_is_could_not_check_in_the_parser(self):
         image = image_id(1)
@@ -1611,6 +1641,10 @@ class CommandTests(unittest.TestCase):
                      "--disable-telemetry", "--skip-version-check", "--list-all-pkgs=false"):
             self.assertIn(flag, argv)
         self.assertNotIn("license", " ".join(argv))
+        # No ignore file and no secret rules from the working folder (the home folder, for the daily timer).
+        self.assertIn("--ignorefile=", argv)
+        self.assertIn("--secret-config=", argv)
+        self.assertLess(argv.index("--secret-config="), argv.index("--"))
         self.assertTrue(all(isinstance(word, str) for word in argv))
 
     def test_anything_but_a_full_image_id_is_refused(self):
