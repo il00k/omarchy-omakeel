@@ -103,7 +103,8 @@ For each running container that follows a tag on Docker Hub, such as
 `nginx:latest` or `grafana/grafana:11`, OmaKeel reads Docker Hub's public tag
 page (`https://hub.docker.com/v2/repositories/<name>/tags/<tag>`) and compares
 the copy it names with the one on this computer. When they differ, the board
-shows a quiet `docker-image-update` finding. An image that is already over
+shows a quiet `docker-image-update` finding titled "<container> runs an older
+copy of <image> than Docker Hub has". An image that is already over
 180 days old shows as an old image instead, with the Docker Hub answer in its
 proof.
 
@@ -116,8 +117,10 @@ proof.
   host and the other opt-in hosts, with the same HTTPS rules, 15 second budget
   and 1 MiB cap. A private or deleted repository has no public page (404) and
   is skipped.
-- When Docker Hub cannot be reached, the update findings are left out of that
-  scan and their snoozes are kept, because a failed check proves nothing.
+- When Docker Hub cannot be reached, or its answer is over 1 MiB, not JSON,
+  or nested too deeply to read, the update findings are left out of that
+  scan and their snoozes are kept, because a failed check proves nothing. The
+  board shows one quiet "Docker Hub could not be checked" note.
   Local Docker findings never depend on Docker Hub, so they do not change or
   wake.
 
