@@ -915,7 +915,7 @@ def machine(facts, config):
     return {
         "runtimes": runtimes.summary(facts.get("runtimes") or runtimes.off()) if config["runtimes"] else None,
         "kernel": kernel.summary(facts.get("kernel_cves") or kernel.off()) if config["kernel_cves"] else None,
-        "feeds": {"state": feeds.get("state"), "savedAt": feeds.get("savedAt")},
+        "feeds": {"state": feeds.get("state"), "savedAt": feeds.get("savedAt"), "answered": feeds.get("answered") is True},
     }
 
 

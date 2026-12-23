@@ -114,8 +114,13 @@ class MachineBox(Machine):
         return folder
 
     def mise(self, text=None):
-        self.tools["mise"] = "/usr/bin/mise"
-        self.routes["/usr/bin/mise ls"] = (0, (text or machine_fixture("mise-ls.json")).replace("@HOME@", self.home), "")
+        """mise on PATH, as a real program file in a folder only this user can change, answering text."""
+        self.mise_path = os.path.join(self.root, "usr", "bin", "mise")
+        if not os.path.exists(self.mise_path):
+            write(self.mise_path, "", 0o755)
+            os.chmod(os.path.dirname(self.mise_path), 0o755)
+        self.tools["mise"] = self.mise_path
+        self.routes[f"{self.mise_path} ls"] = (0, (text or machine_fixture("mise-ls.json")).replace("@HOME@", self.home), "")
 
     def dirty_wrap(self):
         """The real-world kernel case: Dirty Wrap (CVE-2026-145930, kTLS, High) on 7.3.10."""
@@ -164,7 +169,6 @@ class CommandGuardTests(unittest.TestCase):
             ("/usr/bin/mise", "ls", "--json"),
             ("/home/me/.local/bin/mise", "ls", "--json"),
             ("/usr/local/bin/node", "--version"),
-            ("/usr/local/go/bin/go", "version"),
             ("/opt/bun/bin/bun", "--version"),
             ("/usr/local/bin/python3", "--version"),
             ("pacman", "-Qo", "/usr/bin/node", "/usr/bin/python3"),
@@ -188,6 +192,8 @@ class CommandGuardTests(unittest.TestCase):
             ("/usr/bin/node", "--version", "--require=/tmp/x.js"),
             ("/usr/bin/node", "script.js"),
             ("/usr/bin/go", "run", "main.go"),
+            ("/usr/local/go/bin/go", "version"),
+            ("/home/me/.volta/bin/volta-shim", "--version"),
             ("/usr/bin/go", "--version"),
             ("/usr/bin/python3", "-c", "print(1)"),
             ("node", "--version"),
@@ -271,8 +277,6 @@ class ParserTests(unittest.TestCase):
             ("node", "v26.13.1\n", "26.13.1"),
             ("bun", "1.2.3\n", "1.2.3"),
             ("python", "Python 3.13.1\n", "3.13.1"),
-            ("go", "go version go1.26.12 linux/amd64\n", "1.26.12"),
-            ("go", "go version go1.22 linux/arm64\n", "1.22.0"),
             ("deno", "deno 2.1.4 (stable, release, x86_64-unknown-linux-gnu)\nv8 13.0\ntypescript 5.6.2\n", "2.1.4"),
             ("ruby", "ruby 3.4.1 (2024-12-25 revision 48d4efcb85) +PRISM [x86_64-linux]\n", "3.4.1"),
             ("node", "v26.13.1\r\n", "26.13.1"),
@@ -284,7 +288,7 @@ class ParserTests(unittest.TestCase):
     def test_unexpected_version_output_is_not_a_version(self):
         cases = [
             ("node", ""), ("node", "26.13.1\n"), ("node", "v26.x\n"), ("node", "Welcome to Node.js\n"),
-            ("node", "v26.13.1 extra\n"), ("python", "Python 3.14.0rc1\n"), ("go", "go version devel +abc\n"),
+            ("node", "v26.13.1 extra\n"), ("python", "Python 3.14.0rc1\n"),
             ("node", "v99999999999.1.1\n"), ("node", "v26.13.1" + "x" * runtimes.MAX_VERSION_OUTPUT),
             ("python", "Python ３.１３.１\n"),
         ]
@@ -564,8 +568,8 @@ class RuntimeDiscoveryTests(BoxTestCase):
     def test_mise_runs_once_with_the_fixed_argv_from_the_root_folder(self):
         self.box.mise()
         self.box.scan()
-        calls = [(c, o) for c, o in zip(self.box.last_run.calls, self.box.last_run.options) if c[0] == "/usr/bin/mise"]
-        self.assertEqual([c for c, _ in calls], [["/usr/bin/mise", "ls", "--json"]])
+        calls = [(c, o) for c, o in zip(self.box.last_run.calls, self.box.last_run.options) if c[0] == self.box.mise_path]
+        self.assertEqual([c for c, _ in calls], [[self.box.mise_path, "ls", "--json"]])
         self.assertEqual(calls[0][1]["cwd"], "/")
 
     def test_shims_are_never_run_and_mise_install_folders_are_read_by_name(self):
@@ -646,13 +650,100 @@ class RuntimeDiscoveryTests(BoxTestCase):
 
     def test_a_mise_that_fails_is_one_quiet_note_and_its_folders_are_still_read(self):
         self.box.mise()
-        self.box.routes["/usr/bin/mise ls"] = (0, "not json", "")
+        self.box.routes[f"{self.box.mise_path} ls"] = (0, "not json", "")
         os.makedirs(os.path.join(self.box.home, ".local", "share", "mise", "installs", "node", "26.13.1"))
         doc = self.box.scan()
         note = self.finding(doc, "tool:mise")
         self.assertEqual((note["kind"], note["level"], note["canDismiss"], note["dismissBlock"]),
                          ("tool-mise-failed", "quiet", False, "coverage"))
         self.assertEqual(self.finding(doc, "runtime:node:26.13.1")["level"], "warning", "not known to be in use")
+
+    def test_go_is_never_run_and_its_version_is_read_from_its_install(self):
+        goroot = os.path.join(self.tmp.name, "opt", "go")
+        write(os.path.join(goroot, "bin", "go"), "", 0o755)
+        write(os.path.join(goroot, "VERSION"), "go1.26.12\ntime 2026-12-01T00:00:00Z\n")
+        self.box.tools["go"] = os.path.join(goroot, "bin", "go")
+        doc = self.box.scan()
+        self.assertNotIn(self.box.tools["go"], [c[0] for c in self.box.last_run.calls])
+        rows = {(t["tool"], t["version"], t["manager"]) for t in doc["machine"]["runtimes"]["tools"]}
+        self.assertIn(("go", "1.26.12", "path"), rows)
+
+    def test_a_shim_that_is_not_named_like_the_tool_is_never_run(self):
+        volta = os.path.join(self.box.home, ".volta", "bin")
+        write(os.path.join(volta, "volta-shim"), "", 0o755)
+        os.symlink(os.path.join(volta, "volta-shim"), os.path.join(volta, "node"))
+        self.box.tools["node"] = os.path.join(volta, "node")
+        self.box.scan()
+        self.assertFalse(any("volta" in c[0] for c in self.box.last_run.calls))
+
+    def test_the_resolved_program_is_run_not_the_path_link(self):
+        real = os.path.join(self.tmp.name, "opt", "node-26", "bin", "node")
+        write(real, "", 0o755)
+        link = os.path.join(self.tmp.name, "links", "node")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(real, link)
+        self.box.tools["node"] = link
+        self.box.routes[f"{real} --version"] = (0, "v26.13.1\n", "")
+        self.box.scan()
+        ran = [c[0] for c in self.box.last_run.calls if c[0].endswith("node")]
+        self.assertEqual(ran, [real])
+
+    def test_a_program_in_a_group_writable_folder_is_never_run(self):
+        program = os.path.join(self.tmp.name, "group", "node")
+        write(program, "", 0o755)
+        os.chmod(os.path.dirname(program), 0o775)
+        self.box.tools["node"] = program
+        self.box.scan()
+        self.assertNotIn(program, [c[0] for c in self.box.last_run.calls])
+
+    def test_a_mise_others_can_change_is_never_run(self):
+        self.box.mise()
+        os.chmod(self.box.mise_path, 0o777)
+        doc = self.box.scan()
+        self.assertNotIn(self.box.mise_path, [c[0] for c in self.box.last_run.calls])
+        self.assertEqual(self.finding(doc, "tool:mise")["kind"], "tool-mise-failed")
+
+    def test_pacmans_copy_of_the_same_version_is_left_out_of_the_finding(self):
+        self.box.mise()
+        self.box.tools["node"] = "/usr/bin/node"
+        self.box.routes["pacman -Qo"] = (0, "/usr/bin/node is owned by nodejs 26.13.1-1\n", "")
+        finding = self.finding(self.box.scan(), "runtime:node:26.13.1")
+        self.assertEqual(finding["params"]["manager"], "mise")
+        self.assertNotIn("/usr/bin/node", finding["evidence"]["proof"])
+
+    def test_a_line_that_gets_no_more_fixes_points_to_the_fix_on_a_newer_line(self):
+        self.box.feeds.node_security = json.dumps({"1": {"cve": ["CVE-2026-160001"], "vulnerable": "18.x || 20.x || 22.x",
+                                                         "patched": "^20.18.2 || ^22.23.9", "severity": "critical"}})
+        self.box.feeds.node_releases = json.dumps([{"version": "v20.18.3"}, {"version": "v20.18.2"}, {"version": "v22.23.9"}])
+        listing = {"node": [{"version": "18.20.0", "install_path": f"{self.box.home}/n/18", "installed": True, "active": True}]}
+        self.box.mise(json.dumps(listing))
+        finding = self.finding(self.box.scan(), "runtime:node:18.20.0")
+        self.assertEqual((finding["fixed"], finding["level"], finding["fix"]), ("20.18.2", "urgent", "mise use -g node@20.18.2"))
+        self.assertTrue(finding["params"]["newLine"])
+        self.assertIn("No fix is coming for the 18.x line", finding["evidence"]["proof"])
+
+    def test_a_missing_node_list_is_a_failure_that_keeps_snoozes(self):
+        self.box.mise()
+        self.box.scan()
+        self.assertEqual(self.box.invoke("snooze", "runtime:node:26.13.1", "--days", "30")[0], 0)
+        os.remove(os.path.join(self.box.env["XDG_CACHE_HOME"], "omakeel", upstream.CACHE_FILE))
+        self.box.feeds.node_security = web.NotFound(upstream.NODE_SECURITY)
+        doc = self.box.scan(NOW + 60)
+        self.assertEqual(self.finding(doc, "tool:machine-feeds")["kind"], "tool-machine-feeds-unavailable")
+        self.assertFalse(doc["machine"]["runtimes"]["complete"])
+        with open(self.box.path("snoozes.json"), encoding="utf-8") as handle:
+            self.assertIn("runtime:node:26.13.1", json.load(handle)["snoozes"])
+
+    def test_a_saved_release_list_with_junk_is_cleaned_not_a_crash(self):
+        self.box.mise()
+        self.box.scan()
+        cache = os.path.join(self.box.env["XDG_CACHE_HOME"], "omakeel", upstream.CACHE_FILE)
+        with open(cache, encoding="utf-8") as handle:
+            data = json.load(handle)
+        data["entries"]["node:releases"]["data"] = ["26.15.1", "junk", 7, None, "26.x"]
+        state.write_json(cache, data)
+        finding = self.finding(self.box.scan(NOW + 60), "runtime:node:26.13.1")
+        self.assertEqual(finding["fixed"], "26.15.1")
 
     def test_no_mise_and_no_tools_is_silent(self):
         doc = self.box.scan()
@@ -759,6 +850,20 @@ class KernelTests(BoxTestCase):
         finding = self.finding(self.box.scan(), "kernel-cve:CVE-2026-145930")
         self.assertEqual((finding["level"], finding["kev"]), ("urgent", ["CVE-2026-145930"]))
 
+    def test_with_no_modules_builtin_to_read_a_module_not_loaded_is_exposure_unknown(self):
+        self.box.dirty_wrap()
+        os.remove(os.path.join(self.box.modules, self.box.release, "modules.builtin"))
+        self.assertEqual(self.finding(self.box.scan(), "kernel-cve:CVE-2026-145930")["reach"], "exposure-unknown")
+
+    def test_a_newer_kernel_of_another_kind_is_never_a_pending_reboot(self):
+        self.box.dirty_wrap()
+        os.remove(os.path.join(self.box.modules, self.box.release, "pkgbase"))
+        self.box.kernel_dir("7.4.2-1", "linux")
+        self.box.routes["pacman -Q"] = (0, "linux-omarchy 1:7.3.10-4\nlinux 7.4.2.arch1-1\n", "")
+        doc = self.box.scan()
+        self.assertNotEqual(self.finding(doc, "kernel-cve:CVE-2026-145930")["reach"], "exposure-reboot")
+        self.assertIsNone(doc["machine"]["kernel"]["installed"])
+
     def test_an_unreadable_proc_modules_is_exposure_unknown(self):
         self.box.dirty_wrap()
         write(os.path.join(self.box.proc, "modules"), "tls 1 0\n\u2028bad line\n")
@@ -823,7 +928,7 @@ class ScanIntegrationTests(BoxTestCase):
         self.assertIn("kernel-cve:CVE-2026-145930", self.ids(doc, "kernel-cve:"))
         note = self.finding(doc, "tool:machine-feeds")
         self.assertEqual((note["kind"], note["params"]["savedAt"]), ("tool-machine-feeds-stale", NOW))
-        self.assertEqual(doc["machine"]["feeds"], {"state": "stale", "savedAt": NOW})
+        self.assertEqual(doc["machine"]["feeds"], {"state": "stale", "savedAt": NOW, "answered": True})
 
     def test_a_snooze_survives_a_scan_where_the_lists_are_down(self):
         self.box.mise()
@@ -867,7 +972,7 @@ class ScanIntegrationTests(BoxTestCase):
         self.box.feeds.urls.clear()
         doc = self.box.scan(NOW + 60)
         self.assertEqual(self.box.feeds.urls, [])
-        ran = [c for c in self.box.last_run.calls if c[0] == "/usr/bin/mise" or c[:2] in (["pacman", "-Qo"],)]
+        ran = [c for c in self.box.last_run.calls if c[0] == self.box.mise_path or c[:2] in (["pacman", "-Qo"],)]
         self.assertEqual(ran, [])
         self.assertEqual(self.ids(doc, "runtime:") + self.ids(doc, "kernel-cve:"), [])
         self.assertEqual((doc["config"]["runtimes"], doc["config"]["kernel_cves"]), (False, False))
@@ -985,7 +1090,7 @@ class ReadOnlyTests(BoxTestCase):
         self.box.scan()
         for argv in self.box.last_run.calls:
             self.assertNotIn(argv[0], ("sudo", "sh", "bash", "/bin/sh", "doas", "pkexec"))
-            if argv[0] in ("/usr/bin/mise", "pacman") or argv[0].endswith(("node", "go", "python3")):
+            if argv[0] in (self.box.mise_path, "pacman") or argv[0].endswith(("node", "python3")):
                 runtimes.command(*argv)
 
     @staticmethod

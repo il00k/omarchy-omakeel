@@ -64,23 +64,29 @@ class Tool:
     asdf: tuple
     # ("node",), ("osv", ecosystem, package) or None when no upstream list is checked.
     feed: tuple | None
+    # The names the real program file may have. Anything else (a shim such as volta-shim) is never run.
+    names: re.Pattern | None = None
+    # Read, never run: the npm package whose package.json names the version, or a file beside the install.
     npm: str | None = None
+    version_file: str | None = None
 
 
 TOOLS = (
     Tool("node", "Node.js", "node", ("--version",), re.compile(r"v(\d{1,9}\.\d{1,9}\.\d{1,9})", re.ASCII),
-         ("node", "nodejs", "core:node"), ("nodejs",), ("node",)),
+         ("node", "nodejs", "core:node"), ("nodejs",), ("node",), names=re.compile(r"node", re.ASCII)),
     Tool("pnpm", "pnpm", "pnpm", (), None, ("pnpm", "npm:pnpm", "aqua:pnpm/pnpm"), ("pnpm",),
          ("osv", "npm", "pnpm"), npm="pnpm"),
-    Tool("bun", "Bun", "bun", ("--version",), re.compile(r"(\d{1,9}\.\d{1,9}\.\d{1,9})", re.ASCII), ("bun", "core:bun"), ("bun",), None),
+    Tool("bun", "Bun", "bun", ("--version",), re.compile(r"(\d{1,9}\.\d{1,9}\.\d{1,9})", re.ASCII), ("bun", "core:bun"), ("bun",), None,
+         names=re.compile(r"bun", re.ASCII)),
     Tool("python", "Python", "python3", ("--version",), re.compile(r"Python (\d{1,9}\.\d{1,9}\.\d{1,9})", re.ASCII),
-         ("python", "core:python"), ("python",), None),
-    Tool("go", "Go", "go", ("version",), re.compile(r"go version go(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?) [a-z0-9]{1,20}/[a-z0-9]{1,20}", re.ASCII),
-         ("go", "golang", "core:go"), ("golang",), ("osv", "Go", "stdlib")),
+         ("python", "core:python"), ("python",), None, names=re.compile(r"python3(?:\.\d{1,3})?", re.ASCII)),
+    # Go is never run: `go version` can download a toolchain a go.env asks for. Its install's VERSION file says it.
+    Tool("go", "Go", "go", (), re.compile(r"go(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?)", re.ASCII),
+         ("go", "golang", "core:go"), ("golang",), ("osv", "Go", "stdlib"), version_file="VERSION"),
     Tool("deno", "Deno", "deno", ("--version",), re.compile(r"deno (\d{1,9}\.\d{1,9}\.\d{1,9}) \(.{0,120}\)", re.ASCII),
-         ("deno", "core:deno"), ("deno",), None),
+         ("deno", "core:deno"), ("deno",), None, names=re.compile(r"deno", re.ASCII)),
     Tool("ruby", "Ruby", "ruby", ("--version",), re.compile(r"ruby (\d{1,9}\.\d{1,9}\.\d{1,9})(?:p\d{1,6})? .{0,160}", re.ASCII),
-         ("ruby", "core:ruby"), ("ruby",), None),
+         ("ruby", "core:ruby"), ("ruby",), None, names=re.compile(r"ruby(?:\d{1,2}(?:\.\d{1,2})?)?", re.ASCII)),
 )
 BY_KEY = {tool.key: tool for tool in TOOLS}
 BY_MISE = {name: tool for tool in TOOLS for name in tool.mise}
@@ -109,7 +115,7 @@ def command(*words):
     if name == "mise" and tuple(words[1:]) == ("ls", "--json"):
         return list(words)
     for tool in TOOLS:
-        if tool.args and name == tool.binary and tuple(words[1:]) == tool.args:
+        if tool.args and tool.names.fullmatch(name) and tuple(words[1:]) == tool.args:
             return list(words)
     raise Refused(f"{name} {' '.join(words[1:2])} is not a read-only command OmaKeel runs")
 
@@ -273,14 +279,19 @@ MANAGED = (
 )
 
 
-def _classify(path, real):
-    """(kind, version) for a program found on PATH.
+def _classify(tool, path, real):
+    """(kind, manager, version) for a program found on PATH.
 
     kind is shim (a version manager's shim, never run), managed (inside a
     version manager's install folder: the folder name is the version), or
-    plain (anything else: pacman is asked, then it may be run).
+    plain (anything else: pacman is asked, then it may be read or run). A
+    program whose real file is not named like the tool (volta-shim, a
+    wrapper script) counts as a shim.
     """
-    if "/shims/" in path or "/shims/" in real or os.path.basename(real) in ("mise", "asdf", "pyenv", "rtx"):
+    name = os.path.basename(real)
+    if "/shims/" in path or "/shims/" in real or name in ("mise", "asdf", "pyenv", "rtx"):
+        return "shim", None, None
+    if tool.names is not None and not tool.names.fullmatch(name):
         return "shim", None, None
     for manager, pattern in MANAGED:
         match = pattern.search(real)
@@ -291,14 +302,28 @@ def _classify(path, real):
 
 
 def _safe_to_run(real):
-    """True for a regular, executable file that only root or this user can change, in a folder others cannot change."""
+    """True for a regular, executable file that only root or this user owns and can change, in a folder the same holds for."""
     try:
         info = os.stat(real)
         folder = os.stat(os.path.dirname(real))
     except OSError:
         return False
-    return (stat.S_ISREG(info.st_mode) and info.st_mode & 0o111 and not info.st_mode & 0o022
-            and info.st_uid in (0, os.getuid()) and not folder.st_mode & 0o002)
+    mine = (0, os.getuid())
+    return (stat.S_ISREG(info.st_mode) and bool(info.st_mode & 0o111) and not info.st_mode & 0o022
+            and info.st_uid in mine and folder.st_uid in mine and not folder.st_mode & 0o022)
+
+
+def _version_file(tool, real):
+    """The version in a file beside the install (Go's GOROOT/VERSION), read with a size cap, or None."""
+    path = os.path.join(os.path.dirname(os.path.dirname(real)), tool.version_file)
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read(4096)
+    except OSError:
+        return None
+    match = tool.pattern.fullmatch(first_line(text).strip(" "))
+    parsed = versions.parse(match.group(1)) if match else None
+    return versions.text(parsed) if parsed else None
 
 
 def path_installs(run, home, which, realpath=os.path.realpath):
@@ -311,7 +336,7 @@ def path_installs(run, home, which, realpath=os.path.realpath):
         real = realpath(path)
         if not SAFE_PATH.fullmatch(real):
             continue
-        kind, manager, version = _classify(path, real)
+        kind, manager, version = _classify(tool, path, real)
         if kind == "shim":
             continue
         if kind == "managed":
@@ -336,20 +361,29 @@ def path_installs(run, home, which, realpath=os.path.realpath):
             hit = osv.installed_version(real, tool.npm)
             parsed = versions.parse(hit[0]) if hit else None
             version = versions.text(parsed) if parsed else None
+        elif tool.version_file:
+            version = _version_file(tool, real)
         elif _safe_to_run(real):
-            state, out = run_tool(run, home, path, *tool.args)
+            # The resolved file, so a symlink swapped after the checks cannot change what runs.
+            state, out = run_tool(run, home, real, *tool.args)
             version = parse_version_output(tool, out) if state == "ok" else None
         found.append({"tool": tool.key, "name": tool.mise[0], "version": version, "manager": "path", "path": real,
                       "active": True})
     return found
 
 
-def discover(run, home, which):
-    """{state, installs, dropped}: every install found, before any upstream lookup. state is ok or mise-failed."""
+def discover(run, home, which, realpath=os.path.realpath):
+    """{state, installs, dropped}: every install found, before any upstream lookup. state is ok or mise-failed.
+
+    mise is run only when its real file is named mise and passes the same
+    checks as any other program; otherwise it counts as one that failed.
+    """
     mise = which("mise")
     listed, dropped, state = [], 0, "ok"
     if isinstance(mise, str) and os.path.isabs(mise) and SAFE_PATH.fullmatch(mise):
-        status, out = run_tool(run, home, mise, "ls", "--json")
+        real = realpath(mise)
+        safe = SAFE_PATH.fullmatch(real) and os.path.basename(real) == "mise" and _safe_to_run(real)
+        status, out = run_tool(run, home, real, "ls", "--json") if safe else ("failed", "")
         if status == "ok":
             try:
                 listed, dropped = parse_mise(out)
@@ -383,18 +417,23 @@ def _node_hits(version, advisories, releases):
             other += 1
             continue
         fixed = versions.lowest_in(patched, major) if patched else None
+        # A line that gets no more fixes: the fix is only on a newer line.
+        newer = versions.lowest_above(patched, major) if patched and fixed is None else None
         for cve in advisory["cves"]:
-            hits.append({"id": cve, "cve": cve, "severity": advisory["severity"], "score": None, "fixed": fixed,
-                         "source": "Node.js security list"})
+            hits.append({"id": cve, "cve": cve, "severity": advisory["severity"], "score": None, "fixed": fixed or newer,
+                         "newLine": newer is not None, "source": "Node.js security list"})
     return hits, other, unreadable, _first_release(version, hits, releases)
 
 
 def _first_release(version, hits, releases):
-    """The first fixed release in this version's line: past every hit's fix, from the Node.js release list when it has one."""
+    """The first release that fixes every hit: in this version's line, or on a newer line when this one gets no fix.
+
+    It comes from the Node.js release list when that list has one, else from the fixes the advisories name.
+    """
     if not hits or any(hit["fixed"] is None for hit in hits):
         return None
     needed = max((hit["fixed"] for hit in hits), key=lambda v: versions.key(versions.parse(v)))
-    major = versions.parse(version)[0]
+    major = versions.parse(needed)[0]
     line = sorted((r for r in releases or [] if versions.parse(r)[0] == major and versions.compare(r, needed) >= 0),
                   key=lambda v: versions.key(versions.parse(v)))
     return line[0] if line else needed
@@ -431,14 +470,19 @@ def _osv_hits(feeds, ecosystem, name, version, ids):
 
 
 def _group(installs):
-    """{(tool, version): [installs]}, active first, then mise, nvm, asdf, pyenv, PATH."""
+    """{(tool, version): [installs]}, active first, then mise, nvm, asdf, pyenv, PATH.
+
+    pacman's copy of a version that another installer also has is left out:
+    the Arch check covers it, and the finding is about the other copy.
+    """
     order = {"mise": 0, "nvm": 1, "asdf": 2, "pyenv": 3, "path": 4, "pacman": 5}
     groups = {}
     for item in installs:
         if item["version"]:
             groups.setdefault((item["tool"], item["version"]), []).append(item)
-    for items in groups.values():
-        items.sort(key=lambda i: (not i["active"], order.get(i["manager"], 9), i["path"] or ""))
+    for key, items in groups.items():
+        others = [i for i in items if i["manager"] != "pacman"]
+        groups[key] = sorted(others or items, key=lambda i: (not i["active"], order.get(i["manager"], 9), i["path"] or ""))
     return groups
 
 
@@ -452,7 +496,7 @@ def check(discovered, feeds, arch_cves):
            if not all(i["manager"] == "pacman" for i in groups[(tool, v)])):
         found, advisories = feeds.node_advisories()
         _, releases = feeds.node_releases()
-        complete = complete and found
+        complete = complete and found and advisories is not None
     osv_targets = sorted({(BY_KEY[tool].feed[1], BY_KEY[tool].feed[2], v) for tool, v in groups
                           if BY_KEY[tool].feed and BY_KEY[tool].feed[0] == "osv" and not versions.is_prerelease(v)
                           and not all(i["manager"] == "pacman" for i in groups[(tool, v)])})
@@ -462,7 +506,7 @@ def check(discovered, feeds, arch_cves):
         tool = BY_KEY[tool_key]
         entry = {"tool": tool_key, "label": tool.label, "version": version, "installs": items,
                  "active": any(i["active"] for i in items), "status": "no-feed", "hits": [], "other": 0,
-                 "unreadable": 0, "fixed": None}
+                 "unreadable": 0, "fixed": None, "newLine": False}
         if all(i["manager"] == "pacman" for i in items):
             entry["status"] = "arch"
         elif tool.feed and versions.is_prerelease(version):
@@ -485,6 +529,7 @@ def check(discovered, feeds, arch_cves):
                 entry["status"] = "checked"
         # The Arch advisory check already reports these.
         entry["hits"] = [hit for hit in entry["hits"] if hit["cve"] not in arch_cves]
+        entry["newLine"] = any(hit.get("newLine") for hit in entry["hits"])
         entries.append(entry)
     return {"state": discovered["state"], "entries": entries, "unknownVersions": unknown_version,
             "complete": complete and feeds.complete()}
@@ -565,14 +610,19 @@ def findings(fact, kev_cves):
             proof.append(f"{hit['source']}: {name} {hit['severity']}{score}, {fix}")
         if len(hits) > MAX_PROOF_CVES:
             proof.append(f"and {len(hits) - MAX_PROOF_CVES} more")
-        verdict = (f"First fixed release: {entry['fixed']}" if entry["fixed"]
-                   else f"No fixed {entry['label']} release in the {entry['version'].split('.')[0]}.x line yet")
+        line = entry["version"].split(".")[0]
+        if entry["fixed"] and entry["newLine"]:
+            verdict = f"No fix is coming for the {line}.x line; first fixed release: {entry['fixed']}, on a newer line"
+        elif entry["fixed"]:
+            verdict = f"First fixed release: {entry['fixed']}"
+        else:
+            verdict = f"No fixed {entry['label']} release in the {line}.x line yet"
         out.append({
             "id": f"{PREFIX}{entry['tool']}:{entry['version']}", "category": "runtimes", "kind": "runtime-cve",
             "params": {"tool": entry["tool"], "label": entry["label"], "version": entry["version"],
                        "manager": install["manager"], "where": tilde(install["path"], home),
                        "name": install.get("name") or entry["tool"], "severity": severity, "cves": cves[:20],
-                       "fixed": entry["fixed"]},
+                       "fixed": entry["fixed"], "newLine": entry["newLine"]},
             "fix": _fix(entry, install), "reach": "runtime-active" if active else "runtime-installed",
             "installed": entry["version"], "fixed": entry["fixed"],
             "candidates": [install["path"]], "proof": proof + [verdict],

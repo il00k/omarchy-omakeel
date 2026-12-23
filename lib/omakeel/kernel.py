@@ -89,35 +89,45 @@ def parse_modules(text):
 
 
 def parse_builtin(text):
-    """The module names built into the kernel, from modules.builtin, or an empty set when it cannot be read."""
-    names = set()
+    """The module names built into the kernel, from modules.builtin, or None when it cannot be read.
+
+    pacman removes the running kernel's /usr/lib/modules folder once a newer
+    kernel is installed, so a missing file says nothing about what is built in.
+    """
     if not isinstance(text, str):
-        return names
+        return None
+    names = set()
     for line in parse.lines(text):
         if BUILTIN.fullmatch(line) and len(names) < MAX_MODULES:
             names.add(os.path.basename(line)[:-3].replace("-", "_"))
     return names
 
 
-def installed_kernel(run, home, release, running, pkgbase, newest_dir):
+def installed_kernel(run, home, release, running, entries):
     """(newest installed upstream version above the running one, where it was seen) or (None, None).
 
-    The package that owns the running kernel (its pkgbase) is asked with
-    `pacman -Q`; the newest /usr/lib/modules folder of that kind counts too.
+    Only kernels of the running kind count: the package named by the running
+    kernel's pkgbase, asked with `pacman -Q`, and /usr/lib/modules folders
+    with that same pkgbase. When the running kernel's folder is gone, the kind
+    is known only if exactly one kernel package is installed; with more, a
+    newer kernel of another kind is never mistaken for a pending update.
     """
     found = []
     state, out = runtimes.run_tool(run, home, "pacman", "-Q", *runtimes.KERNEL_PACKAGES)
     packages = parse.parse_pacman_q(out) if state in ("ok", "exit") else {}
+    pkgbase = entries.get(release)
     if not pkgbase and len(packages) == 1:
         pkgbase = next(iter(packages))
+    if not pkgbase:
+        return None, None
     if pkgbase in packages:
         version = versions.kernel_package_upstream(packages[pkgbase])
         if version:
             found.append((version, f"pacman -Q: {pkgbase} {packages[pkgbase]} is installed"))
-    if newest_dir:
-        version = versions.kernel_upstream(newest_dir)
+    for name, base in entries.items():
+        version = versions.kernel_upstream(name) if base == pkgbase else None
         if version:
-            found.append((version, f"/usr/lib/modules: {newest_dir} is installed"))
+            found.append((version, f"/usr/lib/modules: {name} is installed"))
     newer = [(v, w) for v, w in found if versions.compare(v, running) > 0]
     if not newer:
         return None, None
@@ -140,8 +150,11 @@ def exposure(modules, loaded, builtin, reboot):
         return "reboot", {}
     if not modules or loaded is None:
         return "unknown", {}
-    seen = {m: "built-in" if m in builtin else "loaded" if m in loaded else "not-loaded" for m in modules}
-    return ("not-loaded" if all(v == "not-loaded" for v in seen.values()) else "active"), seen
+    seen = {m: "built-in" if builtin and m in builtin else "loaded" if m in loaded else "not-loaded" for m in modules}
+    if all(v == "not-loaded" for v in seen.values()):
+        # Not loaded, but with no modules.builtin to read it may still be built in.
+        return ("not-loaded", seen) if builtin is not None else ("unknown", {})
+    return "active", seen
 
 
 def _newest_first(vid):
@@ -155,7 +168,7 @@ def candidates(ids, kev_cves):
     return sorted(ids, key=lambda vid: (vid not in EXPOSURE_BY_CVE, vid not in kev, _newest_first(vid)))[:MAX_RECORDS]
 
 
-def gather(release, sources, run, home, pkgbase, newest_dir, feeds, arch_cves, kev_cves):
+def gather(release, sources, run, home, entries, feeds, arch_cves, kev_cves):
     """The kernel_cves fact for this scan. Never raises for a failed read, command or lookup."""
     running = versions.kernel_upstream(release)
     fact = off("ok")
@@ -164,7 +177,7 @@ def gather(release, sources, run, home, pkgbase, newest_dir, feeds, arch_cves, k
     if running is None:
         fact["state"] = "unknown-version"
         return fact
-    installed, installed_from = installed_kernel(run, home, release, running, pkgbase, newest_dir)
+    installed, installed_from = installed_kernel(run, home, release, running, entries)
     fact.update(installed=installed, installedFrom=installed_from)
     loaded = parse_modules(read_bounded(os.path.join(sources.proc_dir, "modules")))
     builtin = parse_builtin(read_bounded(os.path.join(sources.modules_dir, release, "modules.builtin")))

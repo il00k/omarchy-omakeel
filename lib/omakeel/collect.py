@@ -513,13 +513,11 @@ def machine_scan(config, paths, now, deps, facts, running):
     if kernel_on:
         sources = deps.sources
         release = kernel.running_release(sources.proc_dir, running)
-        entries = kernel_entries(sources.modules_dir)
-        newest = model.kernel_status(release, entries)["newest"]
-        out["kernel_cves"] = kernel.gather(release, sources, deps.run, paths.home, entries.get(release), newest,
+        out["kernel_cves"] = kernel.gather(release, sources, deps.run, paths.home, kernel_entries(sources.modules_dir),
                                            feeds, arch_cves, kev_cves)
     feeds.save()
     state_name = feeds.notice() or ("partial" if not feeds.complete() else "fresh")
-    out["feeds"] = {"state": state_name, "savedAt": feeds.saved_at, "error": feeds.error}
+    out["feeds"] = {"state": state_name, "savedAt": feeds.saved_at, "error": feeds.error, "answered": feeds.answered}
     return out
 
 

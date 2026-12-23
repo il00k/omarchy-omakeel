@@ -192,8 +192,16 @@ def parse_page(text):
 # ---- Cached answers read back. Each one is checked again, the same way a fresh answer is.
 
 
-def _clean_list_of_strings(value):
-    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else None
+def _clean_releases(value):
+    """Saved release versions, each one checked again: a plain release version, or it is dropped."""
+    if not isinstance(value, list):
+        return None
+    out = []
+    for item in value[:MAX_RELEASES]:
+        parsed = versions.parse(item) if isinstance(item, str) else None
+        if parsed is not None and not parsed[3]:
+            out.append(versions.text(parsed))
+    return out
 
 
 def _clean_node_security(value):
@@ -261,6 +269,7 @@ class Feeds:
         self.error = ""
         self.skipped = False
         self.missing = False
+        self.answered = False
         self.saved_at = None
 
     def _kept(self, entry):
@@ -301,24 +310,29 @@ class Feeds:
         if entry is None:
             self.missing = True
             return False, None
+        self.answered = True
         if not self._fresh(entry):
             self.saved_at = entry["fetched_at"] if self.saved_at is None else min(self.saved_at, entry["fetched_at"])
         return True, clean(entry.get("data"))
 
-    def lookup(self, cache_key, request, read, clean):
+    def lookup(self, cache_key, request, read, clean, whole_list=False):
         """(found, data) for one cached lookup.
 
         request() makes the request and returns its text; read(text) parses it.
         A fresh cached answer is used without a request. found is False only
-        when there is no answer at all, fresh or saved. A 404 is an answer:
-        the list has nothing for this id.
+        when there is no answer at all, fresh or saved. A 404 for one id is an
+        answer: the list has nothing for it. A 404 for a whole_list (the
+        Node.js lists) means the list is gone, which is a failure like any other.
         """
         if not self._is_fresh(self.entries.get(cache_key)) and self._may_request():
             self.requests += 1
             try:
                 data = read(request())
-            except web.NotFound:
-                self._store(cache_key, None)
+            except web.NotFound as exc:
+                if whole_list:
+                    self._fail(exc)
+                else:
+                    self._store(cache_key, None)
             except (OSError, ValueError) as exc:
                 self._fail(exc)
             else:
@@ -349,11 +363,11 @@ class Feeds:
 
     def node_advisories(self):
         return self.lookup("node:security", lambda: self._get(NODE_SECURITY), parse_node_security,
-                           _clean_node_security)
+                           _clean_node_security, whole_list=True)
 
     def node_releases(self):
         return self.lookup("node:releases", lambda: self._get(NODE_RELEASES), parse_node_releases,
-                           _clean_list_of_strings)
+                           _clean_releases, whole_list=True)
 
     def osv_ids(self, targets):
         """{(ecosystem, name, version): {"ids", "more"} or None} for each target.

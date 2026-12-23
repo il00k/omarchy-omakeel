@@ -190,10 +190,10 @@ def _in(version_key, bounds):
 
 
 def _comparator_set(text_set):
-    words = text_set.split()
+    words = [word for word in re.split(r"[ \t]+", text_set) if word]
     if not words:
-        return []
-    hyphen = HYPHEN.fullmatch(text_set)
+        raise RangeError("an empty part of a range")
+    hyphen = HYPHEN.fullmatch(text_set.strip(" \t"))
     if hyphen:
         low = _comparator(">=" + hyphen.group(1).lstrip("v"))
         high = _comparator("<=" + hyphen.group(2).lstrip("v"))
@@ -213,7 +213,8 @@ def _comparator_set(text_set):
 
 def parse_range(text_range):
     """A parsed range (a list of comparator sets). Raises RangeError when any part cannot be read."""
-    if not isinstance(text_range, str) or len(text_range) > MAX_RANGE or any(ord(c) < 32 for c in text_range):
+    if (not isinstance(text_range, str) or len(text_range) > MAX_RANGE or not text_range.isascii()
+            or any(ord(c) < 32 and c != "\t" for c in text_range)):
         raise RangeError("not a range OmaKeel reads")
     sets = [_comparator_set(part.strip()) for part in text_range.split("||")]
     if not sets:
@@ -243,6 +244,23 @@ def lowest_in(parsed_range, major):
             continue
         low = max(lowers)
         if low[0] == major and low[3] == (1,):
+            found.append(low)
+    if not found:
+        return None
+    low = min(found)
+    return f"{low[0]}.{low[1]}.{low[2]}"
+
+
+def lowest_above(parsed_range, major):
+    """The lowest release fix a range allows on any line newer than major, as text, or None.
+
+    For a line that gets no more fixes: "^20.18.2 || ^22.12.1" gives "20.18.2" for major 18.
+    """
+    found = []
+    for comparators in parsed_range:
+        lowers = [bounds[0][0] for bounds in comparators if bounds[0][0] is not None]
+        low = max(lowers) if lowers else None
+        if low is not None and low[0] > major and low[3] == (1,):
             found.append(low)
     if not found:
         return None

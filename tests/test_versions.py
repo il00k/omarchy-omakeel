@@ -95,7 +95,8 @@ class RangeTests(unittest.TestCase):
         self.check("<=1.2", ["1.2.9"], ["1.3.0"])
 
     def test_a_range_omarkeel_cannot_read_raises_rather_than_guessing(self):
-        for junk in ["~>26.0", "26.x nonsense", "> ", "1.x.3", "^1.2-beta", "26.13.1\x00", "a" * 600, None]:
+        for junk in ["~>26.0", "26.x nonsense", "> ", "1.x.3", "^1.2-beta", "26.13.1\x00", "a" * 600, None,
+                     "", "||", "1.0.0 ||", "|| 1.0.0", ">=1.0.0\u2028<2.0.0", ">=1.0.0\u00a0<2.0.0"]:
             with self.subTest(junk=junk):
                 with self.assertRaises(versions.RangeError):
                     versions.parse_range(junk)
@@ -105,6 +106,9 @@ class RangeTests(unittest.TestCase):
         self.assertEqual(versions.lowest_in(patched, 26), "26.15.1")
         self.assertEqual(versions.lowest_in(patched, 22), "22.23.9")
         self.assertIsNone(versions.lowest_in(patched, 18))
+        self.assertEqual(versions.lowest_above(patched, 18), "22.23.9")
+        self.assertEqual(versions.lowest_above(patched, 23), "24.22.6")
+        self.assertIsNone(versions.lowest_above(patched, 26))
 
 
 class OsvAffectedTests(unittest.TestCase):
