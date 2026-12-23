@@ -221,8 +221,10 @@ class ParserTests(unittest.TestCase):
     def test_references_resolve_the_way_docker_reads_them(self):
         same = [docker.split_reference(r) for r in ("nginx", "nginx:latest", "docker.io/library/nginx:latest",
                                                     "index.docker.io/library/nginx")]
-        self.assertTrue(all(s == {"repo": "docker.io/library/nginx", "tag": "latest", "digest": None} for s in same))
-        self.assertEqual(docker.split_reference("ghcr.io/owner/app:2"), {"repo": "ghcr.io/owner/app", "tag": "2", "digest": None})
+        self.assertTrue(all(s == {"registry": "docker.io", "path": "library/nginx", "repo": "docker.io/library/nginx",
+                                  "tag": "latest", "digest": None} for s in same))
+        self.assertEqual(docker.split_reference("ghcr.io/owner/app:2"),
+                         {"registry": "ghcr.io", "path": "owner/app", "repo": "ghcr.io/owner/app", "tag": "2", "digest": None})
         self.assertEqual(docker.split_reference("localhost:5000/app")["repo"], "localhost:5000/app")
         pinned = docker.split_reference("redis@" + image_id(3))
         self.assertEqual((pinned["tag"], pinned["digest"]), (None, image_id(3)))
@@ -230,7 +232,8 @@ class ParserTests(unittest.TestCase):
             self.assertIsNone(docker.split_reference(not_a_name))
         self.assertEqual(docker.hub_key(docker.split_reference("nginx")), "library/nginx:latest")
         self.assertEqual(docker.hub_key(docker.split_reference("grafana/grafana:11")), "grafana/grafana:11")
-        for elsewhere in ("ghcr.io/owner/app:2", "redis@" + image_id(3), "a/b/c:1"):
+        for elsewhere in ("ghcr.io/owner/app:2", "redis@" + image_id(3), "a/b/c:1", "evil.example/docker.io/x:1",
+                          "docker.io.evil.example/team/app:1"):
             self.assertIsNone(docker.hub_key(docker.split_reference(elsewhere)), elsewhere)
 
 

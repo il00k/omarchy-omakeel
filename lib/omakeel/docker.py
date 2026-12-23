@@ -140,10 +140,10 @@ def off(state="off", reason=""):
 
 
 def split_reference(reference):
-    """{'repo', 'tag', 'digest'} for an image reference, or None when it is only an image id.
+    """{'registry', 'path', 'repo', 'tag', 'digest'} for an image reference, or None when it is only an image id.
 
-    repo is the full name Docker resolves, so "nginx" and
-    "docker.io/library/nginx" are the same repo. With neither a tag nor a
+    repo is the full name Docker resolves, registry and path joined, so
+    "nginx" and "docker.io/library/nginx" are the same repo. With neither a tag nor a
     digest, the tag is "latest", as Docker reads it.
     """
     if not reference or SHORT_ID.fullmatch(reference) or parse.IMAGE_ID.fullmatch(reference):
@@ -163,7 +163,7 @@ def split_reference(reference):
             path = "library/" + path
     if not tag and not digest:
         tag = "latest"
-    return {"repo": f"{registry}/{path}", "tag": tag, "digest": digest or None}
+    return {"registry": registry, "path": path, "repo": f"{registry}/{path}", "tag": tag, "digest": digest or None}
 
 
 def _tag_key(split):
@@ -172,10 +172,9 @@ def _tag_key(split):
 
 def hub_key(split):
     """namespace/name:tag for a Docker Hub image followed by its tag, else None."""
-    if not split or split["digest"] or not split["repo"].startswith("docker.io/"):
+    if not split or split["digest"] or split["registry"] != "docker.io" or split["path"].count("/") != 1:
         return None
-    path = split["repo"][len("docker.io/"):]
-    return f"{path}:{split['tag']}" if path.count("/") == 1 else None
+    return f"{split['path']}:{split['tag']}"
 
 
 def _image_ids(words):
