@@ -770,6 +770,19 @@ class RuntimeDiscoveryTests(BoxTestCase):
         self.assertEqual(self.finding(doc, "runtime:node:26.13.1")["reach"], "runtime-active")
         self.assertEqual(self.finding(doc, "runtime:node:26.13.0")["reach"], "runtime-installed")
 
+    def test_a_system_program_on_path_does_not_demote_a_managers_default(self):
+        self.nvm("26", "26.13.1")
+        self.box.tools["node"] = "/usr/bin/node"
+        self.box.routes["pacman -Qo"] = (0, "/usr/bin/node is owned by nodejs 26.1.0-1\n", "")
+        self.assertEqual(self.finding(self.box.scan(), "runtime:node:26.13.1")["reach"], "runtime-active")
+
+    def test_an_exact_prerelease_nvm_default_stays_exact(self):
+        self.nvm("v27.0.0-rc.1", "27.0.0-rc.1", "26.13.1")
+        doc = self.box.scan()
+        rows = {(t["version"], t["active"]) for t in doc["machine"]["runtimes"]["tools"]}
+        self.assertIn(("27.0.0-rc.1", True), rows)
+        self.assertEqual(self.finding(doc, "runtime:node:26.13.1")["reach"], "runtime-installed")
+
     def test_a_leftover_default_of_another_manager_is_unsure_not_in_use(self):
         self.nvm("26", "26.13.1")
         self.box.mise(json.dumps({"node": [{"version": "26.15.1", "install_path": f"{self.box.home}/m/26.15.1",

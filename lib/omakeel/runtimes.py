@@ -277,7 +277,7 @@ def _nvm_default(home, found):
     if alias == "":
         return ""
     # Only a full version is exact. "26" or "26.13" means the newest installed 26.x or 26.13.x, as nvm reads it.
-    parsed = versions.parse(alias) if re.fullmatch(r"v?\d{1,9}\.\d{1,9}\.\d{1,9}", alias, re.ASCII) else None
+    parsed = versions.parse(alias) if re.fullmatch(r"v?\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.]{1,64})?", alias, re.ASCII) else None
     if parsed is not None:
         return versions.text(parsed)
     if alias in ("node", "stable"):
@@ -319,7 +319,12 @@ def _install(tool, name, version, manager, path, default):
 
 
 def path_owner(tool, which, realpath=os.path.realpath):
-    """Which manager gives you the tool when you type its name: nvm, asdf, pyenv, mise, other, or None when it is not on PATH."""
+    """Which version manager gives you the tool on the scanner's PATH: nvm, asdf, pyenv, mise, or None.
+
+    None also for a system or hand-installed program (/usr/bin/node): a shell
+    that loads a version manager puts it before those, so such a program on
+    this PATH says nothing about which default your shell runs.
+    """
     path = which(tool.binary)
     if not isinstance(path, str) or not os.path.isabs(path):
         return None
@@ -327,7 +332,7 @@ def path_owner(tool, which, realpath=os.path.realpath):
     for manager, marker in (("nvm", "/.nvm/"), ("asdf", "/.asdf/"), ("pyenv", "/.pyenv/"), ("mise", "/mise/")):
         if marker in path or marker in real:
             return manager
-    return "mise" if os.path.basename(real) == "mise" else "other"
+    return "mise" if os.path.basename(real) == "mise" else None
 
 
 def settle_defaults(installs, owners):
@@ -346,7 +351,7 @@ def settle_defaults(installs, owners):
         if not (item.get("fromDefault") and item["active"] and item["manager"] in ("nvm", "asdf", "pyenv")):
             continue
         owner = owners.get(item["tool"])
-        # Not on PATH: the one manager with a default wins, unless mise or a second manager says otherwise.
+        # No manager on PATH: the one manager with a default wins, unless mise or a second manager says otherwise.
         alone = len(claims[item["tool"]]) == 1 and item["tool"] not in mise_active
         if owner == item["manager"] or (owner is None and alone):
             continue
