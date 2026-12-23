@@ -485,7 +485,9 @@ def _host(run, posture):
             return {"state": "failed", "reason": reason or state_name, "complete": False, "unchecked": listed,
                     "containers": []}
     unchecked = max(0, listed - len(found))
-    return {"state": "ok", "complete": unchecked == 0 and bool(posture.get("complete")), "unchecked": unchecked,
+    # Every running container Docker listed is counted here, so stopped containers or images past their caps
+    # (which make the posture check incomplete) never make this one look incomplete.
+    return {"state": "ok", "complete": unchecked == 0, "unchecked": unchecked,
             "containers": sorted(found, key=lambda c: c["name"])}
 
 

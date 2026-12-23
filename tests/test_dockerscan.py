@@ -929,6 +929,16 @@ class ReviewTests(DeepCase):
             view = self.scan()["dockerDeep"]
         self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (False, 1, 2))
 
+    def test_stopped_containers_past_the_cap_never_make_the_running_check_incomplete(self):
+        image = self.shop(1)
+        for n in range(2, 6):
+            self.docker.container(n, f"old{n}", image, "shop:latest", running=False)
+        self.turn_on()
+        with mock.patch.object(docker, "MAX_CONTAINERS", 2):
+            doc = self.scan()
+        view = doc["dockerDeep"]
+        self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (True, 0, 1))
+
     def test_when_every_running_container_is_read_the_check_is_complete(self):
         self.shop(1)
         self.shop(2)
