@@ -1,6 +1,6 @@
 # Help
 
-This page lists every view, control, key, and command in OmaKeel 1.4.2. If you have just installed it, start with the [Quick Start](quickstart.md). To learn what to do with a finding, read [How to use OmaKeel day to day](#how-to-use-omakeel-day-to-day), [What to do with each finding](#what-to-do-with-each-finding), and [Pin, dismiss, snooze, or fix](#pin-dismiss-snooze-or-fix).
+This page lists every view, control, key, and command in OmaKeel 1.5.0. If you have just installed it, start with the [Quick Start](quickstart.md). To learn what to do with a finding, read [How to use OmaKeel day to day](#how-to-use-omakeel-day-to-day), [What to do with each finding](#what-to-do-with-each-finding), and [Pin, dismiss, snooze, or fix](#pin-dismiss-snooze-or-fix).
 
 ## How to use OmaKeel day to day
 

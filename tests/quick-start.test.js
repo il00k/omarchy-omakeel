@@ -182,6 +182,6 @@ test("the pane draws only on surfaces tests/contrast.js measures", () => {
   assert.match(read("tests/contrast.js"), /"popup background"[\s\S]*"card \(fg 0\.04\)"/)
 })
 
-test("the Quick Start leaves the version at 1.4.2", () => {
-  assert.equal(JSON.parse(read("manifest.json")).version, "1.4.2")
+test("the version is 1.5.0", () => {
+  assert.equal(JSON.parse(read("manifest.json")).version, "1.5.0")
 })
