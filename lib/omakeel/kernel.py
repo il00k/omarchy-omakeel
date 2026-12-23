@@ -241,7 +241,7 @@ def findings(fact, kev_cves):
             "candidates": [fact["dir"]], "proof": proof,
             "fields": {"severity": hit["severity"], "cves": [cve], "kev": [cve] if cve in kev else [],
                        "loaded": hit["exposure"] == "active", "fixable": hit["fixed"] is not None,
-                       "cveDetails": [{"id": cve, "type": "unknown", "advisory": "", "fixed": hit["fixed"],
+                       "cveDetails": [{"id": cve, "type": "upstream", "advisory": "", "fixed": hit["fixed"],
                                        "status": "Vulnerable"}]},
         })
     return out

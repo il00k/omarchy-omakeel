@@ -104,8 +104,8 @@ test("the Quick Start stays a 30-second read, not a copy of Help", () => {
   assert.ok(lines.length <= 20, `${lines.length} lines`)
   for (const key of lines) assert.ok(strings[key].length <= 160, `${key} is ${strings[key].length} characters`)
   const words = lines.reduce((sum, key) => sum + strings[key].split(/\s+/).length, 0)
-  // 300 words until the Docker check added its line; still well under a minute.
-  assert.ok(words <= 330, `${words} words`)
+  // 300 words until the Docker check added its line, 330 until the kernel line named developer tools; still well under a minute.
+  assert.ok(words <= 345, `${words} words`)
 })
 
 test("the Quick Start names the Docker check, when it warns, and the opt-in Docker Hub check", () => {

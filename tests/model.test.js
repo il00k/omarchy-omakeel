@@ -515,10 +515,10 @@ test("filterCounts gives a live count for every board tab, and All includes snoo
   }
 })
 
-test("postureRows shows kernel, reboot and firewall even when everything is healthy", () => {
+test("postureRows shows kernel, reboot, firewall and the machine scan even when everything is healthy", () => {
   const doc = document([], { posture: { kernel: { running: "6.9.3-arch1-1", newest: null }, firewall: { state: "active", policy: "DROP" } } })
   const rows = M.postureRows(doc, t)
-  assert.deepEqual(rows.map((r) => r.key), ["kernel", "reboot", "firewall"])
+  assert.deepEqual(rows.map((r) => r.key), ["kernel", "reboot", "firewall", "machine"])
   assert.equal(rows[0].value, "6.9.3-arch1-1")
   assert.equal(rows[1].value, en["posture.reboot.none"])
   assert.equal(rows[2].tone, "ok")
@@ -531,7 +531,7 @@ test("postureRows flags a pending reboot and an off firewall, and says not check
   assert.match(pending[1].value, /6\.9\.3-arch1-1/)
   assert.equal(pending[2].tone, "warning")
   const off = M.postureRows(document([], { posture: { kernel: null, firewall: null } }), t)
-  assert.deepEqual(off.map((r) => r.tone), ["muted", "muted", "muted"])
+  assert.deepEqual(off.map((r) => r.tone), ["muted", "muted", "muted", "muted"])
   const older = M.postureRows(document([]), t)
   assert.equal(older[0].value, en["posture.off"])
 })

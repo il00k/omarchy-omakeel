@@ -578,7 +578,7 @@ def findings(fact, kev_cves):
             "candidates": [install["path"]], "proof": proof + [verdict],
             "fields": {"severity": severity, "cves": cves, "kev": [c for c in cves if c in kev], "loaded": active,
                        "fixable": entry["fixed"] is not None,
-                       "cveDetails": [{"id": c, "type": "unknown", "advisory": "", "fixed": entry["fixed"],
+                       "cveDetails": [{"id": c, "type": "upstream", "advisory": "", "fixed": entry["fixed"],
                                        "status": "Vulnerable"} for c in cves]},
         })
     return out

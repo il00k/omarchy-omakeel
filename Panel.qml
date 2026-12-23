@@ -95,6 +95,7 @@ Item {
   readonly property var switches: Model.switchRows(root.config, strings.t)
   readonly property var displayRows: Model.displayRows(root.look, root.barAlwaysShow, strings.t)
   readonly property var prereqs: Model.prereqRows(doc, strings.t)
+  readonly property var machine: Model.machineCard(doc, strings.t, doc ? root.scannedText(doc.scannedAt) : "")
   readonly property string sendStatus: {
     if (root.sendState === "reading") return strings.t("send.reading")
     if (root.sendState === "cancelled") return strings.t("send.cancelled")
@@ -1286,7 +1287,7 @@ Item {
             }
           }
 
-          // System posture: kernel, reboot and firewall, shown even when healthy
+          // System posture: kernel, reboot, firewall and the machine scan, shown even when healthy
           Column {
             width: parent.width
             spacing: Style.space(4)
@@ -1309,7 +1310,7 @@ Item {
                 delegate: BorderSurface {
                   id: postureItem
                   required property var modelData
-                  width: (postureRow.width - postureRow.spacing * 2) / 3
+                  width: (postureRow.width - postureRow.spacing * (root.posture.length - 1)) / root.posture.length
                   height: postureColumn.implicitHeight + postureItem.contentTopInset + postureItem.contentBottomInset
                   radius: root.cornerRadius
                   padding: Style.space(8)
@@ -1882,7 +1883,7 @@ Item {
                           anchors.top: parent.top
                           text: cveRow.modelData.id
                           font.bold: true
-                          onActivated: root.openCve(cveRow.modelData.arch)
+                          onActivated: root.openCve(cveRow.modelData.primary)
                         }
                         Rectangle {
                           id: kevBadge
@@ -1938,6 +1939,7 @@ Item {
                         width: parent.width
                         spacing: Style.space(12)
                         LinkLabel {
+                          visible: cveRow.modelData.showArch
                           text: strings.t("detail.arch")
                           onActivated: root.openCve(cveRow.modelData.arch)
                         }
@@ -2310,6 +2312,27 @@ Item {
                       enabled: !root.busy
                       onClicked: root.setSwitch(switchRow.modelData.key, !switchRow.modelData.on)
                     }
+                  }
+                }
+              }
+
+              // What the machine scan checked: each developer tool and the running
+              // kernel, so a clean scan still shows it looked. Words only.
+              Card {
+                visible: root.view === "checks"
+                heading: strings.t("board.machine")
+
+                Caption {
+                  width: parent.width
+                  text: root.machine.summary
+                }
+                Repeater {
+                  model: root.view === "checks" ? root.machine.lines : []
+                  delegate: Label {
+                    required property var modelData
+                    width: parent.width
+                    text: modelData
+                    wrapMode: Text.Wrap
                   }
                 }
               }

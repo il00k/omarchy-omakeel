@@ -419,7 +419,7 @@ test("with the default look the board draws every status's shape in the theme's 
     assert.ok(look.rows.length > 0 && look.rows.every((g) => ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"].includes(g)), JSON.stringify(look.rows))
     assert.ok(look.rows.includes("\u25B2"), "an urgent row shows \u25B2 in Theme default too")
     assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"], "each count tile leads with its level's shape")
-    assert.equal(look.posture.length, 3, "each posture item shows its shape")
+    assert.equal(look.posture.length, 4, "each posture item shows its shape")
     // The theme's own urgent where it clears 3:1 for a shape, else the text color.
     const M = require("./load-model").loadModel()
     const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 })
@@ -478,7 +478,7 @@ test("Colorblind-safe, Large text and Strong borders draw shapes on rows, tiles 
   for (const glyph of look.rows) assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"].includes(glyph), glyph)
   assert.ok(look.rows.includes("\u25B2"), "an urgent row shows ▲")
   assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"], "each count tile leads with its level's shape")
-  assert.equal(look.posture.length, 3, "each posture item shows its shape")
+  assert.equal(look.posture.length, 4, "each posture item shows its shape")
   assert.equal(look.titlePx, Math.round(plain.titlePx * 1.25))
   assert.equal(look.captionPx, Math.round(plain.captionPx * 1.25))
   for (const width of look.tileBorders.concat(look.cardBorders)) assert.ok(width >= 2, `a strong border is 2px: ${width}`)
@@ -715,6 +715,62 @@ for (const [name, look] of [["Theme default", {}], ["Colorblind-safe", { palette
       assert.equal(p.focus.ring, true, "its focus ring shows")
       assert.ok(p.focus.ringWidth >= 2, `the ring is at least 2px: ${p.focus.ringWidth}`)
       assert.deepEqual(p.checks, [true, true], "the Checks tab lists both Docker switches")
+      if (look.text_size === "large") {
+        const plain = withLook(null)
+        assert.equal(p.look.titlePx, Math.round(plain.titlePx * 1.25), "Large text is larger")
+        for (const width of p.look.cardBorders) assert.ok(width >= 2, `a strong border is 2px: ${width}`)
+      }
+      if (look.palette) {
+        const colors = M.statusPalette(look.palette, p.look.light)
+        assert.deepEqual(p.look.tints.slice(0, 3).map((c) => c.toLowerCase()), [colors.urgent, colors.warning, colors.quiet])
+      }
+    })
+  })
+}
+
+// A scan with every machine scan finding the scanner writes, on top of the preview scan.
+function machineScan(look) {
+  const { MACHINE_SAMPLES, MACHINE_SUMMARY } = require("./machine-samples")
+  const document = lastScan()
+  document.findings = MACHINE_SAMPLES.concat(document.findings)
+  document.machine = MACHINE_SUMMARY
+  document.config = { ...document.config, runtimes: true, kernel_cves: true, ...look }
+  return document
+}
+
+for (const [name, look] of [["Theme default", {}], ["Colorblind-safe", { palette: "colorblind" }],
+  ["High contrast with Large text and Strong borders", { palette: "contrast", text_size: "large", borders: "strong" }]]) {
+  test(`${name}: every developer tool and kernel card shows its title, reason, exposure, proof and fix, and Tab reaches Dismiss`, { skip }, () => {
+    const M = require("./load-model").loadModel()
+    const document = machineScan(look)
+    const expected = document.findings.filter((f) => f.category === "runtimes" || f.category === "kernel")
+    withBoard(document, ({ play }) => {
+      const p = play("machine-card")
+      assert.deepEqual(p.cards.map((c) => c.id), expected.map((f) => f.id), "every machine finding is listed and picked")
+      for (const card of p.cards) {
+        const finding = expected.find((f) => f.id === card.id)
+        for (const part of ["title", "why", "guidance", "command", "proof", "reach"]) assert.equal(card[part], true, `${card.id} shows its ${part}`)
+        assert.equal(card.commandText, M.fixPlan(finding, (k) => k).command, `${card.id} offers the scanner's command to copy`)
+        assert.ok(card.row && card.row.visible, `${card.id}: its row draws a shape`)
+        assert.equal(card.row.text, M.STATUS[M.rowStatus(finding)].glyph, `${card.id}: its row's shape is its level's`)
+        assert.equal(card.acknowledge, true, `${card.id} can be acknowledged`)
+        if (finding.kind.indexOf("tool-") === 0) assert.deepEqual([card.dismiss, card.coverageNote], [false, true], `${card.id}: says why it cannot be dismissed`)
+        else if (finding.level === "urgent") assert.deepEqual([card.dismiss, card.urgentNote], [false, true], `${card.id}: an urgent card says why it cannot be dismissed`)
+        else assert.equal(card.dismiss, true, `${card.id} offers Dismiss as expected`)
+        if (finding.kind === "kernel-cve") {
+          assert.ok(card.reachText.startsWith(M.EXPOSURE[finding.reach] ? M.EXPOSURE[finding.reach].glyph : "?"), `${card.id}: the exposure leads with its shape: ${card.reachText}`)
+        }
+        if (finding.cves.length > 0) assert.equal(card.nvdOnly, true, `${card.id}: an upstream CVE links to NVD, not the Arch tracker`)
+      }
+      assert.ok(p.cards.some((c) => c.row.text === "\u25B2"), "an active exposure is Urgent, drawn as \u25B2")
+      assert.ok(p.cards.some((c) => c.row.text === "\u25CF"), "a module not loaded is Quiet, drawn as \u25CF")
+      assert.ok(p.focus, `Tab reaches Dismiss as expected: ${JSON.stringify(p.tabs)}`)
+      assert.equal(p.focus.ring, true, "its focus ring shows")
+      assert.ok(p.focus.ringWidth >= 2, `the ring is at least 2px: ${p.focus.ringWidth}`)
+      assert.equal(p.tile, true, "the Machine scan tile shows what was checked")
+      assert.equal(p.look.posture.length, 4, "each posture tile, Machine scan included, shows its shape")
+      assert.deepEqual(p.checks, [true, true], "the Checks tab lists both machine scan switches")
+      assert.ok(p.machine.length > 2 && p.machine.every(Boolean), `the Machine scan card shows every line: ${JSON.stringify(p.machine)}`)
       if (look.text_size === "large") {
         const plain = withLook(null)
         assert.equal(p.look.titlePx, Math.round(plain.titlePx * 1.25), "Large text is larger")
