@@ -33,6 +33,8 @@ import qs.Commons as Commons
 //   focus          Tab to a button and look at its ring, click with the
 //                  pointer, then Tab under the open Quick Start
 //   bar-icon       click Bar icon > Always show, then Hide when clear
+//   checks-keys    Tab through the Checks tab to Display > High contrast, checking
+//                  each focused item is in view, then Enter, Tab and Escape
 //   hover          rest the pointer on ?, Expand, and the Quick Start's Open full
 //                  Help, past the tooltip delay, then move it away
 //   bar-icon-fail  click Always show with an omarchy-bar that fails
@@ -132,6 +134,7 @@ ShellRoot {
     if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
     if (harness.scenario === "actions") { startActions(); return }
     if (harness.scenario === "hover") { startHover(); return }
+    if (harness.scenario === "checks-keys") { startChecksKeys(); return }
     if (harness.scenario === "list-room") {
       var until = Date.now() + 600
       harness.steps = [waitUntil(function() { return Date.now() > until }), reportListRoom]
@@ -878,6 +881,60 @@ ShellRoot {
     var list = findingList()
     report({ card: shown(), listHeight: Math.round(list.height), rowHeight: board.item.findingRowHeight,
       shortCard: board.item.shortCard, textScale: board.item.look.textScale })
+  }
+
+  // Where the item with the keys is, and whether all of it, ring included,
+  // shows inside the pane it scrolls in.
+  function keysAt() {
+    var item = content().Window.activeFocusItem
+    var out = { text: item && typeof item.text === "string" ? item.text : String(item), inPane: null }
+    var pane = item ? item.parent : null
+    while (pane && (pane.contentY === undefined || pane.contentItem === undefined)) pane = pane.parent
+    if (item && pane) {
+      var top = item.mapToItem(pane, 0, 0).y
+      out.inPane = top >= 3 && top + item.height <= pane.height - 3
+      out.top = Math.round(top)
+      out.paneHeight = Math.round(pane.height)
+    }
+    return out
+  }
+
+  function startChecksKeys() {
+    var p = harness.panes
+    p.stops = []
+    var target = "High contrast"
+    var at = function() { var k = keysAt(); return k.text === target || k.text === "\u2713 " + target }
+    var tab = function() {
+      var k = keysAt()
+      p.stops.push(k)
+      if (at() || p.stops.length > 60) return
+      mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+      harness.steps.unshift(tab)
+    }
+    harness.steps = [
+      function() { board.item.setView("checks") },
+      settledPane(function() { return board.item.scrollPanes.other }),
+      function() { mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+      tab,
+      function() {
+        p.reached = at()
+        p.paneYBefore = Math.round(board.item.scrollPanes.other.contentY)
+        mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0)
+      },
+      waitUntil(function() { return board.item.look.palette === "contrast" && !board.item.busy && board.item.queue.length === 0 }),
+      function() {
+        var k = keysAt()
+        p.afterEnter = { text: k.text, inPane: k.inPane, keyboard: board.item.keyboardFocus, ring: focusState().ring }
+        mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+      },
+      function() {
+        p.afterTab = keysAt()
+        mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+        p.closedByEscape = board.item === null || board.item.opened === false
+        report(p)
+      },
+    ]
+    harness.stage = nextStep
   }
 
   function startHover() {

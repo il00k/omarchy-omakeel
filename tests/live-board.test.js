@@ -510,6 +510,22 @@ test("the smallest board grows with Large text, so both text sizes leave room fo
   }
 })
 
+test("Tab through Checks scrolls each control into view, and Enter on a Display choice keeps the keys on it", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const p = play("checks-keys")
+    assert.equal(p.reached, true, `Tab reaches Display > High contrast: ${JSON.stringify(p.stops.slice(-3))}`)
+    const inPanes = p.stops.filter((s) => s.inPane !== null)
+    assert.ok(inPanes.length > 5, "several of the stops are in the Checks pane")
+    for (const stop of inPanes) assert.equal(stop.inPane, true, `the focused control and its ring show in the pane: ${JSON.stringify(stop)}`)
+    assert.ok(p.paneYBefore > 0, "the pane scrolled down to reach the Display card")
+    assert.deepEqual(p.afterEnter, { text: "\u2713 High contrast", inPane: true, keyboard: true, ring: true },
+      "after Enter the keys and the ring stay on the chosen button")
+    assert.deepEqual(config(), { palette: "contrast" })
+    assert.match(p.afterTab.text, /Normal$/, `the next Tab goes on to the Text size row: ${p.afterTab.text}`)
+    assert.equal(p.closedByEscape, true, "Escape still closes the board")
+  })
+})
+
 test("the pointer on a board button shows its hover fill and its tooltip, and both go when it leaves", { skip }, () => {
   withBoard(lastScan(), ({ play }) => {
     const p = play("hover")

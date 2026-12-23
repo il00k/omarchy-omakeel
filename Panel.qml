@@ -335,6 +335,38 @@ Item {
 
   readonly property var scrollPanes: ({ quickstart: quickStartFlick, detail: detailFlick, other: otherFlick })
 
+  // The item with the keys. Tab can move it below a pane's fold, so in
+  // keyboard mode the pane scrolls it, ring and all, into view. If the item
+  // with the keys goes away, as a button the list rebuilds or disables, the
+  // keys would fall to the window and Escape would no longer close the board,
+  // so they go back to the board.
+  readonly property Item focusedItem: card.Window.activeFocusItem
+  onFocusedItemChanged: {
+    if (!root.opened) return
+    var item = root.focusedItem
+    if (item === null || item === card.Window.contentItem) Qt.callLater(root.reclaimKeys)
+    else if (root.keyboardFocus) root.revealInPane(item)
+  }
+
+  function reclaimKeys() {
+    var item = root.focusedItem
+    if (root.opened && (item === null || item === card.Window.contentItem)) keyCatcher.forceActiveFocus()
+  }
+
+  // Scrolls the nearest pane around item so all of it shows, with room for
+  // the focus ring outside it.
+  function revealInPane(item) {
+    var pane = item.parent
+    while (pane && (pane.contentY === undefined || pane.contentItem === undefined)) pane = pane.parent
+    if (!pane) return
+    var room = Style.space(8)
+    var top = item.mapToItem(pane.contentItem, 0, 0).y - room
+    var bottom = top + item.height + room * 2
+    var maxY = Math.max(0, pane.contentHeight - pane.height)
+    if (top < pane.contentY) pane.contentY = Math.max(0, top)
+    else if (bottom > pane.contentY + pane.height) pane.contentY = Math.min(maxY, bottom - pane.height)
+  }
+
   function selectDelta(delta) {
     if (root.rows.length === 0) return
     root.selectIndex((root.selectedIndex + delta + root.rows.length) % root.rows.length)
@@ -2192,10 +2224,13 @@ Item {
                   text: strings.t("board.checks.intro")
                 }
                 Repeater {
-                  model: root.view === "checks" ? root.switches : []
+                  // A count, not the rows: a scan replaces root.switches, and a
+                  // new model would rebuild the buttons and drop the keys.
+                  model: root.view === "checks" ? root.switches.length : 0
                   delegate: Row {
                     id: switchRow
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: root.switches[switchRow.index]
                     width: parent.width
                     spacing: Style.space(10)
 
@@ -2237,10 +2272,14 @@ Item {
                   text: strings.t("board.display.intro")
                 }
                 Repeater {
-                  model: root.view === "checks" ? root.displayRows : []
+                  // Counts, not the rows: a choice replaces root.displayRows, and a
+                  // new model would rebuild the buttons and drop the keys from the
+                  // one just pressed.
+                  model: root.view === "checks" ? root.displayRows.length : 0
                   delegate: Column {
                     id: displayRow
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: root.displayRows[displayRow.index]
                     width: parent.width
                     spacing: Style.space(4)
 
@@ -2258,9 +2297,11 @@ Item {
                       spacing: Style.space(6)
 
                       Repeater {
-                        model: displayRow.modelData.choices
+                        model: displayRow.modelData.choices.length
                         delegate: KeyButton {
-                          required property var modelData
+                          id: choiceButton
+                          required property int index
+                          readonly property var modelData: displayRow.modelData.choices[choiceButton.index]
                           // The chosen one also leads with a check mark, so it reads as text, not only as a fill.
                           text: (modelData.selected ? Model.statusGlyph("ok") + " " : "") + modelData.label
                           bordered: true
