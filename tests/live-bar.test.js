@@ -83,8 +83,9 @@ test("with Colorblind-safe the bar shows the state's shape, colors warning too, 
   assert.deepEqual([r.urgent.active, r.urgent.color, r.urgent.shown], [true, dark.urgent, true])
   assert.match(r.warning.text, new RegExp(`^${SHIELD} \u25C6 \\d+$`, "u"))
   assert.deepEqual([r.warning.active, r.warning.color, r.warning.shown], [true, dark.warning, true], "warning is colored in an accessible palette")
-  // Only the shape takes the status color; the shield and the count keep the bar's text color.
-  for (const [state, color] of [["urgent", dark.urgent], ["warning", dark.warning]]) {
+  // Only the shape takes the status color; the shield and the count keep the bar's text color,
+  // on a horizontal bar and on a vertical one.
+  for (const [state, color] of [["urgent", dark.urgent], ["warning", dark.warning], ["verticalUrgent", dark.urgent], ["verticalWarning", dark.warning]]) {
     const l = r[state]
     assert.equal(l.labelVisible, false, `${state}: the kit's one-color label gives way to the parts`)
     assert.ok(l.split, `${state}: the label is drawn in parts`)

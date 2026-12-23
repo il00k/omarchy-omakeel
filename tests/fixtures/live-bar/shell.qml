@@ -89,7 +89,10 @@ ShellRoot {
       function() { r.alwaysTrue = label(); w.settings = { alwaysShow: "true" } },
       function() { r.alwaysString = label(); w.settings = { alwaysShow: false }; show(unknownDoc) },
       function() { r.unknown = label(); w.load = "none"; w.doc = null; w.busy = true },
-      function() { r.scanning = label(); w.busy = false; show(themed(urgentDoc)) },
+      // The same alerts on a vertical bar, then back to a horizontal one.
+      function() { r.scanning = label(); w.busy = false; barApi.vertical = true; show(urgentDoc) },
+      function() { r.verticalUrgent = label(); show(warningDoc) },
+      function() { r.verticalWarning = label(); barApi.vertical = false; show(themed(urgentDoc)) },
       function() { r.themeUrgent = label(); show(themed(warningDoc)) },
       function() { r.themeWarning = label(); show(themed(clearDoc)); w.settings = { alwaysShow: true } },
       function() { r.themeClear = label(); w.open() },

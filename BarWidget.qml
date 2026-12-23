@@ -257,9 +257,9 @@ BarWidget {
   readonly property var barParts: Model.barTextParts(root.surface, root.summary, root.shieldIcon, Commons.I18n.formatNumber)
   // In an accessible palette the status color goes on the shape alone: as
   // text, the palette's amber and magenta fall under 4.5:1 on a light bar, so
-  // the shield and the count keep the bar's own text color. A vertical bar
-  // turns its label, so it keeps the kit's one label.
-  readonly property bool splitLabel: root.barColors !== null && root.barAlert !== "" && !button.vertical
+  // the shield and the count keep the bar's own text color, on a horizontal
+  // bar and a vertical one alike.
+  readonly property bool splitLabel: root.barColors !== null && root.barAlert !== ""
 
   component BarPart: Text {
     textFormat: Text.PlainText
@@ -288,7 +288,10 @@ BarWidget {
       id: splitRow
       visible: root.splitLabel
       anchors.centerIn: parent
-      anchors.verticalCenterOffset: (barMetrics.descent - barMetrics.ascent + barMetrics.tightBoundingRect("0").height) / 2
+      // The kit centers the figures only on a horizontal, one-line label.
+      anchors.verticalCenterOffset: button.vertical || !button.centerFigures ? 0
+        : (barMetrics.descent - barMetrics.ascent + barMetrics.tightBoundingRect("0").height) / 2
+      rotation: button.textRotation
       scale: button.pressScale
       BarPart { text: root.barParts.lead }
       BarPart { text: root.barParts.glyph; color: button.activeColor }
