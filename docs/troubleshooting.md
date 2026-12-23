@@ -181,9 +181,9 @@ omarchy bar put io.github.il00k.omakeel
 
 Run `omarchy bar get io.github.il00k.omakeel alwaysShow` to see the value Omarchy has saved. It prints nothing and exits 1 while the setting is unset, which means off.
 
-## The colours or shapes did not change
+## The colours did not change
 
-The **Display** choices reach the board and the card through `latest.json`, so they need a scan to have run once. Run `omakeel-scan config` to see what is saved. A value in `~/.config/omakeel/config.json` that is misspelled, has the wrong type, or is too long counts as the default, so fix it with `omakeel-scan config --set palette=colorblind` rather than by hand. Shapes appear only with **Colorblind-safe** or **High contrast**. **Theme default** keeps the usual look.
+The **Display** choices reach the board and the card through `latest.json`, so they need a scan to have run once. Run `omakeel-scan config` to see what is saved. A value in `~/.config/omakeel/config.json` that is misspelled, has the wrong type, or is too long counts as the default, so fix it with `omakeel-scan config --set palette=colorblind` rather than by hand. The shapes show in every palette. **Theme default** draws them in your theme's own colours.
 
 ## Reset everything
 

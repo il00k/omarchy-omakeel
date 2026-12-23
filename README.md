@@ -47,8 +47,8 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. Turn it on or off from the bar card, or from **Checks** > **Display** > **Bar icon** on the board. |
-| **Colors** (`palette`) | Theme default | **Colorblind-safe** or **High contrast** recolour every status with blue, amber and vermilion-magenta, never red against green, and add a shape to each one. |
+| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield and a check mark (✓), with no count and no alert color. A click still opens the card. Turn it on or off from the bar card, or from **Checks** > **Display** > **Bar icon** on the board. |
+| **Colors** (`palette`) | Theme default | **Colorblind-safe** or **High contrast** recolour every status with blue, amber and vermilion-magenta, never red against green. Every status has its own shape in every palette. |
 | **Text size** (`text_size`) | Normal | **Large** makes the board's and the card's text a quarter bigger. |
 | **Borders** (`borders`) | Normal | **Strong** draws solid 2 px borders around tiles, cards, badges and notices. |
 
@@ -71,10 +71,10 @@ If the bar does not update after an edit, run `omarchy-shell shell reloadPlugins
 
 ## Accessibility
 
-On the board, open **Checks** and scroll to **Display**. Each choice applies to the board and the bar card at once, and the defaults keep the usual look.
+On the board, open **Checks** and scroll to **Display**. Each choice applies to the board and the bar card at once, and the defaults keep the usual colours.
 
 - **Colors**: **Colorblind-safe** uses blue for all clear, amber for warnings, and vermilion-magenta for urgent, with no green. **High contrast** uses brighter colours and pure black or white text. Both are measured against WCAG on dark and light Omarchy themes.
-- **Shapes**: with either palette, every status also has a shape. ▲ urgent, ◆ warning, ● quiet, ✓ all clear, ○ dismissed, ? not checked, … scanning. The bar shows it beside the count, for example `▲ 3`.
+- **Shapes**: every status has its own shape, in every palette, Theme default included. ▲ urgent, ◆ warning, ● quiet, ✓ all clear, ○ dismissed, ? not checked, … scanning. The bar shows it beside the count, for example `▲ 3`, so urgent and warnings-only never differ by colour alone.
 - **Text size** and **Borders**: **Large** text and **Strong** 2 px borders.
 - **Keyboard**: `Tab` reaches every button, link and chip on the board and draws a clear ring around it. `Enter` or `Space` presses it.
 - **Calm**: nothing flashes or pulses.

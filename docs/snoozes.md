@@ -35,7 +35,7 @@ omakeel-scan unsnooze exposure:tcp:9000
 
 Some warnings and quiet findings are expected and stay that way, such as a server you run on purpose. Acknowledging one again every 7 or 30 days teaches you to click without reading, so OmaKeel offers a dismissal instead.
 
-On the review board, with the finding selected, press **Dismiss as expected**. The caption above it says what it does: "Hides it until something about it changes. Press Restore finding on the Dismissed tab to bring it back." The board then says "Dismissed as expected.", the finding moves to the **Dismissed** tab, and its dot in the list becomes a hollow ring.
+On the review board, with the finding selected, press **Dismiss as expected**. The caption above it says what it does: "Hides it until something about it changes. Press Restore finding on the Dismissed tab to bring it back." The board then says "Dismissed as expected.", the finding moves to the **Dismissed** tab, and its row shows the hollow ○.
 
 A dismissal has no end date. It ends by itself, and the finding returns to its level, by the same rules as a snooze (see [When a snooze ends early](#when-a-snooze-ends-early)), and also when the finding becomes urgent.
 
