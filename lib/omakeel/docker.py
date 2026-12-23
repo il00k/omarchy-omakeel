@@ -48,11 +48,13 @@ HUB_TOOL_ID = "tool:docker-hub"
 
 # Real tabs, so the output does not depend on docker expanding a typed \t.
 PORTS_FORMAT = "{{.Names}}\t{{.Ports}}"
-CONTAINER_FORMAT = "\t".join((
-    "{{.Id}}", "{{.Name}}", "{{.Image}}", "{{.Config.Image}}", "{{.State.Running}}",
-    '{{index .Config.Labels "com.docker.compose.project"}}',
-    '{{index .Config.Labels "com.docker.compose.project.working_dir"}}',
-))
+# One JSON array per container, each value written by Docker's own json, so a
+# tab or newline inside a label can never split the line or forge another.
+CONTAINER_FORMAT = "[" + ",".join((
+    "{{json .Id}}", "{{json .Name}}", "{{json .Image}}", "{{json .Config.Image}}", "{{json .State.Running}}",
+    '{{json (index .Config.Labels "com.docker.compose.project")}}',
+    '{{json (index .Config.Labels "com.docker.compose.project.working_dir")}}',
+)) + "]"
 IMAGE_FORMAT = "\t".join(("{{.Id}}", "{{.Created}}", "{{.Size}}", "{{json .RepoTags}}", "{{json .RepoDigests}}"))
 
 # The only docker commands OmaKeel runs, each with the flags it may carry.
@@ -237,9 +239,11 @@ def _inspect(run, kind, fmt_parse, ids):
     if state not in ("ok", "partial"):
         return state, reason, None, False
     try:
-        return "ok", "", fmt_parse(out), state == "ok"
+        parsed = fmt_parse(out)
     except parse.ParseError:
         return "failed", "unreadable", None, False
+    # A container or image that was gone, or whose line could not be read, is left out: the listing proves nothing.
+    return "ok", "", parsed, state == "ok" and len(parsed) == len(ids)
 
 
 def gather(run, now):

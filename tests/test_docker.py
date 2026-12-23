@@ -67,13 +67,24 @@ class FakeDocker:
         })
 
     def _container_field(self, c, action):
-        label = re.fullmatch(r'index \.Config\.Labels "([^"]+)"', action)
+        """One template action, rendered as Docker does: raw text, or JSON for `json X`."""
+        encoded = action.startswith("json ")
+        inner = action[len("json "):].strip("() ") if encoded else action
+        label = re.fullmatch(r'index \.Config\.Labels "([^"]+)"', inner)
         if label:
-            return c["labels"].get(label.group(1), "<no value>")
-        fields = {".Id": c["id"], ".Name": "/" + c["name"], ".Image": c["image"], ".Config.Image": c["reference"],
-                  ".State.Running": "true" if c["running"] else "false"}
-        # Anything else (environment, command line, mounts, every label) is where secrets live.
-        return fields.get(action, " ".join(SECRETS) + json.dumps(c))
+            value = c["labels"].get(label.group(1))
+            if value is None:
+                return "null" if encoded else "<no value>"
+        else:
+            fields = {".Id": c["id"], ".Name": "/" + c["name"], ".Image": c["image"], ".Config.Image": c["reference"],
+                      ".State.Running": c["running"]}
+            if inner not in fields:
+                # Anything else (environment, command line, mounts, every label) is where secrets live.
+                return " ".join(SECRETS) + json.dumps(c)
+            value = fields[inner]
+        if encoded:
+            return json.dumps(value)
+        return ("true" if value else "false") if isinstance(value, bool) else str(value)
 
     def _image_field(self, image_key, action):
         image = self.images[image_key]
@@ -180,27 +191,40 @@ class ParserTests(unittest.TestCase):
     def line(self, *fields):
         return "\t".join(fields) + "\n"
 
+    def cline(self, *fields):
+        """A container line as docker.CONTAINER_FORMAT prints it: one JSON array, running as a JSON boolean."""
+        values = [{"true": True, "false": False}.get(f, f) if i == 4 else f for i, f in enumerate(fields)]
+        return json.dumps(values) + "\n"
+
     def test_a_container_line_keeps_only_docker_shaped_values(self):
-        text = self.line(container_id(1), "/web", image_id(1), "nginx:1.27", "true", "site", "/home/a/site")
-        text += self.line(container_id(2), "/db", image_id(2), "postgres", "false", "<no value>", "<no value>")
+        text = self.cline(container_id(1), "/web", image_id(1), "nginx:1.27", "true", "site", "/home/a/site")
+        text += self.cline(container_id(2), "/db", image_id(2), "postgres", "false", None, None)
         first, second = parse.parse_docker_containers(text)
         self.assertEqual(first, {"id": container_id(1), "name": "web", "imageId": image_id(1), "reference": "nginx:1.27",
                                  "running": True, "project": "site", "folder": "/home/a/site"})
         self.assertEqual((second["running"], second["project"], second["folder"]), (False, None, None))
 
     def test_an_odd_reference_or_project_is_dropped_and_an_odd_name_or_shape_is_refused(self):
-        odd = self.line(container_id(1), "/web", image_id(1), "nginx; rm -rf ~", "true", "My Project!", "relative/dir")
+        odd = self.cline(container_id(1), "/web", image_id(1), "nginx; rm -rf ~", "true", "My Project!", "relative/dir")
         container = parse.parse_docker_containers(odd)[0]
         self.assertEqual((container["reference"], container["project"], container["folder"]), (None, None, None))
         for bad in (
-            self.line(container_id(1), "/bad name", image_id(1), "nginx", "true", "", ""),
-            self.line(container_id(1), "/web", "not-an-id", "nginx", "true", "", ""),
-            self.line(container_id(1), "/web", image_id(1), "nginx", "maybe", "", ""),
-            self.line(container_id(1), "/web", image_id(1), "nginx"),
+            self.cline(container_id(1), "/bad name", image_id(1), "nginx", "true", "", ""),
+            self.cline(container_id(1), "/web", "not-an-id", "nginx", "true", "", ""),
+            self.cline(container_id(1), "/web", image_id(1), "nginx", "maybe", "", ""),
+            self.cline(container_id(1), "/web", image_id(1), "nginx"),
             "garbage\n",
         ):
             with self.assertRaises(parse.ParseError, msg=bad):
                 parse.parse_docker_containers(bad)
+
+    def test_one_unreadable_line_leaves_only_that_container_out(self):
+        good = self.cline(container_id(1), "/web", image_id(1), "nginx", "true", "a\tb", "/tmp/x\ny")
+        bad = self.cline(container_id(2), "/bad name", image_id(1), "nginx", "true", None, None)
+        found = parse.parse_docker_containers(bad + "not json\n" + good + "[1, 2]\n")
+        self.assertEqual([(c["name"], c["project"], c["folder"]) for c in found], [("web", None, None)])
+        images = parse.parse_docker_images("garbage\n" + self.line(image_id(1), "2024-01-03T04:05:06Z", "1", "[]", "[]"))
+        self.assertEqual(list(images), [image_id(1)])
 
     def test_a_compose_folder_with_shell_characters_is_dropped(self):
         # The folder is shown and copied for a terminal, so nothing a shell would act on may pass.
@@ -209,10 +233,10 @@ class ParserTests(unittest.TestCase):
                    "/tmp/a\x1bb", "/tmp/a#b"]
         for folder in hostile:
             with self.subTest(folder):
-                line = self.line(container_id(1), "/web", image_id(1), "nginx", "true", "site", folder)
+                line = self.cline(container_id(1), "/web", image_id(1), "nginx", "true", "site", folder)
                 self.assertIsNone(parse.parse_docker_containers(line)[0]["folder"])
         for folder in ("/home/alice/my site", "/srv/app-1/compose_v2", "/home/alice/Café"):
-            line = self.line(container_id(1), "/web", image_id(1), "nginx", "true", "site", folder)
+            line = self.cline(container_id(1), "/web", image_id(1), "nginx", "true", "site", folder)
             self.assertEqual(parse.parse_docker_containers(line)[0]["folder"], folder)
 
     def test_image_lines_give_the_build_time_size_and_docker_shaped_tags(self):
@@ -526,6 +550,30 @@ class FindingTests(DockerCase):
         first = finding["evidence"]["proof"].split("\n")[0]
         self.assertGreater(len(f"{name} {reference}"), model.MAX_PROOF_LINE_CHARS)
         self.assertIn(image_id(1)[7:19], first)
+
+    def test_tabs_and_newlines_in_compose_labels_never_hide_or_invent_containers(self):
+        # A label can come from an image's own config, so a hostile image controls these bytes.
+        old = self.docker.image(1, ["nginx:latest"], age_days=1200)
+        self.docker.container(1, "web", old, "nginx")
+        forged = "\t".join([container_id(77), "/evil", old, "evil:latest", "true", "", ""])
+        for n, (project, folder) in enumerate((("a\tb", "/tmp/ok"), ("site", "/tmp/ok\n" + forged),
+                                              ("x\ny", "/tmp/a\tb"))):
+            for running in (False, True):
+                self.docker.container(10 + 2 * n + running, f"odd{n}{'r' if running else 's'}", old, "nginx",
+                                      running=running, project=project, folder=folder)
+        found = self.docker_findings(self.scan())
+        self.assertNotIn(docker.TOOL_ID, found, "one odd container must not fail the whole check")
+        self.assertEqual(found["docker:image:web"]["level"], "warning")
+        self.assertFalse(any("evil" in key for key in found), list(found))
+        self.assertFalse(any("evil" in (f["fix"] or "") for f in found.values()))
+        running = {key for key in found if key.startswith(docker.IMAGE_PREFIX)}
+        self.assertEqual(running, {"docker:image:web", "docker:image:odd0r", "docker:image:odd1r", "docker:image:odd2r"})
+        for key in ("docker:image:odd0r", "docker:image:odd2r"):
+            self.assertIs(found[key]["params"]["compose"], False, "a project label with a tab or newline is dropped")
+        self.assertEqual(found["docker:image:odd1r"]["fix"], "docker compose -p site pull && docker compose -p site up -d",
+                         "a valid project keeps its command; only the folder with a newline in it is dropped")
+        for key in running - {"docker:image:web"}:
+            self.assertEqual(found[key]["evidence"]["paths"], [], "no folder with a tab or newline is ever shown")
 
     def test_a_tag_moved_to_an_image_with_no_usable_date_is_not_called_newer(self):
         running = self.docker.image(1, [], age_days=20)

@@ -170,42 +170,57 @@ def parse_docker_ids(text):
     return ids
 
 
-def _label(value):
-    """A label read with `index`, or "" when the container has none. Go prints "<no value>" for a missing key."""
-    return "" if value in ("", "<no value>") else value
+def _each_line(text, read):
+    """read(line) for every non-empty line, skipping a line it cannot read.
+
+    One odd line (one container or image) must never hide the rest. Only
+    output with no readable line at all raises ParseError.
+    """
+    lines = [line for line in _text(text).splitlines() if line.strip()]
+    out = []
+    for line in lines:
+        try:
+            out.append(read(line))
+        except ValueError:
+            continue
+    if lines and not out:
+        raise ParseError("no readable line")
+    return out
+
+
+def _container(line):
+    fields = load_json(line)
+    if not isinstance(fields, list) or len(fields) != 7:
+        raise ParseError("unexpected container line")
+    cid, name, image_id, reference, running, project, folder = fields
+    project, folder = project or "", folder or ""
+    if not all(isinstance(value, str) for value in (cid, name, image_id, reference, project, folder)):
+        raise ParseError("unexpected container field")
+    name = name[1:] if name.startswith("/") else name
+    if (not DOCKER_ID.fullmatch(cid) or not CONTAINER_NAME.fullmatch(name)
+            or not IMAGE_ID.fullmatch(image_id) or not isinstance(running, bool)):
+        raise ParseError("unexpected container field")
+    return {
+        "id": cid, "name": name, "imageId": image_id,
+        "reference": reference if IMAGE_REFERENCE.fullmatch(reference) else None,
+        "running": running,
+        "project": project if COMPOSE_PROJECT.fullmatch(project) else None,
+        "folder": folder if COMPOSE_FOLDER.fullmatch(folder) else None,
+    }
 
 
 def parse_docker_containers(text):
     """Containers from `docker container inspect` with docker.CONTAINER_FORMAT.
 
-    Seven tab-separated fields per line: id, /name, image id, the image
-    reference it was started from, running (true or false), and the Docker
-    Compose project and folder labels. An id, name or running flag in another
-    shape, or a line with another field count, raises ParseError. A reference
-    or project in another shape becomes None, so nothing unexpected ever
-    reaches a finding.
+    One JSON array per line: id, /name, image id, the image reference it was
+    started from, running (true or false), and the Docker Compose project and
+    folder labels (null when not set). Docker writes each value as JSON, so a
+    tab or newline inside a label can never split a line or add one. A line
+    with an id, name or running flag in another shape is skipped, and only
+    that container is left out. A reference, project or folder in another
+    shape becomes None, so nothing unexpected ever reaches a finding.
     """
-    containers = []
-    for line in _text(text).splitlines():
-        if not line.strip():
-            continue
-        fields = line.split("\t")
-        if len(fields) != 7:
-            raise ParseError("unexpected container line")
-        cid, name, image_id, reference, running, project, folder = fields
-        name = name[1:] if name.startswith("/") else name
-        project, folder = _label(project), _label(folder)
-        if (not DOCKER_ID.fullmatch(cid) or not CONTAINER_NAME.fullmatch(name)
-                or not IMAGE_ID.fullmatch(image_id) or running not in ("true", "false")):
-            raise ParseError("unexpected container field")
-        containers.append({
-            "id": cid, "name": name, "imageId": image_id,
-            "reference": reference if IMAGE_REFERENCE.fullmatch(reference) else None,
-            "running": running == "true",
-            "project": project if COMPOSE_PROJECT.fullmatch(project) else None,
-            "folder": folder if COMPOSE_FOLDER.fullmatch(folder) else None,
-        })
-    return containers
+    return _each_line(text, _container)
 
 
 def docker_time(value):
@@ -230,29 +245,29 @@ def parse_docker_images(text):
 
     created is seconds since the epoch, or None when Docker gives no usable
     date. tags and digests keep only entries in the shape of an image
-    reference; "<none>:<none>" and anything else are dropped.
+    reference; "<none>:<none>" and anything else are dropped. A line that
+    cannot be read is skipped, and only that image is left out.
     """
-    images = {}
-    for line in _text(text).splitlines():
-        if not line.strip():
-            continue
-        fields = line.split("\t")
-        if len(fields) != 5:
-            raise ParseError("unexpected image line")
-        image_id, created, size, tags, digests = fields
-        if not IMAGE_ID.fullmatch(image_id) or not size.isdigit():
-            raise ParseError("unexpected image field")
-        try:
-            tags, digests = load_json(tags), load_json(digests)
-        except json.JSONDecodeError:
-            raise ParseError("unexpected image tags") from None
-        images[image_id] = {
-            "created": docker_time(created),
-            "size": int(size),
-            "tags": _references(tags),
-            "digests": _references(digests),
-        }
-    return images
+    return dict(_each_line(text, _image))
+
+
+def _image(line):
+    fields = line.split("\t")
+    if len(fields) != 5:
+        raise ParseError("unexpected image line")
+    image_id, created, size, tags, digests = fields
+    if not IMAGE_ID.fullmatch(image_id) or not size.isdigit():
+        raise ParseError("unexpected image field")
+    try:
+        tags, digests = load_json(tags), load_json(digests)
+    except json.JSONDecodeError:
+        raise ParseError("unexpected image tags") from None
+    return image_id, {
+        "created": docker_time(created),
+        "size": int(size),
+        "tags": _references(tags),
+        "digests": _references(digests),
+    }
 
 
 def _references(value):
