@@ -851,9 +851,21 @@ ShellRoot {
         function() { p.ringsBefore = rings().length; mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
         function() { p.first = focusState(); p.ringsAfterTab = rings().length; mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
         function() { p.second = focusState(); grab("focus-ring", function() { harness.stage = nextStep }) },
-        function() { mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0) },
-        function() { p.expandedByEnter = board.item.expanded; mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0) },
-        function() { p.restoredByEnter = !board.item.expanded; clickOn(button("Checks")) },
+        // The pointer rests on the focused button while the keys press it: still a keyboard press.
+        function() { var b = content().Window.activeFocusItem; mouse.mouseMove(b, b.width / 2, b.height / 2, 0, Qt.NoButton, Qt.NoModifier) },
+        function() { p.hotAtEnter = content().Window.activeFocusItem.hot === true; mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0) },
+        function() {
+          p.expandedByEnter = board.item.expanded
+          p.afterHoveredEnter = { keyboard: board.item.keyboardFocus, ring: focusState().ring }
+          var b = content().Window.activeFocusItem
+          mouse.mouseMove(b, b.width / 2, b.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+        },
+        function() { p.hotAtSpace = content().Window.activeFocusItem.hot === true; mouse.keyClick(Qt.Key_Space, Qt.NoModifier, 0) },
+        function() {
+          p.restoredByEnter = !board.item.expanded
+          p.afterHoveredSpace = { keyboard: board.item.keyboardFocus, ring: focusState().ring }
+          clickOn(button("Checks"))
+        },
         function() { p.view = board.item.view; p.ringsAfterClick = rings().length; p.afterClick = board.item.keyboardFocus; board.item.toggleQuickStart() },
         function() {
           p.quickStart = board.item.quickStart

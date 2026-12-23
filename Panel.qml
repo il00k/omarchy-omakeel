@@ -744,8 +744,16 @@ Item {
     focusable: root.keyboardFocus
     fontSize: root.px(Style.font.body)
     foreground: root.buttonText
-    onClicked: if (keyButton.hot) root.pointerUsed()
 
+    MouseArea {
+      anchors.fill: parent
+      z: 20
+      acceptedButtons: Qt.AllButtons
+      onPressed: function(mouse) {
+        root.pointerUsed()
+        mouse.accepted = false
+      }
+    }
     FocusRing { target: keyButton }
   }
 
