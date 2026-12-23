@@ -46,8 +46,8 @@ import qs.Commons as Commons
 //   bar-icon-stale click Always show while the board's first read still runs
 //   bar-icon-queue click Always show, then Hide when clear while the first set runs
 //   docker-card    pick each Docker finding and print what its card and row
-//                  show, the Docker rows on the Checks tab, and Tab to
-//                  Dismiss as expected on an old image
+//                  show, the Docker rows on the Checks tab, the Deep Docker
+//                  security scan card, and Tab to Dismiss as expected on an old image
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -722,10 +722,29 @@ ShellRoot {
       settledPane(function() { return board.item.scrollPanes.other }),
       function() {
         p.checks = ["Docker containers and images", "Newer Docker images online"].map(function(label) { return textItem(label) !== null })
+        p.deep = deepCardState()
         grab("docker-card", function() { report(p) })
       },
     ])
     harness.stage = nextStep
+  }
+
+  // The Deep Docker security scan card on the Checks tab: each line's shape and
+  // words, the last-checked time and the what-it-covers note, as drawn.
+  function deepCardState() {
+    var card = find(content(), function(o) { return o.heading === "Deep Docker security scan" && o.visible })
+    if (!card) return null
+    var glyphs = findAll(card, function(o) { return o.status !== undefined && o.font !== undefined && o.text !== "" && o.visible })
+    return {
+      lines: glyphs.map(function(g) {
+        var words = find(g.parent, function(o) { return o !== g && typeof o.text === "string" && o.text !== "" && o.visible })
+        return { glyph: g.text, status: g.status, color: String(g.color), text: words ? words.text : "" }
+      }),
+      last: find(card, function(o) { return typeof o.text === "string" && o.text.indexOf("Images last checked") === 0 && o.visible }) !== null,
+      protectedHeading: find(card, function(o) { return o.text === "How do I know I'm protected?" && o.visible }) !== null,
+      covers: find(card, function(o) { return typeof o.text === "string" && o.text.indexOf("This scan covers") === 0 && o.visible }) !== null,
+      toggle: textItem("Deep Docker security scan") !== null
+    }
   }
 
   function startActions() {

@@ -1,0 +1,202 @@
+// The board's words, actions, shapes and Checks card for the opt-in Deep
+// Docker security scan. Run with: node --test tests/
+const { test } = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("fs")
+const path = require("path")
+const { loadModel, root } = require("./load-model")
+const { DEEP_SAMPLES, DEEP_VIEW } = require("./docker-deep-samples")
+
+const M = loadModel()
+const en = JSON.parse(fs.readFileSync(path.join(root, "i18n", "en.json"), "utf8"))
+const t = (key) => (Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key)
+const byId = (id) => DEEP_SAMPLES.find((f) => f.id === id)
+const sample = (kind) => DEEP_SAMPLES.find((f) => f.kind === kind)
+
+test("parseDocument keeps every deep scan kind the scanner writes", () => {
+  const doc = M.parseDocument(JSON.stringify({
+    schema: M.SCHEMA, scannedAt: 1, summary: { urgent: 1, warning: 4, quiet: 9, snoozed: 0, dismissed: 0 },
+    findings: DEEP_SAMPLES.concat([{ id: "x", level: "quiet", kind: "docker-made-up-deep" }]),
+  }))
+  assert.equal(doc.findings.length, DEEP_SAMPLES.length)
+  assert.deepEqual(new Set(DEEP_SAMPLES.map((f) => f.kind)), new Set(M.DEEP_KINDS))
+})
+
+test("every deep scan card has its own plain title, reason and fix, with every blank filled", () => {
+  for (const f of DEEP_SAMPLES) {
+    const words = M.describe(f, t)
+    const plan = M.fixPlan(f, t)
+    assert.notEqual(words.title, f.kind, f.id + " has a title")
+    assert.notEqual(words.why, en["board.why.fallback"], f.id + " has a reason")
+    assert.notEqual(plan.guidance, en["fix.none"], f.id + " has a fix")
+    for (const text of [words.title, words.why, plan.guidance, M.rowContext(f, t)]) {
+      assert.doesNotMatch(text, /%\d|undefined|NaN/, f.id + ": " + text)
+    }
+  }
+})
+
+test("every catalog key the deep scan can ask for exists, so no card ever falls back to a kind name", () => {
+  const keys = Object.keys(en).filter((k) => k.indexOf("deep.") === 0)
+  for (const kind of M.DEEP_KINDS) {
+    const base = M.kindKeyBase(kind)
+    assert.ok(keys.includes(base + ".title"), kind)
+    assert.ok(keys.includes(base + ".why"), kind)
+    assert.ok(keys.includes(base + ".fix"), kind)
+  }
+})
+
+test("an image's security holes name the image and the counts, and say plainly what a CVE is", () => {
+  const words = M.describe(sample("docker-image-vulns"), t)
+  assert.equal(words.title, "shop:latest has known security holes: 1 critical, 3 high")
+  assert.match(words.why, /published security holes \(CVEs\) in software inside the image shop:latest: 5 in all/)
+  assert.match(words.why, /a fixed version already exists for 2 of them/)
+  assert.equal(M.rowContext(sample("docker-image-vulns"), t), "shop:latest · with a fix: 2")
+})
+
+test("known-exploited, unfixed, built here and no command each get their own reason or fix", () => {
+  assert.match(M.describe(byId("docker:vuln:api200000000"), t).why, /attackers are using right now \(the KEV list\)/)
+  const unfixed = byId("docker:vuln:old100000000")
+  assert.match(M.describe(unfixed, t).why, /none of them has a fixed version yet/)
+  assert.match(M.fixPlan(unfixed, t).guidance, /Nothing to download yet/)
+  const local = M.fixPlan(byId("docker:vuln:minedev00000"), t)
+  assert.equal(local.command, "")
+  assert.match(local.guidance, /built on this computer, so downloading cannot fix it/)
+  const hidden = M.fixPlan(byId("docker:vuln:hidden100000"), t)
+  assert.equal(hidden.command, "")
+  assert.match(hidden.guidance, /no command to copy/)
+  assert.doesNotMatch(hidden.guidance, /command shown/)
+  const plain = M.fixPlan(sample("docker-image-vulns"), t)
+  assert.equal(plain.command, "docker pull shop:latest")
+  assert.match(plain.guidance, /command shown/)
+  assert.match(plain.guidance, /never runs/)
+})
+
+test("every image card built here says how to build it again, never to download", () => {
+  for (const f of DEEP_SAMPLES.filter((x) => x.params.local === true)) {
+    assert.match(M.fixPlan(f, t).guidance, /built on this computer/, f.id)
+    assert.doesNotMatch(M.fixPlan(f, t).guidance, /download the newest/i, f.id)
+  }
+})
+
+test("the risky settings name the container and say what power it has, with no command to copy", () => {
+  const privileged = M.describe(sample("docker-privileged"), t)
+  assert.equal(privileged.title, "web has full control of your computer (privileged)")
+  assert.equal(M.describe(sample("docker-socket"), t).title, "portainer can control Docker, and through it your whole computer")
+  assert.equal(M.describe(sample("docker-host-network"), t).title, "homeassistant shares your computer's network directly (host networking)")
+  for (const kind of ["docker-privileged", "docker-socket", "docker-host-network"]) {
+    const plan = M.fixPlan(sample(kind), t)
+    assert.equal(plan.command, "", kind)
+    assert.match(plan.guidance, /never changes your containers/, kind)
+    assert.equal(M.rowContext(sample(kind), t), "runs shop:latest", kind)
+  }
+})
+
+test("a key found in an image is named by its file and never asked to be pasted anywhere", () => {
+  const words = M.describe(sample("docker-image-secret"), t)
+  assert.match(words.why, /never the key itself/)
+  assert.match(M.fixPlan(sample("docker-image-secret"), t).guidance, /Dismiss as expected/)
+})
+
+test("Trivy missing shows the install command as text and says the risky-settings check still ran", () => {
+  const f = sample("tool-trivy-missing")
+  assert.equal(M.describe(f, t).title, "Trivy is not installed, so images were not checked")
+  assert.match(M.describe(f, t).why, /still ran/)
+  const plan = M.fixPlan(f, t)
+  assert.equal(plan.command, "sudo pacman -Syu --needed trivy")
+  assert.match(plan.guidance, /never runs sudo/)
+})
+
+test("a could-not-scan row and a waiting row are never called all clear and can never be dismissed", () => {
+  for (const kind of ["tool-docker-scan-failed", "tool-docker-scan-pending"]) {
+    assert.match(M.describe(sample(kind), t).why, /not an all clear/, kind)
+  }
+  assert.equal(M.describe(sample("tool-docker-scan-failed"), t).title, "Could not check the image big:1")
+  assert.equal(M.describe(sample("tool-docker-scan-pending"), t).title, "Images waiting for the next scan: 3")
+  assert.equal(M.describe(sample("tool-trivy-db-stale"), t).title, "Using older vulnerability data")
+  for (const f of DEEP_SAMPLES.filter((x) => x.kind.indexOf("tool-") === 0)) {
+    const actions = M.findingActions(f)
+    assert.equal(actions.dismiss, false, f.id)
+    assert.equal(actions.blocked, "dismiss.block.coverage", f.id)
+  }
+})
+
+test("a warning may be dismissed as expected and a known-exploited running image may not", () => {
+  assert.equal(M.findingActions(sample("docker-privileged")).dismiss, true)
+  assert.equal(M.findingActions(byId("docker:vuln:api200000000")).dismiss, false)
+})
+
+test("an image's CVEs open NVD, never the Arch tracker, and list the package, fix and severity", () => {
+  const links = M.cveLinks(sample("docker-image-vulns"), t)
+  assert.deepEqual(links.map((l) => l.id), ["CVE-2026-1111", "CVE-2026-2222"])
+  for (const link of links) {
+    assert.equal(link.arch, link.nvd)
+    assert.match(link.nvd, /^https:\/\/nvd\.nist\.gov\//)
+  }
+  assert.equal(links[0].advisory, "openssl 3.5.1-1")
+  assert.equal(links[0].fixed, "3.5.1-2")
+  assert.equal(links[0].status, "Critical")
+  assert.equal(M.cveLinks(byId("docker:vuln:api200000000"), t)[0].kev, true)
+  // A host package keeps both trackers.
+  const host = M.cveLinks({ kind: "cve-package", cves: ["CVE-2026-1111"] }, t)[0]
+  assert.notEqual(host.arch, host.nvd)
+})
+
+test("each row shows its level's shape in every palette", () => {
+  for (const f of DEEP_SAMPLES) {
+    const status = M.rowStatus(f)
+    assert.ok(M.STATUS[status].glyph, f.id)
+    for (const palette of ["colorblind", "contrast"]) {
+      for (const light of [true, false]) assert.ok(M.statusPalette(palette, light)[status], palette + " " + status)
+    }
+  }
+  const preview = M.barPreview(DEEP_SAMPLES)
+  assert.ok(preview.highlights.some((f) => f.id === "docker:vuln:api200000000"), "known-exploited reaches the bar")
+  assert.ok(!preview.highlights.some((f) => f.level === "quiet"))
+})
+
+test("the switch is off by default and its hint says what it costs", () => {
+  const row = M.switchRows({}, t).find((r) => r.key === "docker_deep")
+  assert.deepEqual([row.on, row.defaultOn, row.label], [false, false, "Deep Docker security scan"])
+  assert.match(row.hint, /50 to 80 MB/)
+  assert.match(row.hint, /spinning hard drive/)
+  assert.match(row.hint, /at most once a day/)
+  assert.match(row.hint, /never downloads, starts, stops or changes an image or a container/)
+  assert.equal(M.switchRows({ docker_deep: true }, t).find((r) => r.key === "docker_deep").on, true)
+})
+
+test("the Checks card says off, scanning, or what was found, each line with a shape and words", () => {
+  const card = (config, view, busy) => M.deepScanView({ config, dockerDeep: view }, busy, t)
+  const off = card({}, DEEP_VIEW, false)
+  assert.deepEqual(off.lines.map((l) => l.status), ["quiet"])
+  assert.match(off.lines[0].text, /^Off\./)
+  assert.equal(off.lastRead, 0)
+  assert.deepEqual(card({ docker_deep: true }, DEEP_VIEW, true).lines, [{ status: "scanning", text: en["deep.card.scanning"] }])
+  const on = card({ docker_deep: true }, DEEP_VIEW, false)
+  assert.deepEqual(on.lines.map((l) => l.status), ["warning", "warning", "warning", "unknown", "unknown"])
+  assert.equal(on.lines[0].text, "Running containers with settings that give them power over your computer: 2 of 3.")
+  assert.equal(on.lines[1].text, "Images with known security holes: 2 of the 3 checked.")
+  assert.equal(on.lastRead, DEEP_VIEW.lastRead)
+  assert.match(on.covers, /does not cover what programs inside a running container are doing right now/)
+  assert.match(on.covers, /software outside Docker/)
+  for (const line of on.lines) assert.ok(M.statusGlyph(line.status), line.status)
+  const clean = card({ docker_deep: true }, { ...DEEP_VIEW, risky: 0, withVulns: 0, withSecrets: 0, pending: 0, failed: 0 }, false)
+  assert.deepEqual(clean.lines.map((l) => l.status), ["ok", "ok"])
+  const missing = card({ docker_deep: true }, { ...DEEP_VIEW, trivy: "missing" }, false)
+  assert.match(missing.lines[1].text, /Trivy is not installed/)
+  assert.match(card({ docker_deep: true }, { ...DEEP_VIEW, db: "stale" }, false).lines.map((l) => l.text).join(" "), /Using older vulnerability data/)
+  const noJava = card({ docker_deep: true }, { ...DEEP_VIEW, java: false }, false).lines.find((l) => /Java/.test(l.text))
+  assert.deepEqual([noJava.status, /\.jar files\) were skipped/.test(noJava.text)], ["quiet", true])
+  assert.ok(!on.lines.some((l) => /Java/.test(l.text)), "with Java data there is no Java line")
+  assert.match(card({ docker_deep: true, docker: false }, DEEP_VIEW, false).lines[0].text, /Turn on Docker containers and images/)
+  assert.match(card({ docker_deep: true }, { state: "no-docker" }, false).lines[0].text, /Docker is not installed/)
+  assert.match(card({ docker_deep: true }, undefined, false).lines[0].text, /Not scanned yet/)
+})
+
+test("a corrupt summary never prints NaN, a negative or a raw value", () => {
+  const view = { state: "ok", risky: -3, containers: "lots", withVulns: NaN, read: 1.5, images: {}, lastRead: -1, trivy: "ok" }
+  const card = M.deepScanView({ config: { docker_deep: true }, dockerDeep: view }, false, t)
+  for (const line of card.lines) assert.doesNotMatch(line.text, /NaN|-\d|lots|undefined|object/, line.text)
+  assert.equal(card.lastRead, 0)
+  assert.doesNotThrow(() => M.deepScanView(null, false, t))
+  assert.doesNotThrow(() => M.deepScanView({ config: { docker_deep: true }, dockerDeep: [1] }, false, t))
+})

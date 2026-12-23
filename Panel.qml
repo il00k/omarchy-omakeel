@@ -95,6 +95,8 @@ Item {
   readonly property var switches: Model.switchRows(root.config, strings.t)
   readonly property var displayRows: Model.displayRows(root.look, root.barAlwaysShow, strings.t)
   readonly property var prereqs: Model.prereqRows(doc, strings.t)
+  // The Deep Docker security scan card on the Checks tab: its state, line by line, while a scan runs too.
+  readonly property var deepScan: Model.deepScanView(doc, root.busy, strings.t)
   readonly property string sendStatus: {
     if (root.sendState === "reading") return strings.t("send.reading")
     if (root.sendState === "cancelled") return strings.t("send.cancelled")
@@ -1938,6 +1940,8 @@ Item {
                         width: parent.width
                         spacing: Style.space(12)
                         LinkLabel {
+                          // A CVE inside a Docker image is not an Arch package's: both links would open NVD.
+                          visible: cveRow.modelData.arch !== cveRow.modelData.nvd
                           text: strings.t("detail.arch")
                           onActivated: root.openCve(cveRow.modelData.arch)
                         }
@@ -2313,6 +2317,49 @@ Item {
                   }
                 }
               }
+
+              // ---- Deep Docker security scan: what it found, when images were
+              // last read, and what it does and does not cover. Each line leads
+              // with its state's shape, so it never reads by color alone. The
+              // switch itself is in the list above, a button like the others.
+              Card {
+                visible: root.view === "checks"
+                heading: strings.t("deep.card.title")
+
+                Repeater {
+                  model: root.view === "checks" ? root.deepScan.lines : []
+                  delegate: Row {
+                    id: deepLine
+                    required property var modelData
+                    width: parent.width
+                    spacing: Style.space(8)
+
+                    StatusGlyph {
+                      id: deepGlyph
+                      status: deepLine.modelData.status
+                    }
+                    Label {
+                      width: parent.width - deepGlyph.width - deepLine.spacing
+                      text: deepLine.modelData.text
+                    }
+                  }
+                }
+                Caption {
+                  width: parent.width
+                  visible: root.deepScan.lastRead > 0
+                  text: strings.t("deep.card.last").arg(root.scannedText(root.deepScan.lastRead))
+                }
+                Label {
+                  width: parent.width
+                  text: strings.t("deep.card.covers.heading")
+                  font.bold: true
+                }
+                Caption {
+                  width: parent.width
+                  text: root.deepScan.covers
+                }
+              }
+              // ---- end of the deep Docker scan card
 
               // How the board and the bar card are drawn, for colorblind and
               // low-vision use. Each choice is a button that says what it is,
