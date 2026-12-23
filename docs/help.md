@@ -8,12 +8,12 @@ OmaKeel never changes anything on its own. It looks, tells you what it found, an
 
 1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with ▲ and a number, such as `▲ 3`, means something is urgent, and the number counts urgent and warning findings together. A shield with ◆ and a number, such as `◆ 2`, means warnings and nothing urgent. A shield with ✓ means all is clear, and shows only while **Always show icon in bar** is on. A shield with **?** means OmaKeel cannot say the machine is clear, for example because a check could not run, the last scan could not be read, or the first scan failed. A shield with **…** means the first scan is running.
 2. **Open the board.** Click the shield to open the peek card, then press **Open board**.
-3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** numbers at the top only count the findings. They are not buttons. The **System posture** strip shows the running kernel, whether a reboot is needed, and whether the firewall (ufw) is on. Below the title, a line such as "Since the last scan: 1 new, 0 resolved." tells you what changed. On a short board these are hidden to leave room for the list.
+3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** numbers at the top only count the findings. They are not buttons. The **System posture** strip shows the running kernel, whether a reboot is needed, whether the firewall (ufw) is on, and **Machine scan**: how many developer tools and which kernel the machine scan checked. Below the title, a line such as "Since the last scan: 1 new, 0 resolved." tells you what changed. On a short board these are hidden to leave room for the list.
 4. **Narrow the list.** Press a filter button above the search box, such as **Urgent (3)** or **Warning (1)**, to see only those findings. The filters always show the counts, also on a short board. You can also type in the search box, for example a package name, a port number, or `drift`.
 5. **Pick a finding.** Click it, or press `j` and `k`. Its detail on the right has these cards:
    - **Overview** says what was found and why it matters.
    - **Proof & location** shows what OmaKeel saw and where, such as a file and line. A key or password is always shown as `[redacted]`.
-   - **CVEs** (package findings only) lists each known flaw, with links to the Arch Security Tracker and NVD.
+   - **CVEs** lists each known flaw. A package's flaws link to the Arch Security Tracker and NVD; a developer tool's or the kernel's link to NVD.
    - **Recommended fix** says what to do.
 6. **Choose how to fix it.** OmaKeel never runs a fix for you:
    - **Copy fix** copies a command. It shows only when the fix has a command. Paste it into a terminal, read it, and run it yourself. Some findings have no command. For drift you reviewed and trust, press **Pin this change** instead. See [Pin a change you trust](#pin-a-change-you-trust).
@@ -99,7 +99,7 @@ Removing a container keeps your images, and keeps any data you stored in a Docke
 
 ### Developer tools (Node.js, Python, Go and more)
 
-These findings come from the **Developer tools** check. A developer tool is a program such as Node.js, Python or Go that runs code you or your projects write. Tools you installed with pacman are checked by the Arch advisory check, like every other package. This check covers the ones pacman does not know about: tools installed by mise, nvm, asdf or pyenv, or by hand.
+These findings come from the **Developer tools** check. A developer tool is a program such as Node.js, Python or Go that runs code you or your projects write. Tools you installed with pacman are checked by the Arch advisory check, like every other package. This check covers the ones pacman does not know about: tools installed by mise, nvm, asdf or pyenv, or by hand. Node.js, pnpm and Go are checked against public security lists; Python, Bun, Deno and Ruby installed outside pacman are listed on the **Machine scan** card but not checked yet.
 
 - **"Node.js 26.13.1 has a known security flaw"** (`runtime:node:26.13.1`): a Critical or High flaw is known in that exact version. The card says where it is installed (for example "Installed by mise at ~/.local/share/mise/installs/node/26.13.1"), which flaws (with links to NVD), and the first release that fixes them.
   - **Your default version** (Urgent): the version you get when you type `node` outside a project. Run the command shown, such as `mise use -g node@26.15.1`, to install the fixed release and make it your default. OmaKeel never runs it.
@@ -112,7 +112,7 @@ These findings come from the **Developer tools** check. A developer tool is a pr
 
 ### Kernel security fixes
 
-These findings come from the **Kernel security fixes** check. The kernel is the core of Linux. OmaKeel asks a public list (OSV) which known flaws affect the exact kernel you are running, so you hear about serious ones before the Arch tracker lists them.
+These findings come from the **Kernel security fixes** check. The kernel is the core of Linux. OmaKeel asks a public list (OSV) which known flaws affect the exact kernel you are running, so you hear about serious ones before the Arch tracker lists them. OSV is slow to answer for a kernel, so the first scan of a day can take up to about a minute longer; the answer is saved for 24 hours, so later scans that day are quick.
 
 - **"Your Linux kernel (7.3.10) has a known security flaw: CVE-…"** (`kernel-cve:<CVE id>`). The card says whether this computer is exposed right now, in words and with a shape:
   - **■ Active exposure** (Urgent): the part of Linux the flaw is in is loaded right now. Run `omarchy update`, then restart the computer, as soon as Arch ships a kernel with the fix (the card names the version).
@@ -327,7 +327,7 @@ Press **?** in the board header for a short tour inside the board. Its first lin
 | **Expand** / **Restore** | Fills the screen with a margin, or goes back to the default size |
 | **Close** | Closes the board |
 | **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** tiles | Show the counts. They are not buttons |
-| **System posture** | Shows the running kernel, whether a reboot is needed, and the firewall state |
+| **System posture** | Shows the running kernel, whether a reboot is needed, the firewall state, and what the machine scan checked (**Machine scan**) |
 | **Rescan** | Runs every check that is switched on. It reads "Scanning this machine" while the board is busy |
 | **Host CVEs**, **Kernel and reboot**, **Firewall and ports** | Switch that check on or off, then rescan. They are the same switches as on the **Checks** tab, not filters |
 
