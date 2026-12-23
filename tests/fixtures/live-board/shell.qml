@@ -33,6 +33,8 @@ import qs.Commons as Commons
 //   focus          Tab to a button and look at its ring, click with the
 //                  pointer, then Tab under the open Quick Start
 //   bar-icon       click Bar icon > Always show, then Hide when clear
+//   hover          rest the pointer on ?, Expand, and the Quick Start's Open full
+//                  Help, past the tooltip delay, then move it away
 //   bar-icon-fail  click Always show with an omarchy-bar that fails
 //   bar-icon-stale click Always show while the board's first read still runs
 //   bar-icon-queue click Always show, then Hide when clear while the first set runs
@@ -129,6 +131,7 @@ ShellRoot {
     if (harness.scenario.indexOf("quick-start") === 0) { openQuickStart(); return }
     if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
     if (harness.scenario === "actions") { startActions(); return }
+    if (harness.scenario === "hover") { startHover(); return }
     if (harness.scenario.indexOf("display") === 0 || harness.scenario === "focus" || harness.scenario.indexOf("bar-icon") === 0) { startDisplay(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
@@ -823,6 +826,56 @@ ShellRoot {
         || ["?", "Expand", "Restore", "Close"].indexOf(item.text) >= 0
         || find(item, function(c) { return c.startWidth !== undefined }) !== null)
     }
+  }
+
+  // The button's own tooltip, a Popup among its resources.
+  function tooltipOf(b) {
+    for (var i = 0; i < b.data.length; i++) {
+      var o = b.data[i]
+      if (o && o.delay !== undefined && o.text === b.tooltipText) return o
+    }
+    return null
+  }
+
+  // Rests the pointer on a button, past its tooltip's 400 ms delay, and records
+  // what the pointer shows there, then moves it to an empty corner of the card.
+  function hoverSteps(name, out) {
+    var b = null
+    var rest = ""
+    var until = 0
+    return [
+      function() {
+        b = button(name)
+        rest = String(b.color)
+        mouse.mouseMove(b, b.width / 2, b.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+        until = Date.now() + 900
+      },
+      waitUntil(function() { return Date.now() > until }),
+      function() {
+        var tip = tooltipOf(b)
+        out[name] = { tooltipText: b.tooltipText, hot: b.hot === true, restColor: rest, hoverColor: String(b.color),
+          tooltip: tip !== null && tip.visible === true && tip.opened === true, keyboard: board.item.keyboardFocus === true }
+        mouse.mouseMove(content(), 2, content().height - 2, 0, Qt.NoButton, Qt.NoModifier)
+        until = Date.now() + 300
+      },
+      waitUntil(function() { return Date.now() > until }),
+      function() {
+        var tip = tooltipOf(b)
+        out[name].left = { hot: b.hot === true, color: String(b.color), tooltip: tip !== null && tip.visible === true }
+      },
+    ]
+  }
+
+  function startHover() {
+    var p = harness.panes
+    var help = "Open full Help"
+    harness.steps = [].concat(
+      hoverSteps("?", p),
+      hoverSteps("Expand", p),
+      [function() { board.item.toggleQuickStart() }, waitUntil(function() { var b = button(help); return b !== null && b.height > 0 })],
+      hoverSteps(help, p),
+      [function() { report(p) }])
+    harness.stage = nextStep
   }
 
   function startDisplay() {

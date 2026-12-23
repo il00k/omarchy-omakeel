@@ -497,6 +497,22 @@ test("Bar icon > Always show runs omarchy-bar set with the exact argv, and Hide 
   })
 })
 
+test("the pointer on a board button shows its hover fill and its tooltip, and both go when it leaves", { skip }, () => {
+  withBoard(lastScan(), ({ play }) => {
+    const p = play("hover")
+    for (const name of ["?", "Expand", "Open full Help"]) {
+      const b = p[name]
+      assert.ok(b, `${name} was hovered: ${JSON.stringify(p)}`)
+      assert.notEqual(b.tooltipText, "", `${name} has a tooltip`)
+      assert.equal(b.hot, true, `${name} sees the pointer`)
+      assert.notEqual(b.hoverColor, b.restColor, `${name} shows its hover fill`)
+      assert.equal(b.tooltip, true, `${name} shows its tooltip`)
+      assert.equal(b.keyboard, false, "hovering never puts the board in keyboard mode")
+      assert.deepEqual(b.left, { hot: false, color: b.restColor, tooltip: false }, `${name} drops the hover and the tooltip once the pointer leaves`)
+    }
+  })
+})
+
 test("a read of the bar icon that a change overtook does not undo the change", { skip }, () => {
   withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
     // The board's first read answers "off" two seconds late, after Always show was pressed and saved.

@@ -761,7 +761,8 @@ Item {
   // keyboard mode: the button's hover says where the pointer rests, not what
   // pressed it, so Enter with the pointer over the button keeps the ring. The
   // press is seen above the button's own mouse area and passed on to it
-  // unaccepted, so the button's click is untouched.
+  // unaccepted, so the button's click is untouched. It takes no hover and sets
+  // no cursor, so the button's hover fill, tooltip and cursor stay its own.
   component KeyButton: Button {
     id: keyButton
     focusable: root.keyboardFocus
