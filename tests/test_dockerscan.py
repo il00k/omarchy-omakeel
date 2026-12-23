@@ -368,7 +368,7 @@ class RedactionTests(DeepCase):
                                                 "category": "AWS", "severity": "Critical"})
         self.assertEqual(parsed["secrets"][1]["path"], "")
         self.assertEqual({key for v in parsed["vulns"] for key in v}, {"id", "pkg", "installed", "fixed", "severity"})
-        self.assertEqual(set(parsed), {"vulns", "vulnCount", "secrets", "secretCount", "misconfigs"})
+        self.assertEqual(set(parsed), {"vulns", "vulnCount", "cves", "secrets", "secretCount", "misconfigs"})
 
     def test_an_error_from_trivy_never_carries_its_output_into_the_document(self):
         image = self.shop()
@@ -397,6 +397,7 @@ class FailureTests(DeepCase):
             "error": OSError("boom"),
             "unreadable": "this is not json",
             "busy": (1, "", "FATAL unable to initialize fanal cache: cache may be in use by another process: timeout"),
+            "space": (1, "", "FATAL failed to copy: write /tmp/trivy-1/cached-file-2: disk quota exceeded"),
             "too-much-output": "x" * (dockerscan.MAX_TRIVY_OUTPUT + 1),
         }
         nested = "[" * 100000 + "]" * 100000
@@ -427,6 +428,38 @@ class FailureTests(DeepCase):
         self.assertNotIn(vuln_id, doc["drift"]["newIds"])
         self.assertIn(vuln_id, self.stored_snoozes())
         self.assertEqual(doc["dockerDeep"]["failed"], 1)
+
+    def test_an_image_that_failed_is_not_read_again_the_same_day_so_the_others_get_the_time(self):
+        image = self.shop()
+        self.trivy.reports[image] = (1, "", "FATAL write /tmp/x: disk quota exceeded")
+        self.turn_on()
+        self.scan()
+        self.trivy.calls.clear()
+        doc = self.scan(now=NOW + 60)
+        self.assertEqual(self.trivy.calls, [])
+        self.assertEqual(self.deep(doc)[f"tool:docker-scan:{short(image)}"]["params"]["reason"], "space")
+        self.trivy.reports[image] = report(image)
+        doc = self.scan(now=NOW + DAY)
+        self.assertIn(f"docker:vuln:{short(image)}", self.deep(doc))
+
+    def test_a_busy_trivy_is_tried_again_on_the_next_scan(self):
+        image = self.shop()
+        self.trivy.reports[image] = (1, "", "cache may be in use by another process")
+        self.turn_on()
+        self.scan()
+        self.trivy.reports[image] = report(image)
+        self.assertIn(f"docker:vuln:{short(image)}", self.deep(self.scan(now=NOW + 60)))
+
+    def test_an_image_cut_short_by_the_scan_s_time_waits_and_is_not_called_failed(self):
+        first, second = self.shop(1), self.shop(2)
+        self.clock.step = dockerscan.BUDGET_SECONDS - dockerscan.MIN_IMAGE_SECONDS - 10
+        self.trivy.reports[first] = subprocess.TimeoutExpired(["trivy"], 40)
+        self.turn_on()
+        doc = self.scan()
+        found = self.deep(doc)
+        self.assertNotIn(f"tool:docker-scan:{short(first)}", found)
+        self.assertEqual(doc["dockerDeep"]["pending"], 1)
+        self.assertIn(f"docker:vuln:{short(second)}", found)
 
     def test_images_that_do_not_fit_the_time_budget_wait_for_the_next_scan(self):
         self.clock.step = 200
@@ -488,7 +521,7 @@ class CacheTests(DeepCase):
         second = self.deep(self.scan(now=NOW + 3600))
         self.assertEqual(self.trivy.calls, [])
         self.assertEqual(first.keys(), second.keys())
-        self.assertEqual(self.machine.document()["dockerDeep"]["db"], "cached")
+        self.assertEqual(self.machine.document()["dockerDeep"]["db"], "fresh")
 
     def test_the_cache_is_private_versioned_and_keyed_by_image_id(self):
         image = self.shop()
@@ -770,8 +803,89 @@ class ViewTests(DeepCase):
         self.assertEqual(view, {
             "state": "ok", "scannedAt": NOW, "trivy": "ok", "db": "fresh", "dbUpdatedAt": NOW - 7200,
             "images": 2, "read": 2, "pending": 0, "failed": 0, "lastRead": NOW, "withVulns": 2, "withSecrets": 2,
-            "kev": 0, "containers": 1, "risky": 1, "host": "ok", "java": False,
+            "kev": 0, "containers": 1, "risky": 1, "hostNetwork": 0, "host": "ok", "java": False, "over": 0,
+            "kevStatus": "unavailable",
         })
+
+
+# ---- review findings (Cursor Bugbot on #41)
+
+
+class ReviewTests(DeepCase):
+    def test_images_past_the_cap_are_counted_as_not_checked_and_prove_nothing(self):
+        images = [self.shop(n, running=False) for n in (1, 2, 3)]
+        self.turn_on()
+        with mock.patch.object(dockerscan, "MAX_IMAGES", 2):
+            doc = self.scan()
+        self.assertEqual((doc["dockerDeep"]["images"], doc["dockerDeep"]["over"]), (2, 1))
+        self.assertEqual(len(self.trivy.scans()), 2)
+        self.assertTrue(any(f"docker:vuln:{short(i)}" in self.deep(doc) for i in images))
+
+    def test_a_scan_served_from_the_cache_still_says_the_data_is_older(self):
+        self.trivy.downloaded_at = NOW - 3 * DAY
+        self.trivy.download = (1, "", "offline")
+        self.shop()
+        self.turn_on()
+        self.scan()
+        self.trivy.calls.clear()
+        doc = self.scan(now=NOW + 60)
+        self.assertEqual(self.trivy.calls, [])
+        self.assertEqual(doc["dockerDeep"]["db"], "stale")
+        self.assertEqual(self.deep(doc)[dockerscan.DB_ID]["kind"], "tool-trivy-db-stale")
+
+    def test_a_known_exploited_cve_past_the_detail_cap_is_still_urgent_and_listed(self):
+        self.write_kev("CVE-2026-3333")
+        image = self.shop()
+        self.turn_on()
+        with mock.patch.object(dockerscan, "MAX_VULNS", 1):
+            vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["level"], vulns["kev"]), ("urgent", ["CVE-2026-3333"]))
+        self.assertIn("CVE-2026-3333", [d["id"] for d in vulns["cveDetails"]])
+        self.assertIn("CVE-2026-3333", vulns["cves"])
+
+    def test_the_pull_names_the_tag_the_running_container_uses(self):
+        image = self.docker.image(1, ["shop:old", "shop:2"])
+        self.trivy.reports[image] = report(image)
+        self.docker.container(1, "web", image, "shop:2")
+        self.turn_on()
+        vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["fix"], vulns["params"]["image"]), ("docker pull shop:2", "shop:2"))
+
+    def test_a_container_pinned_to_one_copy_gets_no_pull(self):
+        image = self.docker.image(1, ["shop:latest"])
+        self.trivy.reports[image] = report(image)
+        self.docker.container(1, "web", image, "shop@" + image)
+        self.turn_on()
+        vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["fix"], vulns["params"]["pinned"]), (None, True))
+
+    def test_host_networking_is_not_counted_as_power_over_the_computer(self):
+        self.shop(network="host")
+        self.turn_on()
+        view = self.scan()["dockerDeep"]
+        self.assertEqual((view["risky"], view["hostNetwork"]), (0, 1))
+
+    def test_a_cache_too_big_to_read_back_drops_its_oldest_reports(self):
+        cache = {"dbAttemptAt": None, "java": False, "db": "fresh", "dbUpdatedAt": None, "images": {
+            image_id(n): {"scannedAt": NOW - n, "report": {"vulns": [], "vulnCount": 0, "cves": ["CVE-2026-1111"] * 50,
+                                                          "secrets": [], "secretCount": 0, "misconfigs": []}}
+            for n in range(1, 6)}}
+        path = self.cache_path()
+        with mock.patch.object(dockerscan.state, "MAX_LATEST_BYTES", 2500):
+            dockerscan._write_cache(path, cache)
+            self.assertLessEqual(os.path.getsize(path), 2500)
+            kept = dockerscan._read_cache(path, NOW)["images"]
+        self.assertTrue(kept)
+        self.assertIn(image_id(1), kept)
+        self.assertNotIn(image_id(5), kept)
+
+    def test_without_the_exploited_list_the_board_says_so(self):
+        self.shop()
+        self.turn_on()
+        self.machine.invoke("config", "--set", "host_cves=off")
+        self.assertEqual(self.scan()["dockerDeep"]["kevStatus"], "unavailable")
+        self.write_kev("CVE-2026-1111")
+        self.assertEqual(self.scan(now=NOW + 60)["dockerDeep"]["kevStatus"], "fresh")
 
 
 # ---- the commands themselves

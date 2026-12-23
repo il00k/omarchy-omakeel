@@ -44,11 +44,16 @@ DB_TIMEOUT = 4 * 60
 VERSION_TIMEOUT = 15
 # Less than this left in the budget, and the next image waits.
 MIN_IMAGE_SECONDS = 30
+# Failures kept for a day like a result, so one image that always fails does not take every scan's budget.
+# A busy cache is gone by the next scan, so it is never kept.
+KEPT_FAILURES = ("error", "space", "unreadable", "too-much-output", "timed-out")
 # The most Trivy may print for one image. A real report with only High and
 # Critical, and without the full package list, is well under this.
 MAX_TRIVY_OUTPUT = 16 * 1024 * 1024
 MAX_IMAGES = 40
 MAX_VULNS = 150
+# Every CVE id of an image is kept, past MAX_VULNS, so a known-exploited one is never missed.
+MAX_CVE_IDS = 1000
 MAX_SECRETS = 30
 MAX_MISCONFIGS = 30
 MAX_MOUNTS = 200
@@ -165,7 +170,12 @@ def _run(run, argv, timeout):
         return False, "too-much-output", ""
     if code != 0:
         # Another Trivy run (yours, or another tool's) holds Trivy's cache. Only the reason is kept, never the text.
-        return False, "busy" if "in use by another process" in err else "error", ""
+        if "in use by another process" in err:
+            return False, "busy", ""
+        # Trivy copies big files to its temporary folder, which on Omarchy is a small one in memory.
+        if "disk quota exceeded" in err or "no space left on device" in err:
+            return False, "space", ""
+        return False, "error", ""
     return True, "", out
 
 
@@ -287,8 +297,9 @@ def parse_report(text, image_id):
             if found and found["id"] not in {m["id"] for m in misconfigs} and len(misconfigs) < MAX_MISCONFIGS:
                 misconfigs.append(found)
     vulns.sort(key=_rank)
-    return {"vulns": vulns[:MAX_VULNS], "vulnCount": total_vulns, "secrets": secrets, "secretCount": total_secrets,
-            "misconfigs": sorted(misconfigs, key=lambda m: m["id"])}
+    cves = sorted({v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})[:MAX_CVE_IDS]
+    return {"vulns": vulns[:MAX_VULNS], "vulnCount": total_vulns, "cves": cves, "secrets": secrets,
+            "secretCount": total_secrets, "misconfigs": sorted(misconfigs, key=lambda m: m["id"])}
 
 
 def _report_from_cache(raw):
@@ -310,7 +321,10 @@ def _report_from_cache(raw):
     misconfigs = [m for m in (_misconfig({"ID": x.get("id"), "Title": x.get("title"),
                                           "Severity": str(x.get("severity", "")).upper()})
                               for x in lists[2][:MAX_MISCONFIGS] if isinstance(x, dict)) if m]
-    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "secrets": secrets,
+    ids = raw.get("cves") if isinstance(raw.get("cves"), list) else []
+    cves = sorted({c for c in ids[:MAX_CVE_IDS] if isinstance(c, str) and parse.CVE_ID.match(c)}
+                  | {v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})[:MAX_CVE_IDS]
+    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "cves": cves, "secrets": secrets,
             "secretCount": max(counts[1], len(secrets)), "misconfigs": misconfigs}
 
 
@@ -375,7 +389,7 @@ def parse_host(text):
 def _read_cache(path, now):
     raw = state.read_json_bounded(path, None)
     if not isinstance(raw, dict) or raw.get("schema") != CACHE_SCHEMA:
-        return {"dbAttemptAt": None, "java": False, "images": {}}
+        return {"dbAttemptAt": None, "java": False, "db": None, "dbUpdatedAt": None, "images": {}}
     attempt = raw.get("dbAttemptAt")
     images = {}
     for image_id, entry in (raw.get("images") if isinstance(raw.get("images"), dict) else {}).items():
@@ -384,17 +398,32 @@ def _read_cache(path, now):
         scanned = entry.get("scannedAt")
         if not isinstance(scanned, int) or isinstance(scanned, bool) or not 0 <= now - scanned < TTL_SECONDS:
             continue
+        if entry.get("failed") in KEPT_FAILURES:
+            images[image_id] = {"scannedAt": scanned, "failed": entry["failed"]}
+            continue
         report = _report_from_cache(entry.get("report"))
         if report is not None:
             images[image_id] = {"scannedAt": scanned, "report": report}
     good_attempt = isinstance(attempt, int) and not isinstance(attempt, bool) and attempt <= now
-    return {"dbAttemptAt": attempt if good_attempt else None, "java": raw.get("java") is True, "images": images}
+    updated = raw.get("dbUpdatedAt")
+    return {"dbAttemptAt": attempt if good_attempt else None, "java": raw.get("java") is True,
+            # What the cached reports were read with, so a scan served from the cache still says "older data".
+            "db": raw.get("db") if raw.get("db") in ("fresh", "stale") else None,
+            "dbUpdatedAt": updated if isinstance(updated, int) and not isinstance(updated, bool) else None,
+            "images": images}
 
 
 def _write_cache(path, cache):
+    """Write the cache, dropping the oldest reports until it fits what _read_cache will read."""
+    images = dict(cache["images"])
+    while True:
+        data = {"schema": CACHE_SCHEMA, "dbAttemptAt": cache["dbAttemptAt"], "java": cache["java"], "db": cache["db"],
+                "dbUpdatedAt": cache["dbUpdatedAt"], "images": dict(sorted(images.items()))}
+        if len(state.encode_json(data)) <= state.MAX_LATEST_BYTES or not images:
+            break
+        del images[min(images, key=lambda i: images[i]["scannedAt"])]
     try:
-        state.write_json(path, {"schema": CACHE_SCHEMA, "dbAttemptAt": cache["dbAttemptAt"], "java": cache["java"],
-                                "images": dict(sorted(cache["images"].items()))})
+        state.write_json(path, data)
     except OSError:
         pass
 
@@ -406,25 +435,33 @@ def off(state_name="off"):
     return {"state": state_name, "scannedAt": None,
             "host": {"state": "off", "complete": False, "containers": []},
             "trivy": {"state": "off", "db": "off", "dbUpdatedAt": None, "java": False},
-            "images": [], "complete": False, "pending": 0, "kev": []}
+            "images": [], "complete": False, "pending": 0, "over": 0, "kev": [], "kevStatus": "off"}
 
 
 def _targets(posture):
-    """[{'id', 'name', 'tag', 'containers', 'local'}] for every image to scan: running containers' images first."""
+    """[{'id', 'name', 'tag', 'containers', 'local', 'pinned'}] for every image to scan: running containers' images first.
+
+    tag is the name to download again: the one the first running container
+    started from, else the image's first tag. pinned is true when a running
+    container is set to one exact copy (@sha256), which a download never changes.
+    """
     images = posture.get("images") or {}
     running = {}
-    for container in posture.get("containers") or []:
-        running.setdefault(container["imageId"], []).append(container["name"])
+    for container in sorted(posture.get("containers") or [], key=lambda c: c["name"]):
+        running.setdefault(container["imageId"], []).append(container)
     out = []
     for image_id in sorted(images, key=lambda i: (i not in running, (images[i]["tags"] or [i])[0])):
         image = images[image_id]
+        users = running.get(image_id, [])
+        started = next((c["image"] for c in users if c.get("image")), None)
         out.append({
             "id": image_id,
-            "name": image["tags"][0] if image["tags"] else f"image {short(image_id)}",
-            "tag": image["tags"][0] if image["tags"] else None,
-            "containers": sorted(running.get(image_id, [])),
+            "name": started or (image["tags"][0] if image["tags"] else f"image {short(image_id)}"),
+            "tag": started if users else (image["tags"][0] if image["tags"] else None),
+            "containers": [c["name"] for c in users],
             # Never pulled from a registry: built on this computer, so a pull cannot fix it.
             "local": not image["digests"],
+            "pinned": any(c.get("pinned") for c in users),
         })
     return out
 
@@ -484,9 +521,12 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
         trivy["state"] = "ok"
         if any(t["id"] not in cache["images"] for t in targets[:MAX_IMAGES]):
             trivy["db"], trivy["dbUpdatedAt"], cache["java"] = _database(run, cache, now, left)
+            if trivy["db"] in ("fresh", "stale"):
+                cache["db"], cache["dbUpdatedAt"] = trivy["db"], trivy["dbUpdatedAt"]
             changed = True
         else:
-            trivy["db"] = "cached"
+            # Served wholly from the cache: say what those reports were read with.
+            trivy["db"], trivy["dbUpdatedAt"] = cache["db"] or "cached", cache["dbUpdatedAt"]
         trivy["java"] = cache["java"]
     facts["trivy"] = trivy
     usable = trivy["state"] == "ok" and trivy["db"] in ("fresh", "stale")
@@ -494,7 +534,9 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
     for target in targets[:MAX_IMAGES]:
         image = dict(target, state="waiting", reason="", scannedAt=None, cached=False, report=None)
         cached = cache["images"].get(target["id"])
-        if cached:
+        if cached and cached.get("failed"):
+            image.update(state="failed", reason=cached["failed"], cached=True)
+        elif cached:
             image.update(state="ok", scannedAt=cached["scannedAt"], cached=True, report=cached["report"])
         elif not usable:
             image["state"] = "unscanned"
@@ -509,27 +551,38 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
                     report = parse_report(out, target["id"])
                 except ValueError:
                     reason = "unreadable"
-            if report is None:
+            if report is None and reason == "timed-out" and timeout < IMAGE_TIMEOUT:
+                # Cut short by this scan's budget, not too slow on its own: it waits for the next scan.
+                pending += 1
+                image["state"] = "waiting"
+            elif report is None:
                 image.update(state="failed", reason=reason or "error")
+                if image["reason"] in KEPT_FAILURES:
+                    cache["images"][target["id"]] = {"scannedAt": now, "failed": image["reason"]}
             else:
                 image.update(state="ok", scannedAt=now, report=report)
                 cache["images"][target["id"]] = {"scannedAt": now, "report": report}
         images.append(image)
     facts["images"] = images
     facts["pending"] = pending
+    # Past MAX_IMAGES (images no container runs, by the order above), never read: said on the card.
+    facts["over"] = max(0, len(targets) - MAX_IMAGES)
     if changed:
         _write_cache(cache_path, cache)
-    wanted = {v["id"] for image in images if image["report"] for v in image["report"]["vulns"]}
-    facts["kev"] = sorted(wanted & set(kev_cves or ()))
+    wanted = {cve for image in images if image["report"] for cve in image["report"]["cves"]}
+    kev_status, kev_list = kev_cves if isinstance(kev_cves, tuple) else ("fresh", kev_cves)
+    facts["kev"] = sorted(wanted & set(kev_list or ()))
+    facts["kevStatus"] = kev_status
     return facts
 
 
 def load_kev(facts, paths, now, fetch):
-    """The KEV list the scan already has, or OmaKeel's own KEV cache when the host CVE check is off."""
+    """(status, CVE ids) of the KEV list the scan already has, or OmaKeel's own KEV cache when the host CVE check is off."""
     known = (facts.get("kev") or {}).get("status")
     if known and known != "off":
-        return facts["kev"]["cves"]
-    return sorted(kev.load(paths.kev_cache, now, fetch).cves)
+        return known, facts["kev"]["cves"]
+    feed = kev.load(paths.kev_cache, now, fetch)
+    return feed.status, sorted(feed.cves)
 
 
 # ---- findings
@@ -556,13 +609,15 @@ def _spec(finding_id, kind, params=None, fix=None, reach="none", candidates=(), 
 
 
 def _pull(image):
-    if image["local"] or not image["tag"] or not parse.IMAGE_REFERENCE.fullmatch(image["tag"]):
+    # A pinned container downloads the same copy again, so no pull is offered: the fix is to change the pin.
+    if (image["local"] or image["pinned"] or not image["tag"] or "@" in image["tag"]
+            or not parse.IMAGE_REFERENCE.fullmatch(image["tag"])):
         return None
     return f"docker pull {image['tag']}"
 
 
 def _image_params(image):
-    return {"image": image["name"], "imageId": short(image["id"]), "local": image["local"]}
+    return {"image": image["name"], "imageId": short(image["id"]), "local": image["local"], "pinned": image["pinned"]}
 
 
 def _used_by(image):
@@ -576,7 +631,7 @@ def _vuln_findings(image, kev_set, folders):
     vulns = report["vulns"]
     if not vulns:
         return []
-    cves = sorted({v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
+    cves = report["cves"]
     kev_hits = [cve for cve in cves if cve in kev_set]
     critical = sum(v["severity"] == "Critical" for v in vulns)
     fixable = sum(bool(v["fixed"]) for v in vulns)
@@ -587,6 +642,9 @@ def _vuln_findings(image, kev_set, folders):
         listed.add(v["id"])
         details.append({"id": v["id"], "type": "unknown", "advisory": " ".join(x for x in (v["pkg"], v["installed"]) if x),
                         "fixed": v["fixed"] or None, "status": v["severity"]})
+    # A known-exploited CVE past the detail cap still gets its row, with what is known of it.
+    details = [{"id": cve, "type": "unknown", "advisory": "", "fixed": None, "status": ""}
+               for cve in kev_hits if cve not in listed] + details
     proof = [f"Trivy, {image['name']} ({short(image['id'])}): {report['vulnCount']} known security holes, "
              f"{critical} critical, {fixable} with a fix", _used_by(image)]
     # Known-exploited first, then by severity and fix, as parse_report sorted them.
@@ -738,6 +796,10 @@ def view(facts):
         "withSecrets": sum(bool(r["secrets"]) for r in reports),
         "kev": len(facts.get("kev") or []),
         "containers": len(host.get("containers") or []),
-        "risky": sum(bool(c["privileged"] or c["socket"] or c["hostNetwork"]) for c in host.get("containers") or []),
+        # Power over the computer (Warnings). Host networking is Quiet, so it is counted on its own.
+        "risky": sum(bool(c["privileged"] or c["socket"]) for c in host.get("containers") or []),
+        "hostNetwork": sum(bool(c["hostNetwork"]) for c in host.get("containers") or []),
         "host": host.get("state", "off"),
+        "over": facts.get("over", 0),
+        "kevStatus": facts.get("kevStatus", "off"),
     }

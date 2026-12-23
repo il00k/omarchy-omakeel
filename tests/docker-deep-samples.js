@@ -45,6 +45,7 @@ const DEEP_SAMPLES = [
   vulns("old:1", { level: "quiet", fixable: false, fix: null }, { fixable: 0 }),
   vulns("mine:dev", { fix: null }, { local: true }),
   vulns("hidden:1", { fix: null }),
+  vulns("pin:1", { fix: null }, { pinned: true }),
   dockerFinding("docker-image-secret", image("shop:latest", { count: 2, files: ["/app/config/.env"], rules: ["aws-secret-access-key"] }), {
     id: "docker:secret:" + IMAGE, level: "warning", severity: "Critical", reach: "container",
     evidence: proof(["Trivy, shop:latest (" + IMAGE + "): 2 possible keys or passwords", "Trivy: /app/config/.env looks like it holds AWS aws-secret-access-key (Critical)"]),

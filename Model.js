@@ -257,6 +257,7 @@ function deepVulnSuffix(f, part) {
   }
   if (f.fixable !== true) return "unfixed.fix"
   if (p.local === true) return "local.fix"
+  if (p.pinned === true) return "pinned.fix"
   return copyable(f) === "" ? "manual.fix" : "fix"
 }
 
@@ -1661,6 +1662,7 @@ function deepScanView(doc, busy, t) {
     if (raw.host === "failed") line("unknown", "deep.card.host-failed")
     else if (n("risky") > 0) line("warning", "deep.card.risky", [n("risky"), n("containers")])
     else line("ok", "deep.card.no-risky", [n("containers")])
+    if (raw.host !== "failed" && n("hostNetwork") > 0) line("quiet", "deep.card.host-network", [n("hostNetwork")])
     if (raw.trivy === "missing") line("unknown", "deep.card.trivy-missing")
     else {
       if (n("withVulns") > 0) line("warning", "deep.card.vulns", [n("withVulns"), n("read"), n("images")])
@@ -1668,6 +1670,8 @@ function deepScanView(doc, busy, t) {
       if (n("withSecrets") > 0) line("warning", "deep.card.secrets", [n("withSecrets")])
       if (n("pending") > 0) line("unknown", "deep.card.pending", [n("pending")])
       if (n("failed") > 0) line("unknown", "deep.card.failed", [n("failed")])
+      if (n("over") > 0) line("unknown", "deep.card.over", [n("over")])
+      if (n("read") > 0 && raw.kevStatus === "unavailable") line("unknown", "deep.card.no-kev")
       if (n("read") > 0 && raw.java !== true) line("quiet", "deep.card.no-java")
       if (raw.db === "stale") line("unknown", "deep.card.db-stale")
       if (raw.db === "failed") line("unknown", "deep.card.db-failed")

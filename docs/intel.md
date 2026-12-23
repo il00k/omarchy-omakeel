@@ -141,7 +141,8 @@ and neither uses `sudo`.
   `/run` or `/` (`docker-socket`, **Warning**), and host networking
   (`docker-host-network`, **Quiet**). It does not need Trivy.
 - **Images, read by Trivy.** For every image a container uses or a name points
-  at, running containers' images first, OmaKeel runs:
+  at, running containers' images first, up to 40 images (the board counts the
+  rest as not checked), OmaKeel runs:
 
   ```
   trivy image --config /dev/null --no-progress --quiet --skip-version-check
@@ -185,6 +186,14 @@ the image" row. Neither is ever an all clear, and neither touches the other
 images. The cache file is written atomically, readable by you only, has a
 schema number, and is checked again field by field when read, so a broken or
 edited cache is ignored.
+
+Every CVE id of an image is kept for the KEV match, even past the 150 CVEs
+listed in detail, so a known-exploited one is never missed. A scan served
+wholly from the cache still says when the reports were read with older data,
+and the cache file drops its oldest reports rather than grow past the 4 MiB
+OmaKeel reads back. With the host CVE check off, the deep scan reads OmaKeel's
+own saved KEV list; when there is none, the board says no card could be
+marked **Urgent**.
 
 **Scoring.** One card per image for its security holes (`docker-image-vulns`):
 **Urgent** when one is on CISA's exploited list (KEV, OmaKeel's own saved

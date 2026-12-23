@@ -71,6 +71,25 @@ test("known-exploited, unfixed, built here and no command each get their own rea
   assert.match(plain.guidance, /never runs/)
 })
 
+test("an image a running container is pinned to says to change the pin, with no download to copy", () => {
+  const plan = M.fixPlan(byId("docker:vuln:pin100000000"), t)
+  assert.equal(plan.command, "")
+  assert.match(plan.guidance, /pinned digest/)
+  assert.match(plan.guidance, /downloading again gives the same copy/)
+})
+
+test("host networking, images past the cap and a missing exploited list each get their own card line", () => {
+  const card = (view) => M.deepScanView({ config: { docker_deep: true }, dockerDeep: { ...DEEP_VIEW, ...view } }, false, t).lines
+  const host = card({ risky: 0, hostNetwork: 2 })
+  assert.equal(host[0].status, "ok", "host networking alone is not power over the computer")
+  assert.deepEqual(host.find((l) => /network directly/.test(l.text)), { status: "quiet", text: "Running containers sharing your computer's network directly: 2. This is for your awareness." })
+  const over = card({ over: 5 }).find((l) => /at most 40/.test(l.text))
+  assert.deepEqual([over.status, /: 5\.$/.test(over.text)], ["unknown", true])
+  const kev = card({ kevStatus: "unavailable" }).find((l) => /exploited/.test(l.text))
+  assert.equal(kev.status, "unknown")
+  assert.ok(!card({}).some((l) => /exploited|at most 40|network directly/.test(l.text)))
+})
+
 test("every image card built here says how to build it again, never to download", () => {
   for (const f of DEEP_SAMPLES.filter((x) => x.params.local === true)) {
     assert.match(M.fixPlan(f, t).guidance, /built on this computer/, f.id)
