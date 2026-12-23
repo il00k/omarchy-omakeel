@@ -8,20 +8,25 @@ commands become facts that say so, so the rest of the scan still runs.
 from __future__ import annotations
 
 import os
+import selectors
 import shutil
 import stat
 import subprocess
+import time
 from dataclasses import dataclass, field
 
-from . import agents, intel, kev, model, parse, state, web
+from . import agents, docker, dockerhub, intel, kev, model, parse, state, web
 
 ARCH_AUDIT_TIMEOUT = 120
 SS_TIMEOUT = 10
-DOCKER_TIMEOUT = 8
+DOCKER_TIMEOUT = docker.TIMEOUT
 PACMAN_TIMEOUT = 30
 CHECKUPDATES_TIMEOUT = 90
 KEV_FETCH_TIMEOUT = 15
 MAX_KEV_BYTES = 8 * 1024 * 1024
+# The most any command may print to stdout or stderr. Nothing OmaKeel runs
+# prints near this much, so more means the output is not what it expects.
+MAX_OUTPUT_BYTES = parse.MAX_TEXT
 # Files per package OmaKeel checks on disk. Ranked first, then stat'ed.
 CANDIDATES_PER_PACKAGE = 12
 # Package paths that are never useful evidence: docs, headers, man pages.
@@ -48,14 +53,45 @@ class Sources:
     ))
 
 
-def run_command(argv, timeout):
-    """Run argv without a shell. Returns (returncode, stdout, stderr)."""
+class OutputTooLarge(OSError):
+    """A command printed more than MAX_OUTPUT_BYTES."""
+
+
+def run_command(argv, timeout, limit=MAX_OUTPUT_BYTES):
+    """Run argv without a shell. Returns (returncode, stdout, stderr).
+
+    The command is killed and TimeoutExpired raised once timeout seconds have
+    passed, and OutputTooLarge raised once either stream passes limit bytes,
+    so no command can hold a scan open or fill its memory.
+    """
     env = dict(os.environ, LC_ALL="C")
-    result = subprocess.run(
-        argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, check=False, env=env,
-    )
-    return result.returncode, result.stdout, result.stderr
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env=env) as process:
+        buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
+        deadline = time.monotonic() + timeout
+        try:
+            with selectors.DefaultSelector() as selector:
+                for stream in buffers:
+                    selector.register(stream, selectors.EVENT_READ)
+                while selector.get_map():
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise subprocess.TimeoutExpired(argv, timeout)
+                    for key, _ in selector.select(left):
+                        chunk = os.read(key.fd, 64 * 1024)
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                            continue
+                        buffers[key.fileobj] += chunk
+                        if len(buffers[key.fileobj]) > limit:
+                            raise OutputTooLarge(f"{argv[0]} printed more than {limit} bytes")
+            process.wait(max(0.0, deadline - time.monotonic()))
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+    text = [bytes(buffers[stream]).decode("utf-8", errors="replace") for stream in (process.stdout, process.stderr)]
+    return process.returncode, text[0], text[1]
 
 
 def fetch_kev(url, _context=None):
@@ -66,6 +102,11 @@ def fetch_kev(url, _context=None):
     """
     return web.request_text(url, timeout=KEV_FETCH_TIMEOUT, hosts=web.KEV_HOSTS, limit=MAX_KEV_BYTES,
                             _context=_context)
+
+
+def fetch_docker_hub(url, body=None):
+    """A Docker Hub tag page, through web.py on its own host list. Raises OSError, ValueError or NotFound."""
+    return web.request_text(url, body, hosts=web.DOCKER_HUB_HOSTS)
 
 
 @dataclass(frozen=True)
@@ -79,6 +120,8 @@ class Deps:
     # Opt-in checks only: PATH lookup, and the intelligence hosts through web.request_text.
     which: object = shutil.which
     request: object = web.request_text
+    # Opt-in docker_updates only: Docker Hub's tag pages, on their own host list.
+    hub: object = fetch_docker_hub
 
 
 def _failed(message):
@@ -308,8 +351,7 @@ def _exe(proc_dir, pid):
 def docker_published(run):
     """Published container ports, [] without Docker, or None if its daemon is not reachable."""
     try:
-        # A real tab, so the output does not depend on docker expanding a typed \t.
-        code, out, _ = run(["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}"], DOCKER_TIMEOUT)
+        code, out, _ = run(docker.command("ps", "--format", docker.PORTS_FORMAT), DOCKER_TIMEOUT)
     except FileNotFoundError:
         return []
     except (OSError, subprocess.TimeoutExpired):
@@ -423,6 +465,7 @@ def collect_facts(config, now, paths, deps):
         facts["listeners"] = None
         facts["docker"] = None
     facts["docker_config"] = sources.docker_daemon
+    facts["docker_posture"] = docker_posture(config, paths, now, deps)
 
     if config.get("agents", True):
         facts["agents"] = agent_scan(paths, sources)
@@ -431,6 +474,17 @@ def collect_facts(config, now, paths, deps):
 
     facts["intel"] = intel.gather(config, paths, now, deps, facts)
     facts["fs"], facts["real"] = kinds(_candidate_paths(facts))
+    return facts
+
+
+def docker_posture(config, paths, now, deps):
+    """The Docker check's facts: local, read-only commands, then Docker Hub only when docker_updates is on."""
+    if not config.get("docker", True):
+        return docker.off()
+    facts = docker.gather(deps.run, now)
+    if config.get("docker_updates") and facts["state"] == "ok":
+        facts["hub"] = dockerhub.gather(docker.hub_targets(facts), os.path.join(paths.cache_dir, dockerhub.CACHE_FILE),
+                                        now, deps.hub)
     return facts
 
 
@@ -455,4 +509,5 @@ def _candidate_paths(facts):
         found.append(listener.get("exe"))
     found += agents.candidate_paths(facts.get("agents"))
     found += (facts.get("intel") or {}).get("paths") or []
+    found += [c["composeDir"] for c in (facts.get("docker_posture") or {}).get("containers") or []]
     return [path for path in found if path]

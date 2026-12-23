@@ -26,6 +26,8 @@ import urllib.request
 
 ALLOWED_HOSTS = ("api.osv.dev", "vulnerability.circl.lu")
 KEV_HOSTS = ("www.cisa.gov",)
+# The opt-in docker_updates check reads public tag pages here, and nothing else.
+DOCKER_HUB_HOSTS = ("hub.docker.com",)
 HTTPS_PORT = 443
 TIMEOUT = 15
 MAX_BYTES = 1024 * 1024

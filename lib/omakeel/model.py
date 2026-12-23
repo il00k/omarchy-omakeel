@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import agents, intel, snooze
+from . import agents, docker, intel, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -30,12 +30,14 @@ SEVERITY_RANK = {"Unknown": 0, "Low": 1, "Medium": 2, "High": 3, "Critical": 4}
 BLOCKING_POLICIES = ("DROP", "REJECT")
 DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
-# The category switches are on by default. The agent audit is on too. The opt-in
-# intelligence checks (docs/intel.md) are off until the user turns them on; each
-# one sends nothing and runs nothing while off.
+# The category switches are on by default. The agent audit and the local,
+# read-only Docker check are on too. The opt-in intelligence checks
+# (docs/intel.md), docker_updates among them, are off until the user turns
+# them on; each one sends nothing and runs nothing while off.
 DEFAULT_CONFIG = {
-    "host_cves": True, "kernel": True, "exposure": True, "agents": True,
+    "host_cves": True, "kernel": True, "exposure": True, "agents": True, "docker": True,
     "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
+    "docker_updates": False,
 }
 # How the user left the board: the size dragged out, in pixels, and whether it
 # is expanded. A key is there only while it is set, so a missing key means the
@@ -678,14 +680,18 @@ def _mapping_text(entry):
     return f"{entry['address']}:{span}"
 
 
-def _intel_findings(facts):
-    """Findings from the opt-in checks (intel.py). Each spec becomes a finding with the same shape as the rest."""
+def _spec_findings(facts, specs):
+    """Findings from plain specs (intel.py, docker.py), with the same shape as the rest."""
     return [
         _finding(spec["id"], spec["category"], spec["kind"], reach=spec["reach"], params=spec["params"],
                  fix=spec["fix"], installed=spec["installed"], fixed=spec["fixed"],
                  evidence=_evidence(facts, spec["candidates"], spec["proof"]))
-        for spec in intel.findings(facts)
+        for spec in specs
     ]
+
+
+def _docker_facts(facts):
+    return facts.get("docker_posture") or docker.off()
 
 
 def build_findings(facts):
@@ -700,7 +706,9 @@ def build_findings(facts):
         found += _exposure_findings(facts)
     if config["agents"] and facts.get("agents"):
         found += agents.findings(facts, _finding, _evidence)
-    found += _intel_findings(facts)
+    if config["docker"]:
+        found += _spec_findings(facts, docker.findings(_docker_facts(facts)))
+    found += _spec_findings(facts, intel.findings(facts))
     return intel.enrich_cve_details(found, facts)
 
 
@@ -726,6 +734,8 @@ def settled(facts):
             out.append("exposure:")
     if config["agents"] and facts.get("agents") and facts["agents"]["complete"]:
         out.append("agent:")
+    if config["docker"]:
+        out += docker.settled_prefixes(_docker_facts(facts), config["docker_updates"])
     out += intel.settled_prefixes(facts)
     return tuple(out)
 
@@ -785,6 +795,9 @@ def level_of(finding):
         return QUIET if finding["fixed"] == "" else WARNING
     if kind == "firmware-update":
         return WARNING
+    if kind in ("docker-image-replaced", "docker-image-old"):
+        # An old copy alone is for your awareness. Built over a year ago, it very likely misses security fixes.
+        return WARNING if finding["params"].get("age") == "very-old" else QUIET
     return QUIET
 
 

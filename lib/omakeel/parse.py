@@ -7,6 +7,7 @@ input format can be tested with fixtures.
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 
@@ -16,6 +17,16 @@ SEVERITIES = ("Unknown", "Low", "Medium", "High", "Critical")
 PACKAGE_NAME = re.compile(r"^[A-Za-z0-9@._+][A-Za-z0-9@._+-]{0,127}$")
 CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
 SS_USERS = re.compile(r'\("([^"]*)",pid=(\d+)')
+# Docker's own shapes. Anything else from the docker CLI never reaches a
+# finding: a name or id raises ParseError, and an image reference or Compose
+# project in another shape is dropped. None of them can hold a space, a quote
+# or a shell character.
+DOCKER_ID = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+IMAGE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}(?:@sha256:[0-9a-f]{64})?")
+COMPOSE_PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+DOCKER_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{1,9})?(Z|[+-]\d\d:\d\d)")
 
 
 class ParseError(ValueError):
@@ -123,6 +134,118 @@ def parse_docker_ps(text):
                     "mapping": mapping.strip()[:120],
                 })
     return published
+
+
+def parse_docker_ids(text):
+    """Container or image ids from a `--quiet --no-trunc` listing, in order, each once.
+
+    A line that is not a full id (64 hex digits, with or without "sha256:")
+    raises ParseError: Docker never prints one, so the output is not Docker's.
+    """
+    ids = []
+    for line in _text(text).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if not DOCKER_ID.fullmatch(line):
+            raise ParseError("not a Docker id")
+        if line not in ids:
+            ids.append(line)
+    return ids
+
+
+def _label(value):
+    """A label read with `index`, or "" when the container has none. Go prints "<no value>" for a missing key."""
+    return "" if value in ("", "<no value>") else value
+
+
+def parse_docker_containers(text):
+    """Containers from `docker container inspect` with docker.CONTAINER_FORMAT.
+
+    Seven tab-separated fields per line: id, /name, image id, the image
+    reference it was started from, running (true or false), and the Docker
+    Compose project and folder labels. An id, name or running flag in another
+    shape, or a line with another field count, raises ParseError. A reference
+    or project in another shape becomes None, so nothing unexpected ever
+    reaches a finding.
+    """
+    containers = []
+    for line in _text(text).splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if len(fields) != 7:
+            raise ParseError("unexpected container line")
+        cid, name, image_id, reference, running, project, folder = fields
+        name = name[1:] if name.startswith("/") else name
+        project, folder = _label(project), _label(folder)
+        if (not DOCKER_ID.fullmatch(cid) or not CONTAINER_NAME.fullmatch(name)
+                or not IMAGE_ID.fullmatch(image_id) or running not in ("true", "false")):
+            raise ParseError("unexpected container field")
+        containers.append({
+            "id": cid, "name": name, "imageId": image_id,
+            "reference": reference if IMAGE_REFERENCE.fullmatch(reference) else None,
+            "running": running == "true",
+            "project": project if COMPOSE_PROJECT.fullmatch(project) else None,
+            # A folder is only a hint for the board: it must be an absolute path with no control characters.
+            "folder": folder if folder.startswith("/") and folder.isprintable() and len(folder) <= 4096 else None,
+        })
+    return containers
+
+
+def docker_time(value):
+    """Seconds since the epoch for a Docker timestamp such as 2024-01-03T04:05:06.123456789Z, or None."""
+    match = DOCKER_TIME.fullmatch(value)
+    if not match:
+        return None
+    year, month, day, hour, minute, second, zone = match.groups()
+    try:
+        moment = datetime.datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
+                                   tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    if zone != "Z":
+        sign = 1 if zone[0] == "+" else -1
+        moment -= sign * datetime.timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6]))
+    return int(moment.timestamp())
+
+
+def parse_docker_images(text):
+    """{image id: {created, size, tags, digests}} from `docker image inspect` with docker.IMAGE_FORMAT.
+
+    created is seconds since the epoch, or None when Docker gives no usable
+    date. tags and digests keep only entries in the shape of an image
+    reference; "<none>:<none>" and anything else are dropped.
+    """
+    images = {}
+    for line in _text(text).splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if len(fields) != 5:
+            raise ParseError("unexpected image line")
+        image_id, created, size, tags, digests = fields
+        if not IMAGE_ID.fullmatch(image_id) or not size.isdigit():
+            raise ParseError("unexpected image field")
+        try:
+            tags, digests = json.loads(tags), json.loads(digests)
+        except json.JSONDecodeError:
+            raise ParseError("unexpected image tags") from None
+        images[image_id] = {
+            "created": docker_time(created),
+            "size": int(size),
+            "tags": _references(tags),
+            "digests": _references(digests),
+        }
+    return images
+
+
+def _references(value):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ParseError("unexpected image tags")
+    return [item for item in value if isinstance(item, str) and IMAGE_REFERENCE.fullmatch(item)]
 
 
 def parse_arch_audit(text):
