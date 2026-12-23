@@ -409,10 +409,14 @@ test("the board reads alwaysShow from omarchy-bar get: exit 0 and the output tru
   assert.equal(M.barSettingOn(0, "x".repeat(1e6)), false)
 })
 
-test("the bar icon is set and read through omarchy-bar as an argv, never a shell line", () => {
-  assert.deepEqual(M.barIconArgs("io.github.il00k.omakeel", true), ["omarchy-bar", "set", "io.github.il00k.omakeel", "alwaysShow", "true", "--json"])
-  assert.deepEqual(M.barIconArgs("io.github.il00k.omakeel", false), ["omarchy-bar", "set", "io.github.il00k.omakeel", "alwaysShow", "false", "--json"])
-  assert.deepEqual(M.barIconArgs("io.github.il00k.omakeel", "yes"), ["omarchy-bar", "set", "io.github.il00k.omakeel", "alwaysShow", "false", "--json"])
+test("the bar icon is set and read through omarchy-bar as an argv, never a shell line, each write under the shared lock", () => {
+  const lock = M.barIconLock("/run/user/1000", "/home/u/.local/state/omakeel")
+  assert.equal(lock, "/run/user/1000/omakeel-bar-icon.lock")
+  assert.equal(M.barIconLock("", "/home/u/.local/state/omakeel"), "/home/u/.local/state/omakeel/omakeel-bar-icon.lock")
+  const set = (value) => ["flock", lock, "omarchy-bar", "set", "io.github.il00k.omakeel", "alwaysShow", value, "--json"]
+  assert.deepEqual(M.barIconArgs("io.github.il00k.omakeel", true, lock), set("true"))
+  assert.deepEqual(M.barIconArgs("io.github.il00k.omakeel", false, lock), set("false"))
+  assert.deepEqual(M.barIconArgs("io.github.il00k.omakeel", "yes", lock), set("false"))
   assert.deepEqual(M.barIconReadArgs("io.github.il00k.omakeel"), ["omarchy-bar", "get", "io.github.il00k.omakeel", "alwaysShow"])
 })
 

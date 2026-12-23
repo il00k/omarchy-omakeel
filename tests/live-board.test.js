@@ -63,8 +63,12 @@ function withBoard(document, use) {
       + '[ "$1" = get ] && [ -f "$HOME/bar-slow-get" ] && { rm -f "$HOME/bar-slow-get"; v=$(cat "$HOME/bar-always" 2>/dev/null); sleep 2; echo "[slow-get-answered]" >> "$HOME/omarchy-bar.log"; [ -n "$v" ] && { echo "$v"; exit 0; }; exit 1; }\n'
       + '[ "$1" = get ] && { [ -f "$HOME/bar-always" ] && exec cat "$HOME/bar-always"; exit 1; }\n'
       + '[ "$1" = set ] && [ -f "$HOME/bar-slow-set" ] && sleep 1\n'
+      // With bar-slow-orphan, the next set hands its value to a child that lands it 1.5s later, and
+      // waits for it, as omarchy-bar waits for omarchy-shell: killing the parent leaves the child
+      // running. Later sets are quick, so only an older write can be slow.
+      + '[ "$1" = set ] && [ -f "$HOME/bar-slow-orphan" ] && { rm -f "$HOME/bar-slow-orphan"; ( sleep 1.5; printf "%s\\n" "$4" > "$HOME/bar-always"; echo "[landed][$4]" >> "$HOME/omarchy-bar.log" ) & wait; exit 0; }\n'
       + '[ "$1" = set ] && [ -f "$HOME/bar-fail" ] && { echo "<b>Error:</b> widget not on the bar" >&2; exit 1; }\n'
-      + '[ "$1" = set ] && { printf "%s\\n" "$4" > "$HOME/bar-always"; echo "Set $3 on $2"; exit 0; }\n'
+      + '[ "$1" = set ] && { printf "%s\\n" "$4" > "$HOME/bar-always"; echo "[landed][$4]" >> "$HOME/omarchy-bar.log"; echo "Set $3 on $2"; exit 0; }\n'
       + 'exit 2\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
@@ -633,6 +637,21 @@ test("closing the board while a Bar icon choice is still written saves the lates
     assert.equal(p.closed, true)
     assert.ok(eventually(() => barSaved() === "false"), `the latest choice, Hide when clear, is saved: ${barSaved()} ${JSON.stringify(barLog())}`)
     assert.equal(barLog().filter((line) => line.startsWith("[set]")).pop(), "[set][io.github.il00k.omakeel][alwaysShow][false][--json]")
+  })
+})
+
+test("closing the board while an older Bar icon write is still landing never lets it land after the latest choice", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    barSlow("orphan")
+    const p = play("close-bar-old")
+    assert.deepEqual(p.atClose, { writing: true, queued: false, shown: false }, "the board closed while Always show was still written and Hide when clear waited")
+    assert.equal(p.closed, true)
+    // Both values land; the latest, Hide when clear, must land last.
+    assert.ok(eventually(() => barLog().filter((line) => line.startsWith("[landed]")).length >= 2, 60), `both writes landed: ${JSON.stringify(barLog())}`)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000)
+    const landed = barLog().filter((line) => line.startsWith("[landed]"))
+    assert.equal(landed[landed.length - 1], "[landed][false]", `the latest choice lands last: ${JSON.stringify(barLog())}`)
+    assert.equal(barSaved(), "false")
   })
 })
 

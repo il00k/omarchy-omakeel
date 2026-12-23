@@ -28,6 +28,7 @@ Item {
   readonly property string pluginId: (root.manifest && root.manifest.id)
     ? String(root.manifest.id) : "io.github.il00k.omakeel"
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omakeel"
+  readonly property string barLock: Model.barIconLock(Quickshell.env("XDG_RUNTIME_DIR"), root.stateDir)
   readonly property string scannerPath: String(Qt.resolvedUrl("bin/omakeel-scan")).replace(/^file:\/\//, "")
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
@@ -537,8 +538,9 @@ Item {
 
   // Closing the board unloads it, which kills a run still saving. What is not
   // saved, a Display choice or the latest Bar icon choice, goes to a detached
-  // run instead, after the running one is stopped so an older value cannot
-  // land after it.
+  // run instead. A running Display save is stopped first: it is one process,
+  // so a killed one writes nothing. A Bar icon write may live on in a child
+  // process, so the hand-off waits for the write lock instead.
   function handOffSaves() {
     var look = Model.displayUnsaved(root.displaySave)
     if (look) {
@@ -547,8 +549,9 @@ Item {
       root.displaySave = Model.displaySaveReduce(root.displaySave, { type: "handoff" })
     }
     if (root.barIcon.writing !== null || root.barIcon.queued !== null) {
-      if (barSetter.running) barSetter.signal(9)
-      Quickshell.execDetached(Model.barIconArgs(root.pluginId, root.barIcon.shown))
+      // The running write is left to finish, or to the unload; the hand-off
+      // waits for its lock, so the latest choice always lands last.
+      Quickshell.execDetached(Model.barIconArgs(root.pluginId, root.barIcon.shown, root.barLock))
       root.barIcon = Model.BAR_ICON_IDLE
     }
   }
@@ -584,7 +587,7 @@ Item {
   function barIconEvent(event) {
     root.barIcon = Model.barIconReduce(root.barIcon, event)
     if (root.barIcon.writing !== null && !barSetter.running) {
-      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing)
+      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing, root.barLock)
       barSetter.running = true
     }
   }

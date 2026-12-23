@@ -1752,8 +1752,17 @@ function barSettingOn(exitCode, text) {
 
 // The argv that turns the bar icon's alwaysShow on or off through Omarchy's
 // own CLI, which writes shell.json through the shell. Never a shell line.
-function barIconArgs(pluginId, on) {
-  return ["omarchy-bar", "set", String(pluginId), "alwaysShow", on === true ? "true" : "false", "--json"]
+// Each write holds lock, a file in the user's runtime folder, through flock.
+// Every process the write starts inherits the lock, so a later write waits
+// until all of an earlier one is done, even one the board's unload killed
+// while omarchy-shell, its child, still delivered the old value.
+function barIconArgs(pluginId, on, lock) {
+  return ["flock", String(lock), "omarchy-bar", "set", String(pluginId), "alwaysShow", on === true ? "true" : "false", "--json"]
+}
+
+// The lock the bar icon writes share, in the runtime folder, else the state folder.
+function barIconLock(runtimeDir, stateDir) {
+  return (runtimeDir ? String(runtimeDir) : String(stateDir)) + "/omakeel-bar-icon.lock"
 }
 
 function barIconReadArgs(pluginId) {

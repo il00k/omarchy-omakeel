@@ -29,6 +29,8 @@ BarWidget {
 
   readonly property string pluginId: "io.github.il00k.omakeel"
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omakeel"
+  // Shared with the board, so their writes to alwaysShow land in order.
+  readonly property string barLock: Model.barIconLock(Quickshell.env("XDG_RUNTIME_DIR"), root.stateDir)
   readonly property string scannerPath: String(Qt.resolvedUrl("bin/omakeel-scan")).replace(/^file:\/\//, "")
   readonly property string shieldIcon: "\u{F0ECC}"
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
@@ -236,7 +238,7 @@ BarWidget {
   function barIconEvent(event) {
     root.barIcon = Model.barIconReduce(root.barIcon, event)
     if (root.barIcon.writing !== null && !barSetter.running) {
-      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing)
+      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing, root.barLock)
       barSetter.running = true
     }
   }

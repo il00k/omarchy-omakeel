@@ -35,6 +35,8 @@ import qs.Commons as Commons
 //   bar-icon       click Bar icon > Always show, then Hide when clear
 //   close-bar      choose Always show, then Hide when clear, and close the board
 //                  while the second is written
+//   close-bar-old  choose Always show, then Hide when clear, and close the board
+//                  at once, while the first is still written
 //   close-display  choose High contrast while a scan runs, then press Escape
 //   checks-keys    Tab through the Checks tab to Display > High contrast, checking
 //                  each focused item is in view, then Enter, Tab and Escape
@@ -1020,6 +1022,21 @@ ShellRoot {
         // The first write ends, and the second, Hide when clear, is running.
         waitUntil(function() { return board.item.barIcon.writing === false && board.item.barIcon.queued === null }),
         function() {
+          var b = board.item.barIcon
+          p.atClose = { writing: b.writing, queued: b.queued, shown: b.shown }
+          mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+          p.closed = board.item === null || board.item.opened === false
+          report(p)
+        },
+      ]
+    } else if (harness.scenario === "close-bar-old") {
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        function() {
+          clickOn(button("Hide when clear"))
           var b = board.item.barIcon
           p.atClose = { writing: b.writing, queued: b.queued, shown: b.shown }
           mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
