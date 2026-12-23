@@ -392,7 +392,7 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
   })
 })
 
-// ---- the Display settings and the bar icon
+// ---- the Display settings, keyboard focus and the bar icon
 
 test("with the default look the board draws dots and thin borders in the theme's own colors, with no shapes", { skip }, () => {
   withBoard(lastScan(), ({ play, barLog }) => {
@@ -440,6 +440,31 @@ test("Checks > Display > High contrast saves palette contrast through the real s
     assert.equal(p.foreground, p.light ? "#000000" : "#ffffff", "High contrast draws text in pure black or white")
     assert.equal(p.scanFailed, false, "no scan ran: the fake scanner fails every scan")
     assert.deepEqual(config(), { palette: "contrast" })
+  })
+})
+
+test("Tab reaches a button and draws a 2px ring outside it, Enter presses it, a click hides the ring, and Tab never reaches under the Quick Start", { skip }, () => {
+  withBoard(lastScan(), ({ play }) => {
+    const p = play("focus")
+    assert.equal(p.ringsBefore, 0, "no ring before Tab")
+    assert.equal(p.first.button, true, `Tab reaches a button: ${JSON.stringify(p.first)}`)
+    assert.equal(p.first.ring, true, "its ring shows")
+    assert.ok(p.first.ringWidth >= 2, `the ring is at least 2px: ${p.first.ringWidth}`)
+    assert.equal(p.first.outside, true, "the ring sits outside the button")
+    assert.equal(p.first.ringColor, p.first.foreground, "the ring is in the text color")
+    assert.equal(p.ringsAfterTab, 1, "one ring, on the focused button")
+    assert.deepEqual([p.second.text, p.second.ring], ["Expand", true], "Tab moves on to the next button")
+    assert.deepEqual([p.expandedByEnter, p.restoredByEnter], [true, true], "Enter presses the focused button")
+    assert.equal(p.view, "checks", "a click still works")
+    assert.deepEqual([p.ringsAfterClick, p.afterClick], [0, false], "a click with the pointer hides the ring")
+    assert.equal(p.quickStart, true)
+    assert.equal(p.under.length, 8)
+    for (const f of p.under) {
+      assert.equal(f.covered, false, `Tab under the Quick Start reaches nothing it covers: ${JSON.stringify(f)}`)
+      assert.equal(f.clear, true, `Tab stays in the Quick Start and the header: ${JSON.stringify(f)}`)
+    }
+    assert.ok(p.under.some((f) => f.text === "Open full Help"), "Tab reaches the Quick Start's own buttons")
+    assert.deepEqual(p.boardAfter, p.board, "the board under the Quick Start is unchanged")
   })
 })
 

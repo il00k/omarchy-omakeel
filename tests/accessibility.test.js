@@ -371,6 +371,23 @@ test("strong borders are 2px and clear 3:1 against the surface inside and the po
   assert.deepEqual(M.borderStyle(false, "contrast"), { width: 1, alpha: 0, tint: true })
 })
 
+// ---- Keyboard focus
+
+test("every board button, link, OWASP chip, the fix command box and the grip can take the keyboard focus and draw its ring", () => {
+  const panel = fs.readFileSync(path.join(root, "Panel.qml"), "utf8")
+  // One wrapper makes every Omarchy button focusable; no bare Button is left.
+  assert.deepEqual(panel.match(/^\s*(?:delegate: )?Button \{/gm) || [], [])
+  assert.match(panel, /component KeyButton: Button \{[^}]*focusable: root\.keyboardFocus/)
+  assert.ok((panel.match(/\bKeyButton \{/g) || []).length >= 28)
+  const rings = (panel.match(/FocusRing \{ target: (\w+) \}/g) || []).map((line) => line.match(/target: (\w+)/)[1])
+  assert.deepEqual(rings.sort(), ["chip", "fixBox", "keyButton", "link", "resizeGrip"])
+  // Each of them takes Tab only in keyboard mode, so a click never focuses it before then.
+  for (const id of ["link", "chip", "fixBox"]) assert.ok(panel.includes(`activeFocusOnTab: root.keyboardFocus`), id)
+  assert.equal((panel.match(/activeFocusOnTab: root\.keyboardFocus/g) || []).length, 4)
+  // Links and chips are all LinkLabel or OwaspChip: no underlined Label opens a page by itself.
+  assert.doesNotMatch(panel, /font\.underline: true\s+MouseArea/)
+})
+
 // ---- Calm
 
 // Anything that loops by itself: a flashing, pulsing or spinning mark.

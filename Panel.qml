@@ -119,6 +119,10 @@ Item {
   readonly property bool contrastText: root.statusColors !== null && root.statusColors.text !== ""
   readonly property var borderLook: Model.borderStyle(root.look.strongBorders, root.look.palette)
   readonly property int edgeWidth: Math.max(root.borderLook.width, Style.space(root.borderLook.width))
+  // Tab puts the board in keyboard mode: buttons, links and chips then take
+  // the focus and draw a ring. A click with the pointer leaves it, so the board
+  // looks as it always did until someone presses Tab.
+  property bool keyboardFocus: false
   // The bar icon's alwaysShow, as `omarchy-bar get` last read it, and whether
   // the last change through `omarchy-bar set` failed.
   property bool barAlwaysShow: false
@@ -245,6 +249,7 @@ Item {
     searchField.text = ""
     root.selectedIndex = 0
     root.selectedId = ""
+    root.keyboardFocus = false
     root.readLatest()
     root.readBarIcon()
     root.rebuildRows()
@@ -676,6 +681,14 @@ Item {
     return root.borderLook.tint ? root.tinted(tint, 1) : root.foreground
   }
 
+  // A click with the pointer ends keyboard mode and gives the keys back to
+  // the board, so no ring or focus fill stays behind.
+  function pointerUsed() {
+    if (!root.keyboardFocus) return
+    root.keyboardFocus = false
+    keyCatcher.forceActiveFocus()
+  }
+
   function scannedText(stamp) {
     return stamp > 0 ? new Date(stamp * 1000).toLocaleString(root.formatLocale, Locale.ShortFormat) : ""
   }
@@ -709,11 +722,49 @@ Item {
     font.bold: true
   }
 
-  // Every board button: the Omarchy button, with the picked text size and,
-  // for High contrast, its text color.
+  // The keyboard focus ring: a 2px outline just outside its item, in the text
+  // color, shown only while Tab has put the focus there.
+  component FocusRing: Rectangle {
+    required property Item target
+    anchors.fill: parent
+    anchors.margins: -Style.space(3)
+    radius: root.cornerRadius + Style.space(3)
+    color: "transparent"
+    border.color: root.foreground
+    border.width: Math.max(2, Style.space(2))
+    visible: root.keyboardFocus && target.activeFocus
+    z: 10
+  }
+
+  // Every board button. In keyboard mode Tab reaches it, Enter or Space
+  // presses it, and it draws the ring; until then it is the plain Omarchy
+  // button, which a click never focuses.
   component KeyButton: Button {
+    id: keyButton
+    focusable: root.keyboardFocus
     fontSize: root.px(Style.font.body)
     foreground: root.buttonText
+    onClicked: if (keyButton.hot) root.pointerUsed()
+
+    FocusRing { target: keyButton }
+  }
+
+  // An underlined link: click it, or Tab to it and press Enter or Space.
+  component LinkLabel: Label {
+    id: link
+    signal activated()
+    font.underline: true
+    activeFocusOnTab: root.keyboardFocus
+    Keys.onReturnPressed: link.activated()
+    Keys.onEnterPressed: link.activated()
+    Keys.onSpacePressed: link.activated()
+
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: { root.pointerUsed(); link.activated() }
+    }
+    FocusRing { target: link }
   }
 
   // The scroll bar on every pane that scrolls. It is always on while there is
@@ -878,6 +929,11 @@ Item {
     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
     border.color: root.edge(root.foreground, 0.3)
     border.width: root.edgeWidth
+    // A chip with a page is a link, so the keyboard reaches it too.
+    activeFocusOnTab: root.keyboardFocus && chip.url !== ""
+    Keys.onReturnPressed: root.openCve(chip.url)
+    Keys.onEnterPressed: root.openCve(chip.url)
+    Keys.onSpacePressed: root.openCve(chip.url)
 
     Label {
       id: chipText
@@ -891,8 +947,9 @@ Item {
       anchors.fill: parent
       enabled: chip.url !== ""
       cursorShape: chip.url !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: root.openCve(chip.url)
+      onClicked: { root.pointerUsed(); root.openCve(chip.url) }
     }
+    FocusRing { target: chip }
   }
 
   // A tinted block for proof text and copyable commands.
@@ -965,113 +1022,15 @@ Item {
         onWheel: function(wheel) { wheel.accepted = true }
       }
 
-      // Bottom-right grip, or bottom-left in a right-to-left language: drag to draw the board out to any size that fits
-      // the screen. The card is centered, so each pixel dragged moves the
-      // edge by one pixel when the size grows by two.
-      Item {
-        id: resizeGrip
-        width: Style.space(22)
-        height: Style.space(22)
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.rightMargin: Style.space(4)
-        anchors.bottomMargin: Style.space(4)
-        z: 2
-        readonly property bool hovered: gripMouse.containsMouse
-        readonly property bool held: gripMouse.pressed
-        // The anchors mirror by themselves; the strokes are placed by x.
-        readonly property bool mirrored: resizeGrip.LayoutMirroring.enabled
-        transform: Scale { origin.x: resizeGrip.width / 2; xScale: resizeGrip.mirrored ? -1 : 1 }
-
-        // Three short diagonal strokes, drawn as rotated thin rectangles in
-        // the popup foreground so the grip follows every theme.
-        Rectangle {
-          id: gripStroke0
-          readonly property real len: Style.space(6)
-          width: gripStroke0.len
-          height: Math.max(1, Style.space(1))
-          radius: height / 2
-          color: root.foreground
-          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
-          rotation: -45
-          x: parent.width - Style.space(4) - gripStroke0.len * 0.85
-          y: parent.height - Style.space(4) - gripStroke0.len * 0.15 - 0 * Style.space(4)
-        }
-
-        Rectangle {
-          id: gripStroke1
-          readonly property real len: Style.space(11)
-          width: gripStroke1.len
-          height: Math.max(1, Style.space(1))
-          radius: height / 2
-          color: root.foreground
-          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
-          rotation: -45
-          x: parent.width - Style.space(4) - gripStroke1.len * 0.85
-          y: parent.height - Style.space(4) - gripStroke1.len * 0.15 - 1 * Style.space(4)
-        }
-
-        Rectangle {
-          id: gripStroke2
-          readonly property real len: Style.space(16)
-          width: gripStroke2.len
-          height: Math.max(1, Style.space(1))
-          radius: height / 2
-          color: root.foreground
-          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
-          rotation: -45
-          x: parent.width - Style.space(4) - gripStroke2.len * 0.85
-          y: parent.height - Style.space(4) - gripStroke2.len * 0.15 - 2 * Style.space(4)
-        }
-
-        MouseArea {
-          id: gripMouse
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: resizeGrip.mirrored ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
-          preventStealing: true
-          property real startX: 0
-          property real startY: 0
-          property real startWidth: 0
-          property real startHeight: 0
-          // Map to the overlay's content item: the overlay is a window, which
-          // mapToItem rejects, and the grip itself moves as the card grows.
-          onPressed: function(mouse) {
-            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
-            startX = p.x
-            startY = p.y
-            startWidth = card.width
-            startHeight = card.height
-            root.sizeEvent({ type: "press", width: card.width, height: card.height })
-          }
-          onPositionChanged: function(mouse) {
-            if (!pressed || !root.boardSize.pressed) return
-            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
-            var outward = resizeGrip.mirrored ? startX - p.x : p.x - startX
-            var nextWidth = root.clampWidth(startWidth + 2 * outward)
-            var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
-            // A press that never moves must not pin the default or expanded size.
-            if (nextWidth === card.width && nextHeight === card.height) return
-            root.sizeEvent({ type: "move", width: nextWidth, height: nextHeight })
-          }
-          // Any of these ends the drag, whichever comes first. The rest find it
-          // ended and do nothing, so a drag is saved once.
-          onReleased: root.sizeEvent({ type: "release" })
-          onCanceled: root.sizeEvent({ type: "release" })
-          onPressedChanged: if (!pressed) root.sizeEvent({ type: "release" })
-          onDoubleClicked: {
-            // Double-click the grip to go back to the default size.
-            root.sizeEvent({ type: "reset" })
-          }
-        }
-      }
-
       Item {
         id: keyCatcher
         anchors.fill: parent
         focus: true
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
+          // Tab and Shift+Tab put the board in keyboard mode before Qt moves
+          // the focus, so the first press already reaches a button.
+          if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) root.keyboardFocus = true
           // List keys move the findings list only, so the search box keeps j
           // and k. Scroll keys scroll the pane scrollPane names.
           var key = root.keyName(event.key, event.modifiers)
@@ -1477,6 +1436,10 @@ Item {
                 foreground: root.foreground
                 font.pixelSize: root.px(Style.font.body)
                 onTextChanged: if (text !== root.query) root.setQuery(text)
+                // Tab from the search box moves on to the buttons, in keyboard mode.
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) root.keyboardFocus = true
+                }
               }
 
               ListView {
@@ -1566,6 +1529,7 @@ Item {
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
                       onClicked: {
+                        root.pointerUsed()
                         root.selectIndex(row.index)
                         keyCatcher.forceActiveFocus()
                       }
@@ -1700,18 +1664,13 @@ Item {
                   }
                   Repeater {
                     model: root.selectedDocs
-                    delegate: Label {
+                    delegate: LinkLabel {
                       required property var modelData
                       width: parent.width
                       text: modelData
                       font.pixelSize: root.px(Style.font.bodySmall)
-                      font.underline: true
                       wrapMode: Text.WrapAnywhere
-                      MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openCve(modelData)
-                      }
+                      onActivated: root.openCve(modelData)
                     }
                   }
                 }
@@ -1811,18 +1770,13 @@ Item {
                         width: parent.width
                         height: Math.max(cveId.implicitHeight, cveDesc.implicitHeight)
 
-                        Label {
+                        LinkLabel {
                           id: cveId
                           anchors.left: parent.left
                           anchors.top: parent.top
                           text: cveRow.modelData.id
                           font.bold: true
-                          font.underline: true
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openCve(cveRow.modelData.arch)
-                          }
+                          onActivated: root.openCve(cveRow.modelData.arch)
                         }
                         Rectangle {
                           id: kevBadge
@@ -1877,23 +1831,13 @@ Item {
                       Flow {
                         width: parent.width
                         spacing: Style.space(12)
-                        Label {
+                        LinkLabel {
                           text: strings.t("detail.arch")
-                          font.underline: true
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openCve(cveRow.modelData.arch)
-                          }
+                          onActivated: root.openCve(cveRow.modelData.arch)
                         }
-                        Label {
+                        LinkLabel {
                           text: strings.t("detail.nvd")
-                          font.underline: true
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openCve(cveRow.modelData.nvd)
-                          }
+                          onActivated: root.openCve(cveRow.modelData.nvd)
                         }
                       }
                     }
@@ -1913,6 +1857,15 @@ Item {
                     height: fixColumn.implicitHeight + Style.space(12)
                     radius: root.cornerRadius
                     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
+                    // The box copies on a click, so the keyboard reaches it too.
+                    activeFocusOnTab: root.keyboardFocus && fixBox.visible
+                    Keys.onReturnPressed: fixBox.copy()
+                    Keys.onEnterPressed: fixBox.copy()
+                    Keys.onSpacePressed: fixBox.copy()
+
+                    function copy() {
+                      if (root.selected && root.selectedFix) root.copyText("fix:" + root.selected.id, root.selectedFix.command)
+                    }
 
                     Column {
                       id: fixColumn
@@ -1937,8 +1890,9 @@ Item {
                     MouseArea {
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
-                      onClicked: if (root.selected && root.selectedFix) root.copyText("fix:" + root.selected.id, root.selectedFix.command)
+                      onClicked: { root.pointerUsed(); fixBox.copy() }
                     }
+                    FocusRing { target: fixBox }
                   }
 
                   Label {
@@ -2453,6 +2407,118 @@ Item {
             }
           }
         }
+      }
+
+      // Bottom-right grip, or bottom-left in a right-to-left language: drag to draw the board out to any size that fits
+      // the screen. The card is centered, so each pixel dragged moves the
+      // edge by one pixel when the size grows by two.
+      Item {
+        id: resizeGrip
+        width: Style.space(22)
+        height: Style.space(22)
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: Style.space(4)
+        anchors.bottomMargin: Style.space(4)
+        z: 2
+        readonly property bool hovered: gripMouse.containsMouse
+        readonly property bool held: gripMouse.pressed
+        // The anchors mirror by themselves; the strokes are placed by x.
+        readonly property bool mirrored: resizeGrip.LayoutMirroring.enabled
+        transform: Scale { origin.x: resizeGrip.width / 2; xScale: resizeGrip.mirrored ? -1 : 1 }
+
+        // Three short diagonal strokes, drawn as rotated thin rectangles in
+        // the popup foreground so the grip follows every theme.
+        Rectangle {
+          id: gripStroke0
+          readonly property real len: Style.space(6)
+          width: gripStroke0.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke0.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke0.len * 0.15 - 0 * Style.space(4)
+        }
+
+        Rectangle {
+          id: gripStroke1
+          readonly property real len: Style.space(11)
+          width: gripStroke1.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke1.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke1.len * 0.15 - 1 * Style.space(4)
+        }
+
+        Rectangle {
+          id: gripStroke2
+          readonly property real len: Style.space(16)
+          width: gripStroke2.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke2.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke2.len * 0.15 - 2 * Style.space(4)
+        }
+
+        MouseArea {
+          id: gripMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: resizeGrip.mirrored ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
+          preventStealing: true
+          property real startX: 0
+          property real startY: 0
+          property real startWidth: 0
+          property real startHeight: 0
+          // Map to the overlay's content item: the overlay is a window, which
+          // mapToItem rejects, and the grip itself moves as the card grows.
+          onPressed: function(mouse) {
+            root.pointerUsed()
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
+            startX = p.x
+            startY = p.y
+            startWidth = card.width
+            startHeight = card.height
+            root.sizeEvent({ type: "press", width: card.width, height: card.height })
+          }
+          onPositionChanged: function(mouse) {
+            if (!pressed || !root.boardSize.pressed) return
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
+            var outward = resizeGrip.mirrored ? startX - p.x : p.x - startX
+            var nextWidth = root.clampWidth(startWidth + 2 * outward)
+            var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
+            // A press that never moves must not pin the default or expanded size.
+            if (nextWidth === card.width && nextHeight === card.height) return
+            root.sizeEvent({ type: "move", width: nextWidth, height: nextHeight })
+          }
+          // Any of these ends the drag, whichever comes first. The rest find it
+          // ended and do nothing, so a drag is saved once.
+          onReleased: root.sizeEvent({ type: "release" })
+          onCanceled: root.sizeEvent({ type: "release" })
+          onPressedChanged: if (!pressed) root.sizeEvent({ type: "release" })
+          onDoubleClicked: {
+            // Double-click the grip to go back to the default size.
+            root.sizeEvent({ type: "reset" })
+          }
+        }
+
+        // In keyboard mode Tab reaches the grip too, and Enter or Space does
+        // what a double-click does. Every other key still goes to the board.
+        activeFocusOnTab: root.keyboardFocus
+        Keys.forwardTo: [keyCatcher]
+        Keys.onReturnPressed: root.sizeEvent({ type: "reset" })
+        Keys.onEnterPressed: root.sizeEvent({ type: "reset" })
+        Keys.onSpacePressed: root.sizeEvent({ type: "reset" })
+
+        FocusRing { target: resizeGrip }
       }
     }
   }

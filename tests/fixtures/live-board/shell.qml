@@ -30,6 +30,8 @@ import qs.Commons as Commons
 //   display-look   print the shapes, text sizes, borders and status colors
 //                  the board draws with the look in the document
 //   display-click  click Checks > Display > High contrast, against the real scanner
+//   focus          Tab to a button and look at its ring, click with the
+//                  pointer, then Tab under the open Quick Start
 //   bar-icon       click Bar icon > Always show, then Hide when clear
 //   bar-icon-fail  click Always show with an omarchy-bar that fails
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
@@ -125,7 +127,7 @@ ShellRoot {
     if (harness.scenario.indexOf("quick-start") === 0) { openQuickStart(); return }
     if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
     if (harness.scenario === "actions") { startActions(); return }
-    if (harness.scenario.indexOf("display") === 0 || harness.scenario.indexOf("bar-icon") === 0) { startDisplay(); return }
+    if (harness.scenario.indexOf("display") === 0 || harness.scenario === "focus" || harness.scenario.indexOf("bar-icon") === 0) { startDisplay(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -739,7 +741,7 @@ ShellRoot {
     ]
   }
 
-  // ---- the Display section and the bar icon
+  // ---- the Display section, keyboard focus and the bar icon
 
   // Every item under from, shown, that passes test.
   function findAll(item, test, out) {
@@ -797,6 +799,29 @@ ShellRoot {
     }
   }
 
+  // The rings drawn now, and the item with the keys.
+  function rings() {
+    return findAll(content(), function(o) { return o.target !== undefined && o.border !== undefined })
+  }
+
+  function focusState() {
+    var item = content().Window.activeFocusItem
+    var ring = item ? find(item, function(o) { return o.target === item && o.border !== undefined }) : null
+    var origin = ring ? ring.mapToItem(item, 0, 0) : null
+    return {
+      text: item && typeof item.text === "string" ? item.text : (item ? String(item) : ""),
+      button: !!item && item.tooltipText !== undefined,
+      ring: ring !== null && ring.visible, ringWidth: ring ? ring.border.width : 0,
+      outside: origin !== null && origin.x < 0 && origin.y < 0 && ring.width > item.width,
+      ringColor: ring ? String(ring.border.color) : "", foreground: String(board.item.foreground),
+      covered: !!item && inside(item, function(o) { return o.enabled === false }) !== null,
+      // In the Quick Start's own pane, or the header buttons and the grip it leaves uncovered.
+      clear: !!item && (inside(item, function(o) { return o.overlap !== undefined }) !== null
+        || ["?", "Expand", "Restore", "Close"].indexOf(item.text) >= 0
+        || find(item, function(c) { return c.startWidth !== undefined }) !== null)
+    }
+  }
+
   function startDisplay() {
     var p = harness.panes
     var settled = function() { return !board.item.busy && board.item.queue.length === 0 }
@@ -819,6 +844,24 @@ ShellRoot {
           grab("display-contrast", function() { report(p) })
         },
       ]
+    } else if (harness.scenario === "focus") {
+      harness.steps = [
+        function() { p.ringsBefore = rings().length; mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+        function() { p.first = focusState(); p.ringsAfterTab = rings().length; mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+        function() { p.second = focusState(); grab("focus-ring", function() { harness.stage = nextStep }) },
+        function() { mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0) },
+        function() { p.expandedByEnter = board.item.expanded; mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0) },
+        function() { p.restoredByEnter = !board.item.expanded; clickOn(button("Checks")) },
+        function() { p.view = board.item.view; p.ringsAfterClick = rings().length; p.afterClick = board.item.keyboardFocus; board.item.toggleQuickStart() },
+        function() {
+          p.quickStart = board.item.quickStart
+          p.board = boardState()
+          p.under = []
+          mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+        },
+      ]
+      for (var i = 0; i < 8; i++) harness.steps.push(function() { p.under.push(focusState()); mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) })
+      harness.steps.push(function() { p.boardAfter = boardState(); report(p) })
     } else {
       harness.steps = [
         function() { p.before = board.item.barAlwaysShow; board.item.setView("checks") },
