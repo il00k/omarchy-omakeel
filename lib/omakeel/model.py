@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import agents, docker, intel, snooze
+from . import agents, docker, intel, kernel, runtimes, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -30,12 +30,15 @@ SEVERITY_RANK = {"Unknown": 0, "Low": 1, "Medium": 2, "High": 3, "Critical": 4}
 BLOCKING_POLICIES = ("DROP", "REJECT")
 DOCKER_PROXY = "docker-proxy"
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
-# The category switches are on by default. The agent audit and the local,
-# read-only Docker check are on too. The opt-in intelligence checks
+# The category switches are on by default. The agent audit, the local,
+# read-only Docker check and the machine scan (runtimes and kernel_cves) are
+# on too. The machine scan sends only program names and version numbers, or
+# an issue id, to the lists in upstream.py. The opt-in intelligence checks
 # (docs/intel.md), docker_updates among them, are off until the user turns
 # them on; each one sends nothing and runs nothing while off.
 DEFAULT_CONFIG = {
     "host_cves": True, "kernel": True, "exposure": True, "agents": True, "docker": True,
+    "runtimes": True, "kernel_cves": True,
     "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
     "docker_updates": False,
 }
@@ -681,13 +684,38 @@ def _mapping_text(entry):
 
 
 def _spec_findings(facts, specs):
-    """Findings from plain specs (intel.py, docker.py), with the same shape as the rest."""
+    """Findings from plain specs (intel.py, docker.py, runtimes.py, kernel.py), with the same shape as the rest.
+
+    A spec's optional "fields" (severity, cves, kev, loaded, ...) are set on
+    the finding before its fingerprint is taken.
+    """
     return [
         _finding(spec["id"], spec["category"], spec["kind"], reach=spec["reach"], params=spec["params"],
                  fix=spec["fix"], installed=spec["installed"], fixed=spec["fixed"],
-                 evidence=_evidence(facts, spec["candidates"], spec["proof"]))
+                 evidence=_evidence(facts, spec["candidates"], spec["proof"]), **spec.get("fields", {}))
         for spec in specs
     ]
+
+
+FEEDS_ID = "tool:machine-feeds"
+
+
+def _machine_specs(facts, config):
+    """The machine scan's findings: developer tools, kernel flaws, and at most one note about the lists."""
+    kev = (facts.get("kev") or {}).get("cves") or []
+    specs = []
+    if config["runtimes"]:
+        specs += runtimes.findings(facts.get("runtimes") or runtimes.off(), kev)
+    if config["kernel_cves"]:
+        specs += kernel.findings(facts.get("kernel_cves") or kernel.off(), kev)
+    feeds = facts.get("feeds") or {}
+    if feeds.get("state") in ("unavailable", "stale"):
+        stale = feeds["state"] == "stale"
+        specs.append({"id": FEEDS_ID, "category": "runtimes", "kind": "tool-machine-feeds-" + feeds["state"],
+                      "params": {"savedAt": feeds.get("savedAt")} if stale else {}, "fix": None, "reach": "none",
+                      "installed": None, "fixed": None, "candidates": [],
+                      "proof": [f"Upstream security lists: {feeds.get('error') or 'not reachable'}"]})
+    return specs
 
 
 def _docker_facts(facts):
@@ -708,6 +736,7 @@ def build_findings(facts):
         found += agents.findings(facts, _finding, _evidence)
     if config["docker"]:
         found += _spec_findings(facts, docker.findings(_docker_facts(facts)))
+    found += _spec_findings(facts, _machine_specs(facts, config))
     found += _spec_findings(facts, intel.findings(facts))
     return intel.enrich_cve_details(found, facts)
 
@@ -736,6 +765,12 @@ def settled(facts):
         out.append("agent:")
     if config["docker"]:
         out += docker.settled_prefixes(_docker_facts(facts), config["docker_updates"])
+    if config["runtimes"] or config["kernel_cves"]:
+        out.append(FEEDS_ID)
+    if config["runtimes"]:
+        out += runtimes.settled_prefixes(facts.get("runtimes") or runtimes.off())
+    if config["kernel_cves"]:
+        out += kernel.settled_prefixes(facts.get("kernel_cves") or kernel.off())
     out += intel.settled_prefixes(facts)
     return tuple(out)
 
@@ -788,6 +823,23 @@ def level_of(finding):
         return WARNING
     if kind in ("agent-mcp-drift", "agent-skill-drift"):
         return WARNING if finding["new"] else QUIET
+    if kind == "runtime-cve":
+        # Like a package, with "in use" (your default version) as loaded. Known exploited counts even with no fix yet.
+        if finding["kev"] or finding["fixable"]:
+            return URGENT if finding["loaded"] else WARNING
+        return QUIET
+    if kind == "kernel-cve":
+        reach = finding["reach"]
+        if reach == "exposure-reboot":
+            # The kernel-reboot finding already asks for the restart.
+            return WARNING
+        if finding["kev"]:
+            return URGENT
+        if reach == "exposure-active":
+            return URGENT if finding["fixable"] else WARNING
+        if reach == "exposure-unknown" and finding["severity"] == "Critical":
+            return WARNING
+        return QUIET
     if kind == "osv-malicious":
         return URGENT
     if kind == "osv-advisory":
@@ -857,6 +909,16 @@ def posture(facts):
     }
 
 
+def machine(facts, config):
+    """What the board's Machine scan card shows: the tools and kernel checked, and how the lists answered."""
+    feeds = facts.get("feeds") or {"state": "off", "savedAt": None}
+    return {
+        "runtimes": runtimes.summary(facts.get("runtimes") or runtimes.off()) if config["runtimes"] else None,
+        "kernel": kernel.summary(facts.get("kernel_cves") or kernel.off()) if config["kernel_cves"] else None,
+        "feeds": {"state": feeds.get("state"), "savedAt": feeds.get("savedAt")},
+    }
+
+
 def _document(facts, findings, drift, woke, now):
     kev = facts["kev"]
     config = {**DEFAULT_CONFIG, **facts["config"]}
@@ -870,6 +932,7 @@ def _document(facts, findings, drift, woke, now):
         "posture": posture(facts),
         "mcp": agents.mcp_view(facts, findings),
         "prereqs": intel.prereqs(facts, config),
+        "machine": machine(facts, config),
         "findings": findings,
     }
 

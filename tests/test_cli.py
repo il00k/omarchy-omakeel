@@ -15,7 +15,7 @@ import unittest.mock
 
 import support  # noqa: F401  (sets the import path)
 from omakeel import cli, collect, model, snooze, state
-from support import FakeRun, MISSING, fixture
+from support import FakeRun, MISSING, QuietFeeds, fixture, no_tools
 
 NOW = 1_800_000_000
 FIREWALL_DOWN = "ENABLED=no\n"
@@ -66,7 +66,8 @@ class Machine:
         def fetch(url):
             raise self.fetch_error
 
-        return collect.Deps(run=run, fetch=fetch, sources=sources, running="6.9.2-arch1-1"), run
+        return collect.Deps(run=run, fetch=fetch, sources=sources, running="6.9.2-arch1-1",
+                            which=no_tools, machine=QuietFeeds()), run
 
     def invoke(self, *argv, now=NOW):
         deps, run = self.deps()
