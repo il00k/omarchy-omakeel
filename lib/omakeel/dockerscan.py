@@ -335,6 +335,9 @@ def _report_from_cache(raw):
     if not all(isinstance(item, list) for item in lists) or not all(
             isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
         return None
+    # A cache is never trusted: more critical or fixable holes than holes in all is not a report Trivy made.
+    if counts[2] > counts[0] or counts[3] > counts[0]:
+        return None
     vulns = [v for v in (_vuln({"VulnerabilityID": x.get("id"), "PkgName": x.get("pkg"),
                                 "InstalledVersion": x.get("installed"), "FixedVersion": x.get("fixed"),
                                 "Severity": str(x.get("severity", "")).upper()})
@@ -351,9 +354,10 @@ def _report_from_cache(raw):
     holes = raw.get("holes")
     if not isinstance(holes, str) or not re.fullmatch(r"[0-9a-f]{16}", holes):
         return None
-    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "cves": cves, "holes": holes,
-            "critical": max(counts[2], sum(v["severity"] == "Critical" for v in vulns)),
-            "fixable": max(counts[3], sum(bool(v["fixed"]) for v in vulns)),
+    total = max(counts[0], len(vulns))
+    return {"vulns": vulns, "vulnCount": total, "cves": cves, "holes": holes,
+            "critical": min(total, max(counts[2], sum(v["severity"] == "Critical" for v in vulns))),
+            "fixable": min(total, max(counts[3], sum(bool(v["fixed"]) for v in vulns))),
             "secrets": secrets, "secretCount": max(counts[1], len(secrets)), "misconfigs": misconfigs}
 
 
@@ -452,7 +456,8 @@ def _write_cache(path, cache):
                 "dbUpdatedAt": cache["dbUpdatedAt"], "images": dict(sorted(images.items()))}
         if len(state.encode_json(data)) <= state.MAX_LATEST_BYTES or not images:
             break
-        del images[min(images, key=lambda i: images[i]["scannedAt"])]
+        # The biggest report goes first, so one huge image is read again rather than every other one.
+        del images[max(images, key=lambda i: (len(state.encode_json(images[i])), -images[i]["scannedAt"]))]
     try:
         state.write_json(path, data)
     except OSError:

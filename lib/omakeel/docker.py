@@ -298,8 +298,10 @@ def gather(run, now):
     if state != "ok":
         return off(state, reason)
     complete = complete and whole
-    # Images Docker listed that were not described (past the cap, or a line not read), for the deep scan.
-    unread_images = max(0, len(wanted) - len(images))
+    # Images in the deep scan's scope (used, or named) that Docker listed but did not describe: past the cap,
+    # or a line not read. A leftover with no name that no container uses is never read, so it is not counted.
+    leftovers = set(dangling) - used
+    unread_images = sum(1 for image_id in dict.fromkeys(wanted) if image_id not in images and image_id not in leftovers)
     by_tag = {}
     for image_id, image in images.items():
         for tag in image["tags"]:

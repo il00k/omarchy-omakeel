@@ -1235,6 +1235,41 @@ class FailClosedTests(DeepCase):
         good = go_json([container_id(2), "/db", "x", False, "bridge", []])
         self.assertEqual([c["name"] for c in dockerscan.parse_host(line + "\n" + good + "\n")], ["db"])
 
+    def test_an_undescribed_leftover_image_no_one_uses_is_not_counted(self):
+        self.shop(1)
+        leftover = self.docker.image(7, [], size=10)
+        real = self.docker
+
+        def skip_leftover(argv):
+            code, out, err = real(argv)
+            if argv[1:3] == ["image", "inspect"]:
+                out = "".join(("garbage\n" if line.startswith(leftover) else line + "\n") for line in out.split("\n") if line)
+            return code, out, err
+        self.machine.routes["docker image"] = skip_leftover
+        self.turn_on()
+        doc = self.scan()
+        self.assertEqual(doc["dockerDeep"]["imagesUnread"], 0)
+        self.assertNotIn(dockerscan.UNREAD_IMAGES_ID, self.deep(doc))
+
+    def test_a_huge_report_is_dropped_from_the_cache_before_any_other(self):
+        small = {"scannedAt": NOW - 5, "report": {"vulns": [], "vulnCount": 0, "critical": 0, "fixable": 0,
+                                                 "holes": "0" * 16, "cves": [], "secrets": [], "secretCount": 0,
+                                                 "misconfigs": []}}
+        huge = {"scannedAt": NOW, "report": dict(small["report"], cves=[f"CVE-2026-{n:06d}" for n in range(300)])}
+        cache = {"dbAttemptAt": None, "java": False, "db": "fresh", "dbUpdatedAt": None,
+                 "images": {image_id(1): small, image_id(2): huge, image_id(3): dict(small, scannedAt=NOW - 9)}}
+        with mock.patch.object(dockerscan.state, "MAX_LATEST_BYTES", 2000):
+            dockerscan._write_cache(self.cache_path(), cache)
+            kept = dockerscan._read_cache(self.cache_path(), NOW)["images"]
+        self.assertEqual(sorted(kept), [image_id(1), image_id(3)])
+
+    def test_cached_counts_larger_than_the_holes_are_refused(self):
+        base = {"vulns": [], "vulnCount": 2, "critical": 0, "fixable": 0, "holes": "0" * 16, "cves": [],
+                "secrets": [], "secretCount": 0, "misconfigs": []}
+        self.assertIsNotNone(dockerscan._report_from_cache(base))
+        for bad in ({"critical": 3}, {"fixable": 5}):
+            self.assertIsNone(dockerscan._report_from_cache(dict(base, **bad)), bad)
+
     def test_an_empty_or_foreign_report_is_never_a_clean_read(self):
         image = self.shop()
         self.turn_on()

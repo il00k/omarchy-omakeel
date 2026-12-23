@@ -195,8 +195,8 @@ ones first, with details for the 150 most serious. A report counts as read only 
 Trivy's own (schema 2) for this image; `{}` or a report for another image is
 "Could not check the image". A scan served
 wholly from the cache still says when the reports were read with older data,
-and the cache file drops its oldest reports rather than grow past the 4 MiB
-OmaKeel reads back. With the host CVE check off, the deep scan reads OmaKeel's
+and the cache file drops its biggest reports first rather than grow past the 4 MiB
+OmaKeel reads back, so one huge image is read again instead of every other one. With the host CVE check off, the deep scan reads OmaKeel's
 own saved KEV list; when there is none, the board says no card could be
 marked **Urgent**.
 
