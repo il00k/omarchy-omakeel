@@ -66,7 +66,7 @@ The `MCP servers` tab lists the shared MCP servers the scanner found, read-only.
 
 ## Checks
 
-The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. The switches, and the Host CVEs, Kernel and Firewall buttons in the header, are disabled while a scan runs, because until it ends they still show the old state. Checks that contact an outside service (OSV, CIRCL, Newer Docker images online) are off by default, and so are the local-only firmware, stale app and desktop alert checks. **Docker containers and images** is on by default: it is local only, runs read-only Docker commands, and stays silent when Docker is not installed or not running. The firmware check reads the updates fwupd already knows about and never refreshes its metadata.
+The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. The switches, and the Host CVEs, Kernel and Firewall buttons in the header, are disabled while a scan runs, because until it ends they still show the old state. Checks that contact an outside service (OSV, CIRCL, Newer Docker images online) are off by default, and so are the local-only firmware, stale app and desktop alert checks. **Docker containers and images** is on by default: it is local only, runs read-only Docker commands, and stays silent when Docker is not installed or not running. **Developer tools** and **Kernel security fixes** are on by default too: they send only version numbers to public security lists, and say so in their hints. Below the switches, the **Machine scan** card lists each developer tool found, the running kernel, a pending reboot, and whether the lists answered or saved results were used, so a clean machine still shows it was scanned. The **System posture** strip has a fourth item, **Machine scan**, with the same summary in short ("4 dev tools, kernel 7.3.10"), or "Lists not reached" when nothing could be checked. The firmware check reads the updates fwupd already knows about and never refreshes its metadata.
 
 When a missing tool stops a switched-on check, the board shows a prerequisite card with the install command. The command is for copying only. The board never runs it, and the card says so.
 
@@ -123,6 +123,8 @@ In every palette, Theme default included, every status has its own shape beside 
 | Dismissed | ○ | Board rows, the Dismissed tile |
 | Not checked | ? | Bar |
 | Scanning | … | Bar |
+
+A kernel flaw's card and row also name its exposure with a shape of its own, which never matches a level's shape: ■ **Active exposure**, □ **Not exposed right now (module not loaded)**, ▣ **Fix installed, reboot needed**, and ? **Exposure unknown**. They are drawn in the text colour, so the words and the shape carry the state.
 
 The shapes replace the coloured dots rows used to have. The card's headline leads with the same shape as the bar. With **Colorblind-safe** or **High contrast**, the bar draws the shape in the palette's colour, for urgent and for warnings only, and keeps the shield and the count in its own text colour, which clears 4.5:1 where the palette's amber or magenta as text would not. Theme default keeps the bar's red label for urgent only. Status colour goes on shapes, tints and borders only. Words stay in the text colour.
 

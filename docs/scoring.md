@@ -108,6 +108,53 @@ Each finding's level, fingerprint and id stay the same from one day to the next.
 
 Every Docker image finding, the year-old **Warning** included, can be dismissed as expected, because keeping an older image on purpose (for example a database version your app needs) is your choice. A dismissal ends when the container gets another image, when a newer copy is downloaded, or when the image passes a year. The three notices cannot be dismissed for good, like every check that cannot run. See [snoozes.md](snoozes.md#what-cannot-be-dismissed).
 
+## Developer tools (`runtime-cve`)
+
+From the `runtimes` check, on by default. It finds Node.js, pnpm, Bun, Python, Go, Deno and Ruby installed outside pacman, by mise, nvm, asdf, pyenv or by hand, and checks each exact version against a public security list. Node.js is checked against the Node.js security list (the `nodejs/security-wg` data), with the Node.js release list naming the first fixed release. Go (its standard library) and pnpm are checked against OSV. Python, Bun, Deno and Ruby are listed on the **Machine scan** card but not checked yet, because OmaKeel knows no public list for them that it trusts to match an exact version.
+
+One finding covers one tool at one version, with every serious flaw known in it. "In use" means the version mise or your PATH gives you by default, outside any project folder. "Installed" means it is on disk, but a project has to ask for it.
+
+| Condition | Level |
+| --- | --- |
+| A Critical or High flaw, the version is in use, and a fixed release exists | **Urgent** |
+| The same, but the version is only installed, not your default | **Warning** |
+| A flaw on CISA's exploited list | **Urgent** in use, **Warning** installed |
+| A Critical or High flaw with no fixed release yet | **Quiet** |
+| Medium, Low or unrated flaws | No finding. The **Machine scan** card counts them |
+
+- A version is affected only when the list's range includes it exactly. For Node.js that means inside the `vulnerable` range and outside the `patched` one, so 26.13.1 and 26.15.0 are affected by a flaw patched in `^26.15.1`, and 26.15.1 is not. A range OmaKeel cannot read, or a prerelease build, is "could not tell" and never a finding.
+- A tool pacman installed (`/usr/bin/node` from the `nodejs` package, for example) is left to the Arch advisory check, and a CVE the Arch check already lists is never shown twice.
+- The fix is a command to copy for mise and nvm: `mise use -g node@26.15.1` for the version in use, or `mise uninstall node@26.13.1` for one only installed. A tool installed by hand gets plain guidance and no command.
+- The fingerprint holds the tool, version, where it lives, the CVEs, the severity and the fixed release. Whether the version is your default is left out, like whether a package is loaded, so switching your default does not wake a snooze.
+
+## Kernel security fixes (`kernel-cve`)
+
+From the `kernel_cves` check, on by default. It reads the kernel you are running from `/proc/sys/kernel/osrelease`, turns the distribution's name into the upstream version (`7.3.10-4-omarchy` is Linux 7.3.10), asks OSV which known kernel flaws affect that exact version, and checks each flaw's version ranges itself. Severity comes from the flaw's CVSS score in OSV, or from CIRCL when OSV has none. This catches serious kernel flaws before security.archlinux.org lists them.
+
+Each kernel finding says, in words and with a shape, whether this computer is exposed right now:
+
+| Label | Shape | When | Level |
+| --- | --- | --- | --- |
+| **Active exposure** | ■ | The part of Linux the flaw is in (a kernel module, such as `tls` for kernel TLS) is loaded, or built into the kernel | **Urgent** with a fix, **Warning** with no fix yet |
+| **Not exposed right now (module not loaded)** | □ | That module is not loaded. Linux can still load it on demand, so the card says to update the kernel when a fix is available | **Quiet** |
+| **Fix installed, reboot needed** | ▣ | A newer kernel package (or `/usr/lib/modules` folder) is installed, and it is outside the flaw's range | **Warning**. The **Reboot** posture item and the `kernel-reboot` finding ask for the restart |
+| **Exposure unknown** | ? | OmaKeel does not know which module the flaw needs, or could not read `/proc/modules` | **Warning** when Critical, **Quiet** when High |
+
+- A flaw on CISA's exploited list is **Urgent** unless its fix is already installed.
+- Only Critical and High flaws are findings. A flaw OSV lists without a range OmaKeel can read (only git commits, for example) is "could not tell", counted on the **Machine scan** card, and never a finding.
+- The module table is small on purpose: a few known CVE ids, and the subsystems their summaries start with (`net/tls:`, `netfilter: nf_tables:`, `ksmbd:`, `bluetooth:` and a few more). Everything else is **Exposure unknown**.
+- OSV can take half a minute or more to answer for a kernel version, so OmaKeel reads its answer page by page (at most 4 pages, 50 seconds each) and checks the 25 most relevant flaws a scan: those in the module table first, then those on CISA's exploited list, then the newest. The answer is saved for 24 hours, so only the first scan of a day waits for it.
+- A flaw the Arch check already lists is left to it.
+- Whether a module is loaded is not in the fingerprint, so loading or unloading it does not wake a snooze. A dismissal still ends when the flaw becomes urgent, for example when its module loads.
+
+### Dismissing developer tool and kernel findings
+
+A Warning or Quiet developer tool or kernel finding can be dismissed as expected, for example an old Node.js a project needs, or a kernel flaw in a module you never load. An **Urgent** one (an **Active exposure**, or the version in use with a fix out) cannot, like every urgent finding: acknowledge it for 7 or 30 days while you update. A dismissed **Not exposed right now** flaw comes back as soon as its module loads, because it then becomes urgent. See [snoozes.md](snoozes.md#what-cannot-be-dismissed).
+
+### When the lists cannot be reached
+
+Each answer is saved for 24 hours. Offline, or with a list down or answering in a way OmaKeel cannot read, a scan stops asking and uses the answers it saved, up to 30 days old, with one quiet note: "Developer tools and kernel were checked with saved results". With nothing saved, the note is "Developer tools and kernel could not be checked", and nothing is flagged. A scan makes at most 40 requests within 100 seconds, so the board stays fast; anything left waits for the next scan.
+
 ## Drift
 
 Each scan is compared with the previous one, by finding id.
@@ -150,3 +197,5 @@ Kernel, firewall, listening-port, and Docker findings each have a plain descript
 - Wildcard listeners behind a DROP firewall are quiet once known, and warnings while new.
 - Docker wildcard ports are always urgent.
 - A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker image finding is urgent.
+- A developer tool with a serious, fixed flaw is urgent when it is your default version, and a warning when it is only installed.
+- A kernel flaw is urgent only when its module is loaded (or built in) and a fix exists, or when it is on CISA's exploited list. A flaw in a module that is not loaded is quiet, with a note to update when a fix is out.
