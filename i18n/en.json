@@ -217,7 +217,7 @@
   "row.docker": "Published by %1",
   "row.docker.noname": "Docker",
   "row.docker.built": "built %1",
-  "row.docker.dangling": "Up to %1 GB of unused images",
+  "row.docker.dangling": "%1 GB or more of unused images",
 
   "cve.type.unknown": "Arch did not list a type. Open the tracker for details.",
   "cve.type.other": "Advisory type: %1.",
@@ -327,7 +327,7 @@
   "docker.update.why": "The container %1 runs %2. Docker Hub lists a newer copy than the one on this computer, which may include security fixes. OmaKeel checked this only because you turned on Newer Docker images online.",
   "docker.update.fix": "Run the command shown to download the newer copy of %2. Downloading changes nothing by itself: then remove %1 and create it again with the same settings, so it starts from the new copy. OmaKeel never runs any of this.",
   "docker.update.compose.fix": "Open a terminal in the folder shown under Proof & location, and run the command shown. It downloads the newer copy and starts %1 again from it. OmaKeel never runs it.",
-  "docker.dangling.title": "Unused Docker images are taking up disk space (up to %1 GB)",
+  "docker.dangling.title": "Unused Docker images are taking up disk space (%1 GB or more)",
   "docker.dangling.why": "Old copies of images that have no name and that no container uses are piling up. They are not a security risk, but they fill your disk.",
   "docker.dangling.fix": "Run the command shown to delete images that have no name and that no container uses. It asks before it deletes anything, and it keeps every image a container uses. OmaKeel never runs it.",
   "docker.tool.denied.title": "OmaKeel cannot see Docker",

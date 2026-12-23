@@ -62,8 +62,9 @@ test("cleaning unused images says it deletes them, asks first, and keeps the one
   assert.match(plan.guidance, /delete images/)
   assert.match(plan.guidance, /asks before it deletes/)
   assert.match(plan.guidance, /keeps every image a container uses/)
-  assert.equal(M.describe(sample("docker-dangling-images"), t).title, "Unused Docker images are taking up disk space (up to 5 GB)")
-  assert.equal(M.rowContext(sample("docker-dangling-images"), t), "Up to 5 GB of unused images")
+  // params.gb is the step at or below the measured total, so the words may never read as a maximum.
+  assert.equal(M.describe(sample("docker-dangling-images"), t).title, "Unused Docker images are taking up disk space (5 GB or more)")
+  assert.equal(M.rowContext(sample("docker-dangling-images"), t), "5 GB or more of unused images")
 })
 
 test("a permission-denied notice explains the docker group in plain words and warns what it gives away", () => {
