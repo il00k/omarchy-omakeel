@@ -119,7 +119,8 @@ A **CVE** is a security hole that has been published, with an id such as `CVE-20
 - **"… shares your computer's network directly (host networking)"** (Quiet): the container uses this computer's own network, so it can reach services meant to stay private on this computer. Some tools, such as home automation, need it.
 - **"Trivy is not installed, so images were not checked"**: install it with the command shown, then rescan. The containers' settings were still checked.
 - **"Using older vulnerability data"**: Trivy could not download today's list, so it used the older one. Check that you are online.
-- **"Could not check the image …"** or **"Images waiting for the next scan"**: that image was not read on this scan. This is never an all clear. Rescan later.
+- **"Could not check the image …"**: that image was not read. This is never an all clear. If Trivy was only busy, the next scan tries again. Otherwise (too slow, out of room, or an answer OmaKeel could not read) the failure is remembered for a day, so a Rescan the same day does not retry it; it is tried again after that.
+- **"Images waiting for the next scan"**: the scan's time ran out before these images. Rescan, or wait: each scan reads more of them.
 - **"Images not checked, because OmaKeel reads at most 40"**: there are more than 40 images. Running containers' images come first. The rest are not read on any scan, so they do not wait for a later one: remove images you no longer use (`docker image prune -a`, which asks first) to bring the count down.
 - **"Some Docker images were not checked"**: Docker listed images it then did not describe. Rescan; if it stays, look at `docker image ls`.
 - **"Some running containers' settings were not checked"**: a running container has a name longer than 128 characters, more than 200 mounts, or more than 200 are running. Stop or rename it (`docker rename`), then rescan.

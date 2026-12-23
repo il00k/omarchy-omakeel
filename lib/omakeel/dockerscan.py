@@ -269,72 +269,150 @@ def _rank(vuln):
     return (-SEVERITY_RANK[vuln["severity"]], vuln["fixed"] == "", vuln["id"], vuln["pkg"])
 
 
-def _entries(result, key):
-    """A result's list of entries for key: absent or null is none; anything but a list of objects is refused."""
-    value = result.get(key)
-    if value is None:
-        return []
-    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
-        raise parse.ParseError(f"Trivy's {key} are not a list of objects")
+# ---- the exact shape of a Trivy 0.77 report, as captured from real images (docs/intel.md)
+#
+# OmaKeel asks only for High and Critical, so every row's Severity is HIGH or CRITICAL, spelled so. A report is
+# for one image (ArtifactType container_image), and always has exactly one image-config entry (Class config,
+# Target the image id), from --image-config-scanners. Other entries are os-pkgs, lang-pkgs, an in-image file's
+# config, or secret. An empty list is left out, never null. Anything else is "could not check", never clean.
+REPORT_SEVERITIES = ("HIGH", "CRITICAL")
+RESULT_CLASSES = ("os-pkgs", "lang-pkgs", "config", "secret")
+RESULT_KEYS = frozenset(("Target", "Class", "Type", "Vulnerabilities", "Misconfigurations", "MisconfSummary",
+                         "Secrets"))
+# Trivy's own vulnerability statuses. A misconfiguration is listed only when it fails.
+VULN_STATUSES = ("unknown", "not_affected", "affected", "fixed", "under_investigation", "will_not_fix",
+                 "fix_deferred", "end_of_life")
+
+
+def _refuse(why):
+    raise parse.ParseError(why)
+
+
+def _text_field(row, key, required=True):
+    value = row.get(key)
+    if value is None and not required and key not in row:
+        return None
+    if not isinstance(value, str):
+        _refuse(f"{key} is not text")
     return value
+
+
+def _entries(result, key):
+    """A result's list for key: absent is none. Null, an empty list, or anything but a list of objects is refused."""
+    if key not in result:
+        return []
+    value = result[key]
+    if not isinstance(value, list) or not value or not all(isinstance(entry, dict) for entry in value):
+        _refuse(f"Trivy's {key} are not a list of objects")
+    return value
+
+
+def _row_severity(row):
+    severity = row.get("Severity")
+    if severity not in REPORT_SEVERITIES:
+        _refuse("a row with a severity OmaKeel did not ask for")
+    return severity
+
+
+def _trivy_vuln(raw):
+    _row_severity(raw)
+    for key in ("VulnerabilityID", "PkgName", "InstalledVersion"):
+        _text_field(raw, key)
+    fixed = _text_field(raw, "FixedVersion", required=False)
+    if raw.get("Status") not in VULN_STATUSES:
+        _refuse("a hole with a status Trivy does not write")
+    # Trivy leaves FixedVersion out when there is no fix, and a "fixed" hole always names its version.
+    if (fixed is not None and not fixed.strip()) or (raw["Status"] == "fixed" and not fixed):
+        _refuse("a hole whose fixed version does not match its status")
+    vuln = _vuln(raw)
+    if vuln is None:
+        _refuse("a hole OmaKeel cannot read")
+    if fixed and fixed.strip() and not vuln["fixed"]:
+        # A fix exists but its version cannot be shown safely: it still counts as a fix.
+        vuln["fixed"] = "newer version"
+    return vuln
+
+
+def _trivy_secret(target, raw):
+    _row_severity(raw)
+    for key in ("RuleID", "Category", "Title"):
+        _text_field(raw, key)
+    secret = _secret(target, raw)
+    if secret is None or not secret["rule"]:
+        _refuse("a secret OmaKeel cannot read")
+    return secret
+
+
+def _trivy_misconfig(raw):
+    _row_severity(raw)
+    for key in ("ID", "Title", "Type"):
+        _text_field(raw, key)
+    if raw.get("Status") != "FAIL":
+        _refuse("a misconfiguration with a status Trivy does not write here")
+    found = _misconfig(raw)
+    if found is None:
+        _refuse("a misconfiguration OmaKeel cannot read")
+    return found
 
 
 def parse_report(text, image_id):
     """The allowlisted findings of one Trivy JSON report. Raises ParseError for anything that is not one.
 
+    The report must have exactly the shape real Trivy 0.77 writes (above):
+    any other shape, row, severity or status means "could not check".
     Only Results are read: Metadata holds the image's own settings,
     environment variables included, and is never looked at. Misconfigurations
     are kept only for the image's build settings (the target is the image id),
     not for example files that happen to ship inside it.
     """
     if not isinstance(text, str) or len(text) > MAX_TRIVY_OUTPUT:
-        raise parse.ParseError("Trivy printed more than expected")
+        _refuse("Trivy printed more than expected")
     try:
         data = load_strict(text)
     except ValueError:
-        raise parse.ParseError("Trivy did not print JSON") from None
+        _refuse("Trivy did not print JSON")
     if not isinstance(data, dict):
-        raise parse.ParseError("Trivy's report is not an object")
-    # Fails closed: only Trivy's own report for this image counts as read. Real Trivy 0.77 always writes a Results
-    # list, also for a clean image (an os-pkgs entry with no holes, and the image config entry), so a report with
-    # no Results, an entry that is not an object, or a field of the wrong type is "could not check", never clean.
+        _refuse("Trivy's report is not an object")
     metadata = data.get("Metadata") if isinstance(data.get("Metadata"), dict) else {}
-    if data.get("SchemaVersion") != 2 or image_id not in (data.get("ArtifactName"), metadata.get("ImageID")):
-        raise parse.ParseError("not Trivy's report for this image")
+    if (data.get("SchemaVersion") != 2 or data.get("ArtifactType") != "container_image"
+            or image_id not in (data.get("ArtifactName"), metadata.get("ImageID"))):
+        _refuse("not Trivy's report for this image")
     results = data.get("Results")
     if not isinstance(results, list) or not results:
-        raise parse.ParseError("Trivy's report has no results")
+        _refuse("Trivy's report has no results")
+    image_configs = 0
     vulns, secrets, misconfigs, seen = [], [], [], set()
     total_vulns = total_secrets = 0
     for result in results:
-        if not isinstance(result, dict) or not isinstance(result.get("Target"), str):
-            raise parse.ParseError("a Trivy result is not an object with a target")
-        target = result["Target"]
+        if not isinstance(result, dict) or not set(result) <= RESULT_KEYS:
+            _refuse("a Trivy result that is not an object of the known fields")
+        target = _text_field(result, "Target")
+        if result.get("Class") not in RESULT_CLASSES or _text_field(result, "Type", required=False) == "":
+            _refuse("a Trivy result of a class OmaKeel did not ask for")
+        if "MisconfSummary" in result and not isinstance(result["MisconfSummary"], dict):
+            _refuse("Trivy's MisconfSummary is not an object")
+        own = result["Class"] == "config" and target == image_id
+        image_configs += own
         for raw in _entries(result, "Vulnerabilities"):
-            vuln = _vuln(raw)
-            if vuln is None:
-                if SEVERITIES.get(raw.get("Severity")):
-                    raise parse.ParseError("a serious hole OmaKeel cannot read")
-                continue
+            vuln = _trivy_vuln(raw)
             if (vuln["id"], vuln["pkg"]) not in seen:
                 seen.add((vuln["id"], vuln["pkg"]))
                 vulns.append(vuln)
                 total_vulns += 1
+        # Trivy writes a secret entry only for a file with secrets in it.
+        if result["Class"] == "secret" and "Secrets" not in result:
+            _refuse("a secret entry with no secrets")
         for raw in _entries(result, "Secrets"):
-            secret = _secret(target, raw)
-            if secret is None:
-                if SEVERITIES.get(raw.get("Severity")):
-                    raise parse.ParseError("a serious secret OmaKeel cannot read")
-                continue
+            secret = _trivy_secret(target, raw)
             total_secrets += 1
             if len(secrets) < MAX_SECRETS:
                 secrets.append(secret)
-        misconfig_entries = _entries(result, "Misconfigurations")
-        own = target.split(" ", 1)[0] == image_id
-        for raw in misconfig_entries if own else []:
-            found = _misconfig(raw)
-            if found and found["id"] not in {m["id"] for m in misconfigs} and len(misconfigs) < MAX_MISCONFIGS:
+        for raw in _entries(result, "Misconfigurations"):
+            found = _trivy_misconfig(raw)
+            if own and found["id"] not in {m["id"] for m in misconfigs} and len(misconfigs) < MAX_MISCONFIGS:
                 misconfigs.append(found)
+    if image_configs != 1:
+        _refuse("Trivy's report lacks the image's own settings")
     vulns.sort(key=_rank)
     # Every fact a level is scored on is counted over every hole, before the list is cut for the card.
     cves = sorted({v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
@@ -885,7 +963,7 @@ def settled_prefixes(facts):
     """Finding-id prefixes whose absence this scan proves. An image not read this scan proves nothing."""
     if facts["state"] != "ok":
         return []
-    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, BLOCKED_ID]
+    out = [TRIVY_ID, PENDING_ID, BLOCKED_ID]
     # "Could not be checked" is gone once the inspect ran; "not all checked" once every container was read.
     if facts["host"]["state"] == "ok":
         out.append(HOST_FAILED_ID)
@@ -904,10 +982,11 @@ def settled_prefixes(facts):
     if facts["host"]["state"] == "ok" and facts["host"]["complete"]:
         out += list(HOST_PREFIXES)
     read = [image for image in facts["images"] if image["state"] == "ok"]
+    # A "could not check" notice is gone only once its image was read (or, with the whole list read, removed).
     if facts["complete"] and len(read) == len(facts["images"]) and not facts["pending"]:
-        out += list(IMAGE_PREFIXES)
+        out += list(IMAGE_PREFIXES) + [SCAN_FAILED_PREFIX]
     else:
-        out += [prefix + short(image["id"]) for image in read for prefix in IMAGE_PREFIXES]
+        out += [prefix + short(image["id"]) for image in read for prefix in IMAGE_PREFIXES + (SCAN_FAILED_PREFIX,)]
     return out
 
 

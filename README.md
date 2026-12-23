@@ -140,7 +140,7 @@ Removing the plugin leaves your scan data, snoozes, and dismissals in `~/.local/
 - [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
 - [Scoring rules](docs/scoring.md): what each level means and why
 - [AI agent and MCP audit](docs/agent-audit.md): what is read, the OWASP mapping, levels, and the pinned baseline
-- [Opt-in intelligence](docs/intel.md): the five switches that are off by default, what each sends, and what it caches
+- [Opt-in intelligence](docs/intel.md): the seven switches that are off by default, what each sends, and what it caches
 - [The board](docs/board.md): the views, Send to agent, the copy prompt, and the theme contrast promise
 - [Snoozes](docs/snoozes.md): acknowledging, dismissing as expected, restoring, and when a snooze or a dismissal wakes early
 - [Architecture](docs/architecture.md): scanner layers, bar widget, review board, data files, and design choices

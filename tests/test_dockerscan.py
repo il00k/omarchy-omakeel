@@ -37,11 +37,23 @@ def report(image, planted=PLANTED, key=KEY):
             .replace("@@SECRET@@", planted).replace("@@KEY@@", key))
 
 
+def real_report(image, vulns=(), misconfigs=()):
+    """A report in the exact shape real Trivy 0.77 writes for an image: one os-pkgs entry, and the image's own
+    config entry. Rows get the Status Trivy gives them, and an empty list is left out, as Trivy leaves it out."""
+    os_pkgs = {"Target": f"{image} (debian 13.8)", "Class": "os-pkgs", "Type": "debian"}
+    if vulns:
+        os_pkgs["Vulnerabilities"] = [dict({"Status": "fixed" if row.get("FixedVersion") else "affected"}, **row)
+                                      for row in vulns]
+    config = {"Target": image, "Class": "config", "Type": "dockerfile", "MisconfSummary": {"Successes": 20, "Failures": len(misconfigs)}}
+    if misconfigs:
+        config["Misconfigurations"] = list(misconfigs)
+    return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "ArtifactType": "container_image",
+                       "Results": [os_pkgs, config]})
+
+
 def empty_report(image):
     """A clean image as real Trivy 0.77 reports it: an os-pkgs entry with no holes, and the image config entry."""
-    return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [
-        {"Target": f"{image} (debian 13.8)", "Class": "os-pkgs", "Type": "debian"},
-        {"Target": image, "Class": "config", "Type": "dockerfile", "MisconfSummary": {"Successes": 20, "Failures": 0}}]})
+    return real_report(image)
 
 
 def short(image):
@@ -244,8 +256,9 @@ class ImageTests(DeepCase):
         self.assertEqual((vulns["kind"], vulns["category"], vulns["severity"]), ("docker-image-vulns", "docker", "Critical"))
         self.assertEqual(vulns["cves"], ["CVE-2026-1111", "CVE-2026-2222", "CVE-2026-3333", "CVE-2026-5555"])
         p = vulns["params"]
-        # The LOW one is dropped, the duplicate counted once, the GHSA id counted but never linked.
-        self.assertEqual((p["critical"], p["high"], p["fixable"], p["total"]), (1, 4, 3, 5))
+        # The duplicate is counted once, the GHSA id counted but never linked, and the hostile row's fixed version,
+        # unsafe to show, still counts as a fix.
+        self.assertEqual((p["critical"], p["high"], p["fixable"], p["total"]), (1, 4, 4, 5))
         self.assertEqual((p["image"], p["imageId"], p["local"]), ("shop:latest", short(image), False))
         details = {d["id"]: d for d in vulns["cveDetails"]}
         self.assertEqual(details["CVE-2026-1111"], {"id": "CVE-2026-1111", "type": "unknown", "advisory": "openssl 3.5.1-1",
@@ -283,8 +296,8 @@ class ImageTests(DeepCase):
 
     def test_only_unfixed_holes_stay_quiet_even_when_running(self):
         image = self.shop()
-        self.trivy.reports[image] = json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [{"Target": image, "Vulnerabilities": [
-            {"VulnerabilityID": "CVE-2026-7777", "PkgName": "libx", "InstalledVersion": "1", "Severity": "CRITICAL"}]}]})
+        self.trivy.reports[image] = real_report(image, [
+            {"VulnerabilityID": "CVE-2026-7777", "PkgName": "libx", "InstalledVersion": "1", "Severity": "CRITICAL"}])
         self.turn_on()
         vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
         self.assertEqual((vulns["level"], vulns["fixable"], vulns["fix"]), ("quiet", False, None))
@@ -997,7 +1010,7 @@ class ReviewTests(DeepCase):
         vulns = [{"VulnerabilityID": f"CVE-2026-{n:05d}", "PkgName": "libx", "InstalledVersion": "1", "Severity": "HIGH"}
                  for n in range(1500)]
         vulns.append({"VulnerabilityID": "CVE-2099-99999", "PkgName": "liby", "InstalledVersion": "1", "Severity": "HIGH"})
-        self.trivy.reports[image] = json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [{"Target": image, "Vulnerabilities": vulns}]})
+        self.trivy.reports[image] = real_report(image, vulns)
         self.turn_on()
         card = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
         self.assertEqual((card["level"], card["kev"]), ("urgent", ["CVE-2099-99999"]))
@@ -1090,7 +1103,7 @@ class ReviewTests(DeepCase):
             vulns = [{"VulnerabilityID": f"CVE-2026-{n:05d}", "PkgName": "libx", "InstalledVersion": "1",
                       "Severity": "HIGH"} for n in range(dockerscan.MAX_SHOWN_CVES)]
             vulns.append({"VulnerabilityID": last, "PkgName": "liby", "InstalledVersion": "1", "Severity": "HIGH"})
-            return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [{"Target": image, "Vulnerabilities": vulns}]})
+            return real_report(image, vulns)
         self.trivy.reports[image] = body("CVE-2099-00001")
         self.turn_on()
         vuln_id = f"docker:vuln:{short(image)}"
@@ -1141,13 +1154,14 @@ class ReviewTests(DeepCase):
 
 
 def trivy_report(image, vulns):
-    return json.dumps({"SchemaVersion": 2, "ArtifactName": image,
-                       "Results": [{"Target": image, "Class": "os-pkgs", "Vulnerabilities": vulns}]})
+    return real_report(image, vulns)
 
 
 def high(cve, fixed=""):
-    return {"VulnerabilityID": cve, "PkgName": "libx", "InstalledVersion": "1", "FixedVersion": fixed,
-            "Severity": "HIGH"}
+    row = {"VulnerabilityID": cve, "PkgName": "libx", "InstalledVersion": "1", "Severity": "HIGH"}
+    if fixed:
+        row["FixedVersion"] = fixed
+    return row
 
 
 def cached_report(n):
@@ -1391,6 +1405,194 @@ class FailClosedTests(DeepCase):
         doc = self.scan(now=NOW + 60)
         self.assertNotIn(dockerscan.DB_ID, doc["drift"]["resolvedIds"])
         self.assertIn(dockerscan.DB_ID, self.stored_snoozes())
+
+
+# ---- round 6: a report is read only in the exact shape real Trivy 0.77 writes
+
+
+def malformed_shapes(image):
+    """Every malformed report found in review, and variants, each as (why, report dict)."""
+    clean = json.loads(real_report(image, [high("CVE-2026-0001", fixed="2")],
+                                   [{"Type": "Dockerfile Security Check", "ID": "DS-0002", "Title": "root",
+                                     "Severity": "HIGH", "Status": "FAIL"}]))
+    os_pkgs, config = clean["Results"]
+    vuln, misconfig = os_pkgs["Vulnerabilities"][0], config["Misconfigurations"][0]
+    secret_result = {"Target": "/app/.env", "Class": "secret",
+                     "Secrets": [{"RuleID": "aws-secret-access-key", "Category": "AWS", "Title": "AWS", "Severity": "CRITICAL"}]}
+    secret = secret_result["Secrets"][0]
+
+    def results(*entries):
+        return dict(clean, Results=list(entries))
+
+    def with_vuln(**change):
+        return results(dict(os_pkgs, Vulnerabilities=[{k: v for k, v in dict(vuln, **change).items() if v is not ...}]), config)
+
+    def with_misconfig(**change):
+        return results(os_pkgs, dict(config, Misconfigurations=[{k: v for k, v in dict(misconfig, **change).items() if v is not ...}]))
+
+    def with_secret(**change):
+        return results(os_pkgs, config, dict(secret_result, Secrets=[{k: v for k, v in dict(secret, **change).items() if v is not ...}]))
+    return {
+        "{}": {},
+        "Results null": dict(clean, Results=None),
+        "no Results": {k: v for k, v in clean.items() if k != "Results"},
+        "Results empty": results(),
+        "only another image's config": results(dict(config, Target=image_id(9))),
+        "no image config entry": results(os_pkgs),
+        "two image config entries": results(os_pkgs, config, config),
+        "a partial report: config with no class": results(os_pkgs, {k: v for k, v in config.items() if k != "Class"}),
+        "a null entry": results(None, config),
+        "an empty entry": results({}, config),
+        "an entry with no target": results({k: v for k, v in os_pkgs.items() if k != "Target"}, config),
+        "an unknown class": results(dict(os_pkgs, Class="license"), config),
+        "an unknown field": results(dict(os_pkgs, Licenses=[{"Name": "MIT"}]), config),
+        "MisconfSummary not an object": results(os_pkgs, dict(config, MisconfSummary=[1])),
+        "another artifact type": dict(clean, ArtifactType="filesystem"),
+        "schema 1": dict(clean, SchemaVersion=1),
+        "another image": dict(clean, ArtifactName=image_id(9)),
+        "Vulnerabilities null": results(dict(os_pkgs, Vulnerabilities=None), config),
+        "Vulnerabilities empty": results(dict(os_pkgs, Vulnerabilities=[]), config),
+        "Vulnerabilities an object": results(dict(os_pkgs, Vulnerabilities={"a": 1}), config),
+        "Vulnerabilities text": results(dict(os_pkgs, Vulnerabilities="CVE-2026-1111"), config),
+        "a null hole": results(dict(os_pkgs, Vulnerabilities=[None]), config),
+        "Secrets null": results(os_pkgs, config, dict(secret_result, Secrets=None)),
+        "Misconfigurations null": results(os_pkgs, dict(config, Misconfigurations=None)),
+        "Misconfigurations text": results(os_pkgs, dict(config, Misconfigurations="DS-0002")),
+        "hole severity Critical, not CRITICAL": with_vuln(Severity="Critical"),
+        "hole severity LOW, not asked for": with_vuln(Severity="LOW"),
+        "hole severity missing": with_vuln(Severity=...),
+        "hole severity a number": with_vuln(Severity=4),
+        "hole id unreadable": with_vuln(VulnerabilityID="not an id!"),
+        "hole id missing": with_vuln(VulnerabilityID=...),
+        "hole package not text": with_vuln(PkgName=7),
+        "hole version missing": with_vuln(InstalledVersion=...),
+        "hole fixed version not text": with_vuln(FixedVersion=["2"]),
+        "hole status unknown to Trivy": with_vuln(Status="patched"),
+        "hole status missing": with_vuln(Status=...),
+        "hole fixed version empty": with_vuln(FixedVersion=""),
+        "hole status fixed with no version": with_vuln(FixedVersion=..., Status="fixed"),
+        "misconfig id unreadable": with_misconfig(ID="!!!"),
+        "misconfig status fail, lower case": with_misconfig(Status="fail"),
+        "misconfig status PASS": with_misconfig(Status="PASS"),
+        "misconfig severity High": with_misconfig(Severity="High"),
+        "misconfig severity MEDIUM": with_misconfig(Severity="MEDIUM"),
+        "misconfig title missing": with_misconfig(Title=...),
+        "misconfig unreadable in an example file": results(os_pkgs, config, dict(config, Target="usr/share/x/Dockerfile",
+                                                                                 Misconfigurations=[dict(misconfig, ID="!!!")])),
+        "secret severity critical, lower case": with_secret(Severity="critical"),
+        "secret rule missing": with_secret(RuleID=...),
+        "secret rule unreadable": with_secret(RuleID="no spaces allowed"),
+        "secret title missing": with_secret(Title=...),
+        "secret category not text": with_secret(Category=None),
+        "a secret entry with no secrets": results(os_pkgs, config, {"Target": "/app/.env", "Class": "secret"}),
+    }
+
+
+class StrictReportTests(DeepCase):
+    def test_the_real_clean_and_finding_shapes_are_read(self):
+        image = image_id(1)
+        for text in (real_report(image), real_report(image, [high("CVE-2026-0001")]),
+                     json.dumps(dict(json.loads(real_report(image)), Results=[{"Target": image, "Class": "config",
+                                                                                "Type": "dockerfile", "MisconfSummary": {}}]))):
+            dockerscan.parse_report(text, image)
+        go_binary = json.loads(real_report(image))
+        go_binary["Results"][0] = {"Target": "usr/bin/collector", "Class": "lang-pkgs", "Type": "gobinary"}
+        self.assertEqual(dockerscan.parse_report(json.dumps(go_binary), image)["vulnCount"], 0)
+        self.assertEqual(dockerscan.parse_report(support.fixture("trivy-image.json").replace("@@IMAGE_HEX@@", image[7:]),
+                                                 image)["vulnCount"], 5)
+
+    def test_every_malformed_shape_is_could_not_check_in_the_parser(self):
+        image = image_id(1)
+        for why, data in malformed_shapes(image).items():
+            with self.subTest(why):
+                with self.assertRaises(parse.ParseError):
+                    dockerscan.parse_report(json.dumps(data), image)
+
+    def test_every_malformed_shape_is_a_failed_image_in_a_scan_never_read_or_cached(self):
+        image = self.shop()
+        self.turn_on()
+        for n, (why, data) in enumerate(malformed_shapes(image).items()):
+            with self.subTest(why):
+                if os.path.exists(self.cache_path()):
+                    os.unlink(self.cache_path())
+                self.trivy.reports[image] = (0, json.dumps(data), "")
+                doc = self.scan(now=NOW + n * 60)
+                self.assertEqual((doc["dockerDeep"]["read"], doc["dockerDeep"]["failed"]), (0, 1))
+                self.assertIn(f"tool:docker-scan:{short(image)}", self.deep(doc))
+                with open(self.cache_path(), encoding="utf-8") as handle:
+                    entry = json.load(handle)["images"].get(image, {})
+                self.assertNotIn("report", entry)
+
+    def test_fuzzed_reports_either_fail_or_keep_every_deciding_fact(self):
+        import random
+        rng = random.Random(41)
+        image = image_id(1)
+        base = json.loads(support.fixture("trivy-image.json").replace("@@IMAGE_HEX@@", image[7:]))
+
+        def facts(report):
+            return (report["vulnCount"], report["critical"], report["fixable"], report["cves"], report["holes"],
+                    report["secretCount"], [m["id"] for m in report["misconfigs"]])
+        expected = facts(dockerscan.parse_report(json.dumps(base), image))
+        # Fields that only change the words on a card, never a count, an id or a level.
+        display_only = {"Title", "Description", "Message", "Resolution", "PrimaryURL", "References", "Namespace",
+                        "Query", "CauseMetadata", "Code", "Match", "Layer", "StartLine", "EndLine", "PkgID",
+                        "DataSource", "Fingerprint", "Type", "MisconfSummary", "Metadata", "CreatedAt", "ReportID",
+                        "ArtifactID", "Trivy", "PkgName", "InstalledVersion", "Category"}
+        junk = [None, 0, -1, True, "", "x", [], {}, [None], {"a": None}, "CRITICAL", "Critical", "FAIL", 1.5]
+
+        def mutate(node, depth=0):
+            """Damage one random place. Returns (key changed, new value), or (None, None) for a list item."""
+            if isinstance(node, dict) and node:
+                key = rng.choice(sorted(node))
+                if depth > 4 or not isinstance(node[key], (dict, list)) or rng.random() < 0.4:
+                    # Values are damaged, never removed: a removed optional list is how Trivy writes "none"
+                    # (the table test covers every required key going missing).
+                    node[key] = rng.choice(junk)
+                    return key, node[key]
+                inner = mutate(node[key], depth + 1)
+                return inner if inner[0] else (key, ...)
+            if isinstance(node, list) and node:
+                i = rng.randrange(len(node))
+                if depth > 4 or not isinstance(node[i], (dict, list)) or rng.random() < 0.3:
+                    node[i] = rng.choice(junk)
+                    return None, None
+                return mutate(node[i], depth + 1)
+            return None, None
+        # A new value that is itself well formed (an id, a severity OmaKeel asked for) is a different finding, not damage.
+        ids = {"VulnerabilityID": dockerscan.VULN_ID, "ID": dockerscan.CHECK_ID, "RuleID": dockerscan.RULE,
+               "Severity": re.compile("HIGH|CRITICAL"), "FixedVersion": re.compile(r".*\S.*")}
+        survived = 0
+        for _ in range(600):
+            data = json.loads(json.dumps(base))
+            key, value = mutate(data)
+            try:
+                report = dockerscan.parse_report(json.dumps(data), image)
+            except parse.ParseError:
+                continue
+            survived += 1
+            if key in ids and isinstance(value, str) and ids[key].fullmatch(value):
+                continue
+            if key not in display_only:
+                self.assertEqual(facts(report), expected, f"damage to {key} changed a deciding fact")
+        self.assertGreater(survived, 0, "the fuzz reached display-only fields too")
+
+    def test_a_snoozed_could_not_check_notice_is_kept_until_its_image_is_read(self):
+        image = self.shop()
+        self.trivy.reports[image] = (1, "", "cache may be in use by another process")
+        self.turn_on()
+        self.scan()
+        notice = f"tool:docker-scan:{short(image)}"
+        code, _, err = self.machine.invoke("snooze", notice, "--days", "7")
+        self.assertEqual(code, 0, err)
+        # Next scan Trivy is gone: the image is not read, so the snooze stays.
+        del self.machine.tools["trivy"]
+        self.scan(now=NOW + 60)
+        self.assertIn(notice, self.stored_snoozes())
+        # Read for real: the notice is gone and so is its snooze.
+        self.machine.tools["trivy"] = "/usr/bin/trivy"
+        self.trivy.reports[image] = report(image)
+        self.scan(now=NOW + 120)
+        self.assertNotIn(notice, self.stored_snoozes())
 
 
 # ---- the commands themselves

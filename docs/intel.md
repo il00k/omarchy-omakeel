@@ -193,7 +193,20 @@ all of them, not only the 150 listed in detail, so a known-exploited or
 fixable one is never missed. The card itself lists up to 300 CVE ids, KEV
 ones first, with details for the 150 most serious. A report counts as read only when it is
 Trivy's own (schema 2) for this image; `{}` or a report for another image is
-"Could not check the image". A scan served
+"Could not check the image".
+
+The accepted shape is exactly what real Trivy 0.77 writes, captured from six local images (alpine, a Debian
+service, a Node.js image, a static Go binary close to a scratch image, and two app images, one with Java
+archives). Every report had `SchemaVersion` 2, `ArtifactType` `container_image`, and exactly one image config
+entry (`Class` `config`, `Type` `dockerfile`, `Target` the image id). The other entries were `os-pkgs` and
+`lang-pkgs` (the Go binary image had no `os-pkgs` at all), plus `secret` for a file with a key. A clean entry
+leaves its list out; it is never `null` or empty. With only High and Critical asked for, every row's
+`Severity` is `HIGH` or `CRITICAL`, spelled so. A hole's `Status` is one of Trivy's own (`affected`, `fixed`,
+`fix_deferred`, `will_not_fix` were seen), a `fixed` hole names its `FixedVersion`, and a misconfiguration is
+listed only with `Status` `FAIL`. Anything else, of any scanner (another severity spelling, a missing or null
+field, an unknown status, class or field, a row OmaKeel cannot read), makes the image "Could not check the
+image": never clean, never cached as read. A cached entry is checked against the same rules and must agree
+with itself. A scan served
 wholly from the cache still says when the reports were read with older data,
 and the cache file drops its biggest reports first rather than grow past the 4 MiB
 OmaKeel reads back, so one huge image is read again instead of every other one. With the host CVE check off, the deep scan reads OmaKeel's
