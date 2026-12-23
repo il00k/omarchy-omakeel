@@ -133,7 +133,7 @@ class DeepCase(DockerCase):
         doc = doc or self.machine.document()
         prefixes = dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES + (
             dockerscan.TRIVY_ID, dockerscan.DB_ID, dockerscan.SCAN_FAILED_PREFIX, dockerscan.PENDING_ID,
-            dockerscan.HOST_FAILED_ID)
+            dockerscan.HOST_FAILED_ID, dockerscan.OVER_ID, dockerscan.KEV_ID)
         return {f["id"]: f for f in doc["findings"] if f["id"].startswith(prefixes)}
 
     def cache_path(self):
@@ -992,6 +992,79 @@ class ReviewTests(DeepCase):
         self.assertEqual(card["cves"][0], "CVE-2099-99999")
         self.assertEqual(len(card["cves"]), dockerscan.MAX_SHOWN_CVES)
         self.assertEqual(card["params"]["total"], 1501)
+
+    def test_a_could_not_check_notice_is_resolved_only_once_its_image_is_read(self):
+        image = self.shop()
+        self.trivy.reports[image] = (1, "", "FATAL broken")
+        self.turn_on()
+        self.scan()
+        notice = f"tool:docker-scan:{short(image)}"
+        # Next scan the image only waits (budget): the notice goes, but it is not resolved.
+        self.clock.step = 0
+        with mock.patch.object(dockerscan, "BUDGET_SECONDS", 0):
+            doc = self.scan(now=NOW + DAY)
+        self.assertNotIn(notice, self.deep(doc))
+        self.assertNotIn(notice, doc["drift"]["resolvedIds"])
+
+    def test_a_could_not_check_notice_is_resolved_when_its_image_is_read(self):
+        image = self.shop()
+        self.trivy.reports[image] = (1, "", "FATAL broken")
+        self.turn_on()
+        self.scan()
+        self.trivy.reports[image] = report(image)
+        doc = self.scan(now=NOW + DAY)
+        self.assertIn(f"tool:docker-scan:{short(image)}", doc["drift"]["resolvedIds"])
+
+    def test_a_partial_container_notice_is_not_resolved_by_a_failed_inspect(self):
+        self.shop(1)
+        self.shop(2, mounts=[(f"/srv/{n}", f"/m/{n}") for n in range(dockerscan.MAX_MOUNTS + 1)])
+        self.turn_on()
+        self.assertIn(dockerscan.HOST_PARTIAL_ID, self.deep(self.scan()))
+        real = self.docker
+        self.machine.routes["docker container"] = lambda argv: (0, "garbage\n", "") if docker.HOST_FORMAT in argv else real(argv)
+        doc = self.scan(now=NOW + 60)
+        self.assertNotIn(dockerscan.HOST_PARTIAL_ID, doc["drift"]["resolvedIds"])
+
+    def test_images_past_the_cap_are_a_quiet_coverage_notice(self):
+        for n in (1, 2, 3):
+            self.shop(n, running=False)
+        self.turn_on()
+        with mock.patch.object(dockerscan, "MAX_IMAGES", 2):
+            notice = self.deep(self.scan())[dockerscan.OVER_ID]
+        self.assertEqual((notice["kind"], notice["level"], notice["params"]), ("tool-docker-scan-over", "quiet", {"count": 1, "max": 2}))
+        self.assertEqual(notice["dismissBlock"], "coverage")
+
+    def test_a_missing_exploited_list_is_a_notice_only_when_host_cves_is_off(self):
+        self.shop()
+        self.turn_on()
+        # Host CVEs on: its own "CISA's exploited list is not available" notice already says it.
+        self.assertNotIn(dockerscan.KEV_ID, self.deep(self.scan()))
+        self.machine.invoke("config", "--set", "host_cves=off")
+        notice = self.deep(self.scan(now=NOW + 60))[dockerscan.KEV_ID]
+        self.assertEqual((notice["kind"], notice["level"]), ("tool-docker-kev-unavailable", "quiet"))
+        self.write_kev("CVE-2026-1111")
+        self.assertNotIn(dockerscan.KEV_ID, self.deep(self.scan(now=NOW + 120)))
+
+    def test_a_cve_change_past_the_listed_ones_still_wakes_a_dismissal(self):
+        image = self.shop(running=False)
+
+        def body(last):
+            vulns = [{"VulnerabilityID": f"CVE-2026-{n:05d}", "PkgName": "libx", "InstalledVersion": "1",
+                      "Severity": "HIGH"} for n in range(dockerscan.MAX_SHOWN_CVES)]
+            vulns.append({"VulnerabilityID": last, "PkgName": "liby", "InstalledVersion": "1", "Severity": "HIGH"})
+            return json.dumps({"Results": [{"Target": image, "Vulnerabilities": vulns}]})
+        self.trivy.reports[image] = body("CVE-2099-00001")
+        self.turn_on()
+        vuln_id = f"docker:vuln:{short(image)}"
+        before = self.deep(self.scan())[vuln_id]
+        code, _, err = self.machine.invoke("dismiss", vuln_id)
+        self.assertEqual(code, 0, err)
+        os.unlink(self.cache_path())
+        self.trivy.reports[image] = body("CVE-2099-00002")
+        after = self.deep(self.scan(now=NOW + 60))[vuln_id]
+        self.assertEqual(before["cves"], after["cves"], "the listed ids are the same")
+        self.assertNotEqual(before["fingerprint"], after["fingerprint"])
+        self.assertFalse(after["dismissed"])
 
     def facts_now(self):
         return collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW,

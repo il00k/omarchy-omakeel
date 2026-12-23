@@ -73,6 +73,8 @@ const DEEP_SAMPLES = [
   notice("tool-docker-scan-pending", "tool:docker-scan-pending", { count: 3 }),
   notice("tool-docker-host-failed", "tool:docker-host", { reason: "timed-out" }),
   notice("tool-docker-host-partial", "tool:docker-host-partial", { count: 2 }),
+  notice("tool-docker-scan-over", "tool:docker-scan-over", { count: 5, max: 40 }),
+  notice("tool-docker-kev-unavailable", "tool:docker-kev"),
 ]
 
 // The dockerDeep summary the scanner writes beside the findings.

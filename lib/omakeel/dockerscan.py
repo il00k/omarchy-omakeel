@@ -23,6 +23,7 @@ parse.IMAGE_ID, given after "--". With the switch off, gather() runs nothing.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import posixpath
 import re
@@ -76,6 +77,8 @@ SCAN_FAILED_PREFIX = "tool:docker-scan:"
 PENDING_ID = "tool:docker-scan-pending"
 HOST_FAILED_ID = "tool:docker-host"
 HOST_PARTIAL_ID = "tool:docker-host-partial"
+OVER_ID = "tool:docker-scan-over"
+KEV_ID = "tool:docker-kev"
 
 # Trivy's id for "the image runs as root". Its other build checks share one card.
 ROOT_CHECKS = ("DS-0002", "DS002", "AVD-DS-0002")
@@ -671,7 +674,9 @@ def _vuln_findings(image, kev_set, folders):
     shown = sorted(vulns, key=lambda v: v["id"] not in kev_set)[:4]
     proof += [f"{v['id']} in {v['pkg']} {v['installed']}" + (f", fixed in {v['fixed']}" if v["fixed"] else ", no fix yet")
               for v in shown]
-    params = dict(_image_params(image), critical=critical, high=len(vulns) - critical, fixable=fixable,
+    # The fingerprint sees every CVE id, not only the ones listed, so a changed hole past the list wakes a dismissal.
+    cve_set = hashlib.sha256(",".join(report["cves"]).encode("ascii")).hexdigest()[:16]
+    params = dict(_image_params(image), critical=critical, high=len(vulns) - critical, fixable=fixable, cveSet=cve_set,
                   total=report["vulnCount"], kevCount=len(kev_hits))
     return [_spec(f"{VULN_PREFIX}{short(image['id'])}", "docker-image-vulns", params,
                   _pull(image) if fixable else None, "container" if image["containers"] else "image",
@@ -739,7 +744,7 @@ def _host_findings(host, folders):
     return out
 
 
-def findings(facts, posture):
+def findings(facts, posture, kev_notice=False):
     """Finding specs for model.py to wrap: notices, risky settings, then each image."""
     if facts["state"] != "ok":
         return []
@@ -762,6 +767,13 @@ def findings(facts, posture):
     elif trivy["db"] == "stale":
         out.append(_spec(DB_ID, "tool-trivy-db-stale", proof=["Trivy could not download today's vulnerability data, "
                                                                "so it used the copy it already has."]))
+    if facts.get("over"):
+        out.append(_spec(OVER_ID, "tool-docker-scan-over", {"count": facts["over"], "max": MAX_IMAGES},
+                         proof=[f"{facts['over']} images past the first {MAX_IMAGES} were not read."]))
+    if kev_notice and facts.get("kevStatus") == "unavailable":
+        # With Host CVEs off, nothing else says the exploited list is missing, and no image card can be Urgent.
+        out.append(_spec(KEV_ID, "tool-docker-kev-unavailable",
+                         proof=["CISA's exploited list could not be read, and there is no saved copy."]))
     if facts["pending"]:
         out.append(_spec(PENDING_ID, "tool-docker-scan-pending", {"count": facts["pending"]},
                          proof=[f"{facts['pending']} images did not fit in this scan's time and wait for the next one."]))
@@ -782,15 +794,28 @@ def findings(facts, posture):
 
 
 def unproven(finding_id, settled):
-    """True for a deep scan card whose absence this scan did not prove, so drift must not call it resolved."""
-    return finding_id.startswith(IMAGE_PREFIXES + HOST_PREFIXES) and not finding_id.startswith(tuple(settled))
+    """True for a deep scan card or notice whose absence this scan did not prove, so drift must not call it resolved.
+
+    A card is proven gone when its image or container was read. A notice
+    that one image could not be read is gone for good only once that image
+    is read; one about the containers' settings, once they were all read.
+    """
+    def proven(card_id):
+        return card_id.startswith(tuple(settled))
+    if finding_id.startswith(IMAGE_PREFIXES + HOST_PREFIXES):
+        return not proven(finding_id)
+    if finding_id.startswith(SCAN_FAILED_PREFIX):
+        return not proven(VULN_PREFIX + finding_id[len(SCAN_FAILED_PREFIX):])
+    if finding_id in (HOST_FAILED_ID, HOST_PARTIAL_ID):
+        return not proven(PRIVILEGED_PREFIX)
+    return False
 
 
 def settled_prefixes(facts):
     """Finding-id prefixes whose absence this scan proves. An image not read this scan proves nothing."""
     if facts["state"] != "ok":
         return []
-    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID]
+    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID, OVER_ID, KEV_ID]
     if facts["host"]["state"] == "ok" and facts["host"]["complete"]:
         out += list(HOST_PREFIXES)
     read = [image for image in facts["images"] if image["state"] == "ok"]

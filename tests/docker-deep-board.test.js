@@ -257,7 +257,7 @@ test("a known-exploited hole in an image no container runs says Warning, never m
 test("a deep scan gap is never all clear on the bar: it shows ? and names what was not checked", () => {
   const summary = { urgent: 0, warning: 0, quiet: 1, barVisible: false }
   const gaps = ["tool-trivy-missing", "tool-trivy-db-failed", "tool-docker-scan-failed", "tool-docker-scan-pending",
-    "tool-docker-host-failed", "tool-docker-host-partial"]
+    "tool-docker-host-failed", "tool-docker-host-partial", "tool-docker-scan-over", "tool-docker-kev-unavailable"]
   for (const kind of gaps) {
     const f = sample(kind)
     assert.equal(M.barState(summary, [f]), "unknown", kind)
@@ -269,6 +269,7 @@ test("a deep scan gap is never all clear on the bar: it shows ? and names what w
   // Older vulnerability data still covers the check, like a stale KEV copy.
   assert.equal(M.barState(summary, [sample("tool-trivy-db-stale")]), "clear")
   assert.equal(M.describe(sample("tool-docker-host-partial"), t).title, "Some running containers' settings were not checked: 2")
+  assert.equal(M.describe(sample("tool-docker-scan-over"), t).title, "Images not checked, because OmaKeel reads at most 40: 5")
 })
 
 test("an image's CVE rows never use Arch's wording", () => {

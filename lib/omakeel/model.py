@@ -719,7 +719,8 @@ def build_findings(facts):
     if config["docker"]:
         found += _spec_findings(facts, docker.findings(_docker_facts(facts)))
     if config["docker"] and config["docker_deep"]:
-        found += _spec_findings(facts, dockerscan.findings(_deep_facts(facts), _docker_facts(facts)))
+        found += _spec_findings(facts, dockerscan.findings(_deep_facts(facts), _docker_facts(facts),
+                                                           kev_notice=not config["host_cves"]))
     found += _spec_findings(facts, intel.findings(facts))
     return intel.enrich_cve_details(found, facts)
 

@@ -54,7 +54,9 @@ var DEEP_KEYS = {
   "tool-docker-scan-failed": "deep.tool.scan-failed",
   "tool-docker-scan-pending": "deep.tool.scan-pending",
   "tool-docker-host-failed": "deep.tool.host-failed",
-  "tool-docker-host-partial": "deep.tool.host-partial"
+  "tool-docker-host-partial": "deep.tool.host-partial",
+  "tool-docker-scan-over": "deep.tool.scan-over",
+  "tool-docker-kev-unavailable": "deep.tool.kev-unavailable"
 }
 var DEEP_KINDS = Object.keys(DEEP_KEYS)
 // The deep kinds about one image, and about one running container's settings.
@@ -292,6 +294,7 @@ function i18nArgs(f) {
   if (DEEP_IMAGE_KINDS.indexOf(kind) >= 0) return [p.image || "", countOf(p.count)]
   if (DEEP_CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || ""]
   if (kind === "tool-docker-scan-pending" || kind === "tool-docker-host-partial") return [countOf(p.count)]
+  if (kind === "tool-docker-scan-over") return [countOf(p.count), countOf(p.max)]
   return []
 }
 
@@ -383,7 +386,9 @@ var COVERAGE_GAPS = {
   "tool-docker-scan-failed": "deep.coverage.scan-failed",
   "tool-docker-scan-pending": "deep.coverage.scan-pending",
   "tool-docker-host-failed": "deep.coverage.host-failed",
-  "tool-docker-host-partial": "deep.coverage.host-partial"
+  "tool-docker-host-partial": "deep.coverage.host-partial",
+  "tool-docker-scan-over": "deep.coverage.scan-over",
+  "tool-docker-kev-unavailable": "deep.coverage.kev-unavailable"
 }
 
 function coverageGaps(findings) {
