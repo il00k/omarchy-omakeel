@@ -318,7 +318,10 @@ def parse_report(text, image_id):
     vulns.sort(key=_rank)
     # Every fact a level is scored on is counted over every hole, before the list is cut for the card.
     cves = sorted({v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
+    # The fingerprint of every hole: a fixed version or severity changing on one past the listed ones still wakes.
+    every = "\n".join(sorted(f"{v['id']}\t{v['pkg']}\t{v['fixed']}\t{v['severity']}" for v in vulns))
     return {"vulns": vulns[:MAX_VULNS], "vulnCount": total_vulns, "cves": cves,
+            "holes": hashlib.sha256(every.encode("utf-8")).hexdigest()[:16],
             "critical": sum(v["severity"] == "Critical" for v in vulns), "fixable": sum(bool(v["fixed"]) for v in vulns),
             "secrets": secrets, "secretCount": total_secrets, "misconfigs": sorted(misconfigs, key=lambda m: m["id"])}
 
@@ -345,7 +348,10 @@ def _report_from_cache(raw):
     ids = raw.get("cves") if isinstance(raw.get("cves"), list) else []
     cves = sorted({c for c in ids if isinstance(c, str) and parse.CVE_ID.match(c)}
                   | {v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
-    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "cves": cves,
+    holes = raw.get("holes")
+    if not isinstance(holes, str) or not re.fullmatch(r"[0-9a-f]{16}", holes):
+        return None
+    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "cves": cves, "holes": holes,
             "critical": max(counts[2], sum(v["severity"] == "Critical" for v in vulns)),
             "fixable": max(counts[3], sum(bool(v["fixed"]) for v in vulns)),
             "secrets": secrets, "secretCount": max(counts[1], len(secrets)), "misconfigs": misconfigs}
@@ -694,8 +700,8 @@ def _vuln_findings(image, kev_set, folders):
     shown = sorted(vulns, key=lambda v: v["id"] not in kev_set)[:4]
     proof += [f"{v['id']} in {v['pkg']} {v['installed']}" + (f", fixed in {v['fixed']}" if v["fixed"] else ", no fix yet")
               for v in shown]
-    # The fingerprint sees every CVE id, not only the ones listed, so a changed hole past the list wakes a dismissal.
-    cve_set = hashlib.sha256(",".join(report["cves"]).encode("ascii")).hexdigest()[:16]
+    # The fingerprint sees every hole, not only the ones listed, so a changed hole past the list wakes a dismissal.
+    cve_set = report["holes"]
     params = dict(_image_params(image), critical=critical, high=report["vulnCount"] - critical, fixable=fixable, cveSet=cve_set,
                   total=report["vulnCount"], kevCount=len(kev_hits))
     return [_spec(f"{VULN_PREFIX}{short(image['id'])}", "docker-image-vulns", params,

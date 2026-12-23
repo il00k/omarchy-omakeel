@@ -190,7 +190,8 @@ edited cache is ignored.
 Every CVE id of an image is kept, with no cap beyond Trivy's 16 MiB report,
 and the KEV match, the fingerprint and the critical and fixable counts use
 all of them, not only the 150 listed in detail, so a known-exploited or
-fixable one is never missed. A report counts as read only when it is
+fixable one is never missed. The card itself lists up to 300 CVE ids, KEV
+ones first, with details for the 150 most serious. A report counts as read only when it is
 Trivy's own (schema 2) for this image; `{}` or a report for another image is
 "Could not check the image". A scan served
 wholly from the cache still says when the reports were read with older data,

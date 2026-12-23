@@ -378,8 +378,8 @@ class RedactionTests(DeepCase):
                                                 "category": "AWS", "severity": "Critical"})
         self.assertEqual(parsed["secrets"][1]["path"], "")
         self.assertEqual({key for v in parsed["vulns"] for key in v}, {"id", "pkg", "installed", "fixed", "severity"})
-        self.assertEqual(set(parsed), {"vulns", "vulnCount", "cves", "critical", "fixable", "secrets", "secretCount",
-                                       "misconfigs"})
+        self.assertEqual(set(parsed), {"vulns", "vulnCount", "cves", "critical", "fixable", "holes", "secrets",
+                                       "secretCount", "misconfigs"})
 
     def test_an_error_from_trivy_never_carries_its_output_into_the_document(self):
         image = self.shop()
@@ -1115,7 +1115,7 @@ class ReviewTests(DeepCase):
 
     def test_a_cache_too_big_to_read_back_drops_its_oldest_reports(self):
         cache = {"dbAttemptAt": None, "java": False, "db": "fresh", "dbUpdatedAt": None, "images": {
-            image_id(n): {"scannedAt": NOW - n, "report": {"vulns": [], "vulnCount": 0, "critical": 0, "fixable": 0,
+            image_id(n): {"scannedAt": NOW - n, "report": {"vulns": [], "vulnCount": 0, "critical": 0, "fixable": 0, "holes": "0" * 16,
                                                           "cves": [f"CVE-2026-{c:05d}" for c in range(50)],
                                                           "secrets": [], "secretCount": 0, "misconfigs": []}}
             for n in range(1, 6)}}
@@ -1150,6 +1150,11 @@ def high(cve, fixed=""):
             "Severity": "HIGH"}
 
 
+def model_words(card):
+    """The card's params and kind, which the board's words come from."""
+    return json.dumps([card["kind"], card["params"], card["fixable"]])
+
+
 class FailClosedTests(DeepCase):
     def test_a_kev_cve_after_twenty_thousand_others_is_still_urgent_and_in_the_fingerprint(self):
         self.write_kev("CVE-2099-99999")
@@ -1172,6 +1177,25 @@ class FailClosedTests(DeepCase):
         card = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
         self.assertEqual((card["level"], card["fixable"], card["params"]["fixable"]), ("warning", True, 1))
         self.assertEqual(card["params"]["high"], 1)
+
+    def test_only_fixable_hole_outside_the_listed_ones_is_counted_and_a_change_to_it_wakes_a_dismissal(self):
+        image = self.shop()
+        unfixed = [dict(high(f"CVE-2026-{n:05d}"), Severity="CRITICAL") for n in range(160)]
+        self.trivy.reports[image] = trivy_report(image, unfixed + [high("CVE-2026-99999", fixed="9")])
+        self.turn_on()
+        vuln_id = f"docker:vuln:{short(image)}"
+        card = self.deep(self.scan())[vuln_id]
+        self.assertEqual((card["level"], card["params"]["fixable"], card["params"]["total"]), ("warning", 1, 161))
+        self.assertNotIn("none of them has a fixed version", model_words(card))
+        code, _, err = self.machine.invoke("dismiss", vuln_id)
+        self.assertEqual(code, 0, err)
+        # Only that hidden hole's fixed version changes: same counts, same listed ids, still a new fingerprint.
+        os.unlink(self.cache_path())
+        self.trivy.reports[image] = trivy_report(image, unfixed + [high("CVE-2026-99999", fixed="10")])
+        after = self.deep(self.scan(now=NOW + 60))[vuln_id]
+        self.assertEqual((after["params"]["fixable"], after["cves"]), (1, card["cves"]))
+        self.assertNotEqual(after["fingerprint"], card["fingerprint"])
+        self.assertFalse(after["dismissed"])
 
     def test_an_image_docker_did_not_describe_is_a_gap_never_all_clear(self):
         dirty = self.shop(1)

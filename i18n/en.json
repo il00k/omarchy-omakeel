@@ -505,7 +505,7 @@
   "deep.row.container": "runs %1",
   "reach.image": "An image on this computer, not running",
   "deep.vulns.title": "%1 has known security holes: %2 critical, %3 high",
-  "deep.vulns.why": "Trivy found published security holes (CVEs) in software inside the image %1: %5 in all, and a fixed version already exists for %4 of them, so a newer copy of the image may include the fix. The list below names each one, the software it is in, and the version that fixes it.",
+  "deep.vulns.why": "Trivy found published security holes (CVEs) in software inside the image %1: %5 in all, and a fixed version already exists for %4 of them, so a newer copy of the image may include the fix. The list below shows up to 300 of them, known-exploited ones first, with the software and the fixing version for the 150 most serious; the numbers count every one.",
   "deep.vulns.kev.why": "At least one of the security holes in the image %1 is on the US government's list of holes that attackers are using right now (the KEV list). That makes it the most urgent kind. Trivy found %5 in all, and a fixed version already exists for %4 of them.",
   "deep.vulns.kev.idle.why": "At least one of the security holes in the image %1 is on the US government's list of holes that attackers are using right now (the KEV list). No container runs this image now, so it is a Warning; it becomes Urgent if you start a container from it. Trivy found %5 in all, and a fixed version already exists for %4 of them.",
   "deep.vulns.unfixed.why": "Trivy found published security holes (CVEs) in software inside the image %1 (%5 in all), and none of them has a fixed version yet. There is nothing to download for now. This is for your awareness, and the card wakes up when a fix appears.",
