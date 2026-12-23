@@ -129,7 +129,7 @@ def parse_docker_ps(text):
     port, and last (equal to port unless this is a wide range).
     """
     published = []
-    for line in _text(text).splitlines():
+    for line in docker_lines(text):
         if not line.strip():
             continue
         name, _, ports = line.partition("\t")
@@ -159,7 +159,7 @@ def parse_docker_ids(text):
     raises ParseError: Docker never prints one, so the output is not Docker's.
     """
     ids = []
-    for line in _text(text).splitlines():
+    for line in docker_lines(text):
         line = line.strip()
         if not line:
             continue
@@ -170,15 +170,23 @@ def parse_docker_ids(text):
     return ids
 
 
+def docker_lines(text):
+    """The records of docker output. Only "\n" ends one, with a trailing "\r" dropped.
+
+    Docker's json escapes "\n" inside a value, but not every character
+    str.splitlines() breaks on, such as U+0085, so splitlines() could split
+    one record into two.
+    """
+    return [line.removesuffix("\r") for line in _text(text).split("\n")]
+
+
 def _each_line(text, read):
     """read(line) for every non-empty line, skipping a line it cannot read.
 
     One odd line (one container or image) must never hide the rest. Only
     output with no readable line at all raises ParseError.
     """
-    # Only "\n" ends a record. Docker's json escapes it inside a value, but not
-    # every character str.splitlines() breaks on, such as U+0085.
-    lines = [line for line in _text(text).split("\n") if line.strip()]
+    lines = [line for line in docker_lines(text) if line.strip()]
     out = []
     for line in lines:
         try:
