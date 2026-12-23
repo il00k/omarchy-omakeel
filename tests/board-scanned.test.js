@@ -561,6 +561,7 @@ test("every catalog key is read by the board, the bar widget, or a key family Mo
   const machine = MACHINE_SAMPLES.concat([
     runtime("a", { fixed: null }, { reach: "runtime-installed", fix: "mise uninstall node@1.0.0" }),
     kernelFlaw("exposure-active", { fixed: null }),
+    runtime("b", { fixed: "20.18.2", newLine: true }, { reach: "runtime-active", fix: "mise use -g node@20.18.2" }),
   ])
   for (const f of INTEL_SAMPLES.concat(advisories, DOCKER_SAMPLES, machine)) { M.describe(f, recording); M.fixPlan(f, recording); M.rowContext(f, recording) }
   const families = [

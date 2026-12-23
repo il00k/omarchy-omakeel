@@ -120,10 +120,13 @@ One finding covers one tool at one version, with every serious flaw known in it.
 | The same, but the version is only installed, not your default | **Warning** |
 | A flaw on CISA's exploited list | **Urgent** in use, **Warning** installed |
 | A Critical or High flaw with no fixed release yet | **Quiet** |
-| Medium, Low or unrated flaws | No finding. The **Machine scan** card counts them |
+| A Node.js line that gets no more fixes, with a Critical or High flaw fixed only on a newer line | Like a fixed flaw (**Urgent** in use, **Warning** installed). The card names the first fixed release on the newer line |
+| Medium, Low or unrated flaws | No finding |
 
 - A version is affected only when the list's range includes it exactly. For Node.js that means inside the `vulnerable` range and outside the `patched` one, so 26.13.1 and 26.15.0 are affected by a flaw patched in `^26.15.1`, and 26.15.1 is not. A range OmaKeel cannot read, or a prerelease build, is "could not tell" and never a finding.
 - A tool pacman installed (`/usr/bin/node` from the `nodejs` package, for example) is left to the Arch advisory check, and a CVE the Arch check already lists is never shown twice.
+- A Node.js line that no longer gets updates may not appear in new advisories at all, so keep your default on a line that still gets security releases.
+- Go is never run: its version comes from the `VERSION` file of its install, because `go version` can download a newer Go when a project or `go.env` asks for one.
 - The fix is a command to copy for mise and nvm: `mise use -g node@26.15.1` for the version in use, or `mise uninstall node@26.13.1` for one only installed. A tool installed by hand gets plain guidance and no command.
 - The fingerprint holds the tool, version, where it lives, the CVEs, the severity and the fixed release. Whether the version is your default is left out, like whether a package is loaded, so switching your default does not wake a snooze.
 
@@ -141,7 +144,7 @@ Each kernel finding says, in words and with a shape, whether this computer is ex
 | **Exposure unknown** | ? | OmaKeel does not know which module the flaw needs, or could not read `/proc/modules` | **Warning** when Critical, **Quiet** when High |
 
 - A flaw on CISA's exploited list is **Urgent** unless its fix is already installed.
-- Only Critical and High flaws are findings. A flaw OSV lists without a range OmaKeel can read (only git commits, for example) is "could not tell", counted on the **Machine scan** card, and never a finding.
+- Only Critical and High flaws are findings. A flaw OSV lists without a range OmaKeel can read (only git commits, for example) is "could not tell", and never a finding.
 - The module table is small on purpose: a few known CVE ids, and the subsystems their summaries start with (`net/tls:`, `netfilter: nf_tables:`, `ksmbd:`, `bluetooth:` and a few more). Everything else is **Exposure unknown**.
 - OSV can take half a minute or more to answer for a kernel version, so OmaKeel reads its answer page by page (at most 4 pages, 50 seconds each) and checks the 25 most relevant flaws a scan: those in the module table first, then those on CISA's exploited list, then the newest. The answer is saved for 24 hours, so only the first scan of a day waits for it.
 - A flaw the Arch check already lists is left to it.
@@ -149,7 +152,7 @@ Each kernel finding says, in words and with a shape, whether this computer is ex
 
 ### Dismissing developer tool and kernel findings
 
-A Warning or Quiet developer tool or kernel finding can be dismissed as expected, for example an old Node.js a project needs, or a kernel flaw in a module you never load. An **Urgent** one (an **Active exposure**, or the version in use with a fix out) cannot, like every urgent finding: acknowledge it for 7 or 30 days while you update. A dismissed **Not exposed right now** flaw comes back as soon as its module loads, because it then becomes urgent. See [snoozes.md](snoozes.md#what-cannot-be-dismissed).
+A Warning or Quiet developer tool or kernel finding can be dismissed as expected, for example an old Node.js a project needs, or a kernel flaw in a module you never load. An **Urgent** one (an **Active exposure**, or the version in use with a fix out) cannot, like every urgent finding: acknowledge it for 7 or 30 days while you update. A dismissed **Not exposed right now** flaw comes back when it becomes urgent: its module loads and a fixed kernel is out. With no fix yet, a loaded module makes it a **Warning**, and the dismissal holds. See [snoozes.md](snoozes.md#what-cannot-be-dismissed).
 
 ### When the lists cannot be reached
 

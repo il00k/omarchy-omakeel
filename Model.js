@@ -214,7 +214,10 @@ function kindKeyBase(kind) {
 function whySuffix(f) {
   if (f && (f.kind === "docker-image-old" || f.kind === "docker-image-replaced")) return f.params && f.params.age === "very-old" ? "very-old.why" : "why"
   // A developer tool: in use or only installed, and whether a fixed release exists.
-  if (f && f.kind === "runtime-cve") return (f.reach === "runtime-installed" ? "installed." : "") + (isText(f.fixed) ? "" : "nofix.") + "why"
+  if (f && f.kind === "runtime-cve") {
+    if (f.reach !== "runtime-installed" && isText(f.fixed) && f.params && f.params.newLine === true) return "newline.why"
+    return (f.reach === "runtime-installed" ? "installed." : "") + (isText(f.fixed) ? "" : "nofix.") + "why"
+  }
   // A kernel flaw: its exposure state.
   if (f && f.kind === "kernel-cve") return exposureKey(f) + ".why"
   if (!f || f.kind !== "osv-advisory") return "why"
@@ -235,7 +238,8 @@ function fixSuffix(f) {
   if (f && f.kind === "runtime-cve") {
     if (!isText(f.fixed) && f.reach !== "runtime-installed") return "nofix.fix"
     if (copyable(f) === "") return "manual.fix"
-    return f.reach === "runtime-installed" ? "installed.fix" : "fix"
+    if (f.reach === "runtime-installed") return "installed.fix"
+    return p.newLine === true ? "newline.fix" : "fix"
   }
   if (f && f.kind === "kernel-cve") {
     if (f.reach === "exposure-reboot") return "reboot.fix"
@@ -833,10 +837,10 @@ function machinePosture(doc, t) {
   var m = doc && doc.machine && typeof doc.machine === "object" ? doc.machine : null
   var row = { key: "machine", label: t("posture.machine"), value: t("posture.off"), tone: "muted" }
   if (!m || (!m.runtimes && !m.kernel)) return row
-  if (m.feeds && m.feeds.state === "unavailable") return { key: "machine", label: row.label, value: t("posture.machine.offline"), tone: "muted" }
+  if (m.feeds && m.feeds.state === "unavailable" && m.feeds.answered !== true) return { key: "machine", label: row.label, value: t("posture.machine.offline"), tone: "muted" }
   var parts = []
   if (m.runtimes) {
-    var count = machineTools(m).length
+    var count = checkedTools(m).length
     parts.push(count > 0 ? fill(t("posture.machine.tools"), [count]) : t("posture.machine.notools"))
   }
   var kernel = machineKernel(m)
@@ -857,10 +861,17 @@ function machineTools(m) {
   })
 }
 
-// The running kernel's upstream version when the kernel check read it, else "".
+// The tools a list (or the Arch check) actually looked at. A tool with no list, or one not checked this time, is only found.
+function checkedTools(m) {
+  return machineTools(m).filter(function (tool) { return tool.status === "checked" || tool.status === "arch" })
+}
+
+// The running kernel's upstream version when OSV answered for it this scan or from a saved answer, else "".
+// A kernel OmaKeel read but could not look up is never shown as checked.
 function machineKernel(m) {
   var kernel = m && m.kernel && typeof m.kernel === "object" ? m.kernel : null
-  return kernel && kernel.state === "ok" && isText(kernel.upstream) ? clip(kernel.upstream, 40) : ""
+  if (!kernel || kernel.state !== "ok" || !isText(kernel.upstream)) return ""
+  return kernel.complete === true || machineCount(kernel.checked) > 0 ? clip(kernel.upstream, 40) : ""
 }
 
 function machineCount(value) {
@@ -877,12 +888,13 @@ function machineCard(doc, t, when) {
   if (!switchOn(config, "runtimes") && !switchOn(config, "kernel_cves")) return { summary: tr("machine.card.off"), lines: [] }
   if (!m || (!m.runtimes && !m.kernel)) return { summary: tr("machine.card.waiting"), lines: [] }
   var tools = machineTools(m)
+  var checked = checkedTools(m).length
   var kernelVersion = machineKernel(m)
   var day = clip(when || "", 60)
   var summary
-  if (m.runtimes && tools.length > 0 && kernelVersion) summary = fill(tr("machine.card.summary"), [tools.length, kernelVersion, day])
+  if (m.runtimes && checked > 0 && kernelVersion) summary = fill(tr("machine.card.summary"), [checked, kernelVersion, day])
   else if (m.runtimes && kernelVersion) summary = fill(tr("machine.card.summary.notools"), [kernelVersion, day])
-  else if (tools.length > 0) summary = fill(tr("machine.card.summary.tools"), [tools.length, day])
+  else if (checked > 0) summary = fill(tr("machine.card.summary.tools"), [checked, day])
   else if (kernelVersion) summary = fill(tr("machine.card.summary.kernel"), [kernelVersion, day])
   else summary = fill(tr("machine.card.summary.none"), [day])
   var lines = tools.slice(0, MACHINE_TOOL_LINES).map(function (tool) {
@@ -893,12 +905,17 @@ function machineCard(doc, t, when) {
   if (tools.length > MACHINE_TOOL_LINES) lines.push(fill(tr("machine.card.more"), [tools.length - MACHINE_TOOL_LINES]))
   var kernel = m.kernel && typeof m.kernel === "object" ? m.kernel : null
   if (kernel && kernel.state === "unknown-version") lines.push(tr("machine.card.kernel.unknown"))
-  else if (kernelVersion) {
+  else if (kernel && kernel.state === "ok" && isText(kernel.upstream)) {
     var flagged = machineCount(kernel.flagged)
     var listed = machineCount(kernel.listed)
-    var verdict = flagged > 0 ? fill(tr("machine.card.kernel.flagged"), [flagged])
-      : listed > 0 ? fill(tr("machine.card.kernel.clean"), [listed]) : tr("machine.card.kernel.none")
-    lines.push(fill(tr("machine.card.kernel"), [kernelVersion, clip(kernel.release || "", 100), verdict]))
+    var looked = machineCount(kernel.checked)
+    var verdict
+    if (flagged > 0) verdict = fill(tr("machine.card.kernel.flagged"), [flagged])
+    else if (!kernelVersion) verdict = tr("machine.card.kernel.unchecked")
+    else if (listed === 0) verdict = tr("machine.card.kernel.none")
+    else if (looked < listed) verdict = fill(tr("machine.card.kernel.some"), [looked, listed])
+    else verdict = fill(tr("machine.card.kernel.clean"), [listed])
+    lines.push(fill(tr("machine.card.kernel"), [clip(kernel.upstream, 40), clip(kernel.release || "", 100), verdict]))
     if (isText(kernel.installed)) lines.push(fill(tr("machine.card.reboot"), [clip(kernel.installed, 40)]))
   }
   var feeds = m.feeds && typeof m.feeds === "object" ? m.feeds : {}

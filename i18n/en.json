@@ -492,8 +492,8 @@
   "machine.tool.mise.title": "OmaKeel could not read mise's list of tools",
   "machine.tool.mise.why": "mise did not answer in a way OmaKeel could read, so the tools it installed were checked only from their folders, and OmaKeel could not tell which ones are your defaults.",
   "machine.tool.mise.fix": "Run mise ls in a terminal to see what is wrong, then rescan. Or switch Developer tools off on the Checks tab.",
-  "machine.tool.feeds.title": "Developer tools and kernel could not be checked",
-  "machine.tool.feeds.why": "OmaKeel could not reach the public security lists (OSV and the Node.js list) and has no saved results yet, so it could not tell whether your tools and kernel have known flaws. Nothing was flagged because of this.",
+  "machine.tool.feeds.title": "Some developer tool and kernel lookups could not run",
+  "machine.tool.feeds.why": "OmaKeel could not reach some of the public security lists (OSV and the Node.js lists) and had no saved results from them, so part of this check could not tell whether your tools and kernel have known flaws. Nothing was flagged because of this; anything else shown came from the lists that answered.",
   "machine.tool.feeds.fix": "Check that you are online, then rescan. OmaKeel tries again on every scan.",
   "machine.tool.feeds-stale.title": "Developer tools and kernel were checked with saved results",
   "machine.tool.feeds-stale.why": "OmaKeel could not reach the public security lists this time, so it used the results it saved on %1. Flaws listed since then are not shown yet.",
@@ -531,7 +531,11 @@
   "machine.card.kernel.unknown": "OmaKeel could not read your kernel's version, so Kernel security fixes was not checked.",
   "machine.card.reboot": "Reboot needed to finish a kernel update (%1 is installed).",
   "machine.card.stale": "Using saved results from %1.",
-  "machine.card.offline": "Could not reach the security lists, so nothing was flagged from them. OmaKeel tries again on the next scan.",
+  "machine.card.offline": "Could not reach some of the security lists, so nothing was flagged from them. OmaKeel tries again on the next scan.",
   "machine.card.partial": "Some lookups were left for the next scan, to keep this one fast.",
-  "machine.card.more": "and %1 more"
+  "machine.card.more": "and %1 more",
+  "machine.runtime.newline.why": "This is the %1 your computer uses by default, and a serious security flaw is known in version %2. No fix is coming for its version line: the fix is in %3, on a newer line.",
+  "machine.runtime.newline.fix": "Run the command shown to move to %1 %3, on a newer line that still gets security fixes. A new line can change how some programs behave, so check your projects afterwards. OmaKeel never runs this for you.",
+  "machine.card.kernel.unchecked": "not checked this time: the security list could not be reached",
+  "machine.card.kernel.some": "checked the %1 most relevant of %2 known issues for this version, none rated High or Critical"
 }

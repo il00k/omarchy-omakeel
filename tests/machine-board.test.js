@@ -63,6 +63,14 @@ test("a version only installed says it matters less and offers to remove it", ()
   assert.equal(M.rowContext(f, t), "26.15.0 · mise · installed, not default")
 })
 
+test("a line that gets no more fixes says the fix is on a newer line", () => {
+  const f = runtime("runtime:node:18.20.0", { version: "18.20.0", fixed: "20.18.2", newLine: true }, { reach: "runtime-active", level: "urgent", loaded: true, fix: "mise use -g node@20.18.2" })
+  assert.match(M.describe(f, t).why, /No fix is coming for its version line: the fix is in 20\.18\.2, on a newer line/)
+  const plan = M.fixPlan(f, t)
+  assert.equal(plan.command, "mise use -g node@20.18.2")
+  assert.match(plan.guidance, /newer line that still gets security fixes/)
+})
+
 test("with no fixed release, or no command, the words never point at a command", () => {
   const nofix = M.fixPlan(byId("runtime:node:18.20.0"), t)
   assert.equal(nofix.command, "")
@@ -166,9 +174,11 @@ test("the Checks tab lists both machine scan switches, on by default, in plain w
 
 test("the Machine scan tile says what was checked, and is muted when off or unreachable", () => {
   const tile = M.postureRows(doc(), t).find((r) => r.key === "machine")
-  assert.deepEqual([tile.label, tile.value, tile.tone], ["Machine scan", "4 dev tools, kernel 7.3.10", "ok"])
+  assert.deepEqual([tile.label, tile.value, tile.tone], ["Machine scan", "3 dev tools, kernel 7.3.10", "ok"], "Ruby, with no list to check, is not counted")
   const offline = M.postureRows(doc({ machine: Object.assign({}, MACHINE_SUMMARY, { feeds: { state: "unavailable" } }) }), t).find((r) => r.key === "machine")
   assert.deepEqual([offline.value, offline.tone], ["Lists not reached", "muted"])
+  const partly = M.postureRows(doc({ machine: Object.assign({}, MACHINE_SUMMARY, { feeds: { state: "unavailable", answered: true } }) }), t).find((r) => r.key === "machine")
+  assert.equal(partly.tone, "ok", "one list down while others answered is not a total outage")
   const off = M.postureRows(doc({ machine: { runtimes: null, kernel: null, feeds: { state: "off" } } }), t).find((r) => r.key === "machine")
   assert.deepEqual([off.value, off.tone], [en["posture.off"], "muted"])
   const older = M.postureRows(doc({ machine: undefined }), t).find((r) => r.key === "machine")
@@ -177,7 +187,7 @@ test("the Machine scan tile says what was checked, and is muted when off or unre
 
 test("the Machine scan card shows that a clean machine was scanned, tool by tool", () => {
   const card = M.machineCard(doc(), t, "12/22/26 9:00 AM")
-  assert.equal(card.summary, "Checked 4 developer tools and your running kernel (7.3.10) on 12/22/26 9:00 AM.")
+  assert.equal(card.summary, "Checked 3 developer tools and your running kernel (7.3.10) on 12/22/26 9:00 AM.")
   assert.deepEqual(card.lines, [
     "Node.js 26.13.1 · mise · in use · serious flaw found, see Findings",
     "Node.js 26.15.1 · mise · installed, not default · no serious known flaw",
@@ -197,9 +207,16 @@ test("the card says when results are saved, unreachable, cut short, or not check
   assert.ok(partial.lines.includes(en["machine.card.partial"]))
   assert.equal(M.machineCard(doc({ config: { runtimes: false, kernel_cves: false } }), t, "x").summary, en["machine.card.off"])
   assert.equal(M.machineCard(doc({ machine: undefined }), t, "x").summary, en["machine.card.waiting"])
-  const clean = M.machineCard(doc({ machine: { runtimes: { tools: [] }, kernel: { state: "ok", upstream: "7.3.10", release: "r", listed: 0 }, feeds: { state: "fresh" } } }), t, "today")
+  const clean = M.machineCard(doc({ machine: { runtimes: { tools: [] }, kernel: { state: "ok", upstream: "7.3.10", release: "r", listed: 0, checked: 0, complete: true }, feeds: { state: "fresh" } } }), t, "today")
   assert.equal(clean.summary, "Found no developer tools outside pacman, and checked your running kernel (7.3.10) on today.")
   assert.deepEqual(clean.lines, ["Linux kernel 7.3.10 (r) · no known issue listed for this version"])
+  // OSV never answered: the kernel is not called checked, and never "no known issue".
+  const unanswered = M.machineCard(doc({ machine: { runtimes: { tools: [] }, kernel: { state: "ok", upstream: "7.3.10", release: "r", listed: 0, checked: 0, complete: false }, feeds: { state: "unavailable" } } }), t, "today")
+  assert.equal(unanswered.summary, "Found no developer tools outside pacman on today.")
+  assert.ok(unanswered.lines.includes("Linux kernel 7.3.10 (r) · not checked this time: the security list could not be reached"), JSON.stringify(unanswered.lines))
+  // Only the most relevant 25 of 2400 were read: the card says so.
+  const some = M.machineCard(doc({ machine: { runtimes: null, kernel: { state: "ok", upstream: "7.3.10", release: "r", listed: 2400, checked: 25, complete: false }, feeds: { state: "partial" } } }), t, "today")
+  assert.ok(some.lines.includes("Linux kernel 7.3.10 (r) · checked the 25 most relevant of 2400 known issues for this version, none rated High or Critical"), JSON.stringify(some.lines))
   const unknown = M.machineCard(doc({ machine: { runtimes: null, kernel: { state: "unknown-version" }, feeds: {} } }), t, "x")
   assert.ok(unknown.lines.includes(en["machine.card.kernel.unknown"]))
 })
@@ -241,6 +258,7 @@ test("every catalog key the machine kinds can ask for exists", () => {
   const samples = MACHINE_SAMPLES.concat([
     runtime("a", { fixed: null }, { reach: "runtime-installed", fix: "mise uninstall node@1.0.0" }),
     kernelFlaw("exposure-active", { fixed: null }),
+    runtime("b", { fixed: "20.18.2", newLine: true }, { reach: "runtime-active", fix: "mise use -g node@20.18.2" }),
   ])
   for (const f of samples) {
     const base = M.keyBase(f)

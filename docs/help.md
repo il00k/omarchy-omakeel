@@ -118,7 +118,7 @@ These findings come from the **Kernel security fixes** check. The kernel is the 
   - **□ Not exposed right now (module not loaded)** (Quiet): the part it is in, a kernel module such as `tls`, is not loaded. Linux can load a module by itself when a program asks for it, so still update the kernel when a fix is available.
   - **▣ Fix installed, reboot needed** (Warning): a kernel with the fix is already installed. Restart the computer to start it (`systemctl reboot`).
   - **? Exposure unknown**: OmaKeel does not know which part of Linux the flaw is in. Update the kernel when a fix is available.
-- **Expected**: a flaw in a module you never use. Press **Dismiss as expected**. It comes back if the module loads, because the flaw then becomes urgent.
+- **Expected**: a flaw in a module you never use. Press **Dismiss as expected**. It comes back if it becomes urgent: the module loads and a fixed kernel is out.
 - **"Developer tools and kernel could not be checked"** or **"… were checked with saved results"**: OmaKeel could not reach the public lists. Nothing was flagged because of it. See [Troubleshooting](troubleshooting.md#developer-tools-or-the-kernel-were-not-checked).
 
 ### AI agents and MCP servers
