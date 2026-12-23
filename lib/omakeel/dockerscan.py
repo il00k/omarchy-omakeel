@@ -172,6 +172,9 @@ def _run(run, argv, timeout):
         # Another Trivy run (yours, or another tool's) holds Trivy's cache. Only the reason is kept, never the text.
         if "in use by another process" in err:
             return False, "busy", ""
+        # Trivy's own --timeout, set just inside OmaKeel's, ends it first with this.
+        if "context deadline exceeded" in err:
+            return False, "timed-out", ""
         # Trivy copies big files to its temporary folder, which on Omarchy is a small one in memory.
         if "disk quota exceeded" in err or "no space left on device" in err:
             return False, "space", ""
@@ -551,13 +554,16 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
                     report = parse_report(out, target["id"])
                 except ValueError:
                     reason = "unreadable"
-            if report is None and reason == "timed-out" and timeout < IMAGE_TIMEOUT:
-                # Cut short by this scan's budget, not too slow on its own: it waits for the next scan.
+            # Given less than a full IMAGE_TIMEOUT because this scan's budget was running out.
+            shortened = timeout < IMAGE_TIMEOUT
+            if report is None and reason == "timed-out" and shortened:
+                # Cut short by the budget, not too slow on its own: it waits for the next scan.
                 pending += 1
                 image["state"] = "waiting"
             elif report is None:
                 image.update(state="failed", reason=reason or "error")
-                if image["reason"] in KEPT_FAILURES:
+                # Only a failure with the full time is kept for a day; a shortened run proves nothing about the image.
+                if image["reason"] in KEPT_FAILURES and not shortened:
                     cache["images"][target["id"]] = {"scannedAt": now, "failed": image["reason"]}
             else:
                 image.update(state="ok", scannedAt=now, report=report)

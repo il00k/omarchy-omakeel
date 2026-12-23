@@ -461,6 +461,44 @@ class FailureTests(DeepCase):
         self.assertEqual(doc["dockerDeep"]["pending"], 1)
         self.assertIn(f"docker:vuln:{short(second)}", found)
 
+    def test_trivy_ending_on_its_own_timeout_inside_a_shortened_run_waits_and_is_not_kept(self):
+        # Trivy's --timeout is 5s inside OmaKeel's, so it exits non-zero first instead of being killed.
+        first, second = self.shop(1), self.shop(2)
+        self.clock.step = dockerscan.BUDGET_SECONDS - dockerscan.MIN_IMAGE_SECONDS - 10
+        self.trivy.reports[first] = (1, "", "FATAL image scan error: context deadline exceeded")
+        self.turn_on()
+        doc = self.scan()
+        self.assertNotIn(f"tool:docker-scan:{short(first)}", self.deep(doc))
+        self.assertEqual(doc["dockerDeep"]["pending"], 1)
+        with open(self.cache_path(), encoding="utf-8") as handle:
+            self.assertNotIn(first, json.load(handle)["images"])
+        # The next scan reads it with the full time.
+        self.clock.step = 0
+        self.trivy.reports[first] = report(first)
+        self.trivy.calls.clear()
+        doc = self.scan(now=NOW + 60)
+        self.assertEqual([a[-1] for a in self.trivy.scans()], [first])
+        self.assertIn(f"docker:vuln:{short(first)}", self.deep(doc))
+
+    def test_any_failure_in_a_shortened_run_is_shown_but_never_kept_for_the_day(self):
+        first, second = self.shop(1), self.shop(2)
+        self.clock.step = dockerscan.BUDGET_SECONDS - dockerscan.MIN_IMAGE_SECONDS - 10
+        self.trivy.reports[first] = (1, "", "FATAL something else")
+        self.trivy.reports[second] = (1, "", "FATAL something else")
+        self.turn_on()
+        doc = self.scan()
+        failed = [i for i in (first, second) if f"tool:docker-scan:{short(i)}" in self.deep(doc)]
+        self.assertEqual(len(failed), 2)
+        with open(self.cache_path(), encoding="utf-8") as handle:
+            kept = json.load(handle)["images"]
+        # The first image had the full time, so its failure is kept; the shortened one is not.
+        read_first = self.trivy.scans()[0][-1]
+        self.assertEqual(set(kept), {read_first})
+
+    def test_trivy_s_own_timeout_message_is_called_timed_out(self):
+        ok, reason, _ = dockerscan._run(lambda argv, timeout: (1, "", "context deadline exceeded"), ["trivy"], 240)
+        self.assertEqual((ok, reason), (False, "timed-out"))
+
     def test_images_that_do_not_fit_the_time_budget_wait_for_the_next_scan(self):
         self.clock.step = 200
         images = [self.shop(n) for n in (1, 2, 3, 4)]
