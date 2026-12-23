@@ -41,6 +41,13 @@ test("an old image names the container, its image and the day it was built, and 
   assert.match(M.describe(sample("docker-image-replaced", "web-ancient"), t).why, /more than a year ago/)
 })
 
+test("two containers on the same image get titles that name each container", () => {
+  const a = M.describe(sample("docker-image-update", "cache"), t).title
+  const b = M.describe(sample("docker-image-update", "cache-compose"), t).title
+  assert.equal(a, "cache runs an older copy of redis:7 than Docker Hub has")
+  assert.notEqual(a, b)
+})
+
 test("the fix is a command to copy, and Compose, a pinned image and a replaced copy each get their own guidance", () => {
   const plain = M.fixPlan(sample("docker-image-old", "db"), t)
   assert.equal(plain.command, "docker pull postgres:16")

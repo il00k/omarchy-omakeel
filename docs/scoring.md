@@ -91,12 +91,12 @@ From the `docker` check, on by default. It reads your containers and images with
 | `docker-image-old` | The image a running container uses was built 180 to 364 days ago | **Quiet** |
 | `docker-image-old` | Built 365 days ago or more | **Warning** |
 | `docker-image-replaced` | A newer copy of the container's image is already downloaded, but the container still runs the old one | **Quiet**, or **Warning** when the old copy was built 365 days ago or more |
-| `docker-image-update` | Opt-in `docker_updates` only: Docker Hub lists a newer copy than the one on this computer | **Quiet** |
+| `docker-image-update` | Opt-in `docker_updates` only: Docker Hub lists a newer copy than the one on this computer, and the image is under 180 days old. An older image shows as `docker-image-old` instead, with Docker Hub's answer in its proof | **Quiet** |
 | `docker-dangling-images` | Images with no name that no container uses take 1 GB or more | **Quiet** |
 | `tool-docker-denied`, `tool-docker-failed`, `tool-docker-hub-unavailable` | Docker refused this user, did not answer in time or answered with something OmaKeel could not read, or Docker Hub could not be reached | **Quiet** |
 
 - An old image alone is for your awareness, so it stays **Quiet** and off the bar. Past a year it very likely misses security fixes, so it becomes a **Warning**.
-- No Docker finding is ever **Urgent**. OmaKeel does not scan images for CVEs: it has no local list of which image holds which CVE, and it does not add a network lookup for one. A container is called vulnerable only by its age.
+- No Docker finding is ever **Urgent**. OmaKeel does not scan images for CVEs: it has no local list of which image holds which CVE, and it does not add a network lookup for one. OmaKeel never says an image is vulnerable, only how old it is.
 - Some images are built with a fixed placeholder date, such as 1970-01-01, so that two builds are byte for byte the same. A build date before 2013, or in the future, says nothing about age, and such an image is never called old.
 - An image pinned to one exact copy (a reference ending in `@sha256:…`) is never called replaced, and its fix does not suggest downloading it again.
 - Docker not installed, or its daemon not running, adds nothing. There is nothing to check, so there is nothing to say. The ports check behaves the same way.
