@@ -15,7 +15,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 
-from . import agents, docker, dockerhub, intel, kev, model, parse, state, web
+from . import agents, docker, dockerhub, dockerscan, intel, kev, model, parse, state, web
 
 ARCH_AUDIT_TIMEOUT = 120
 SS_TIMEOUT = 10
@@ -64,7 +64,9 @@ def run_command(argv, timeout, limit=MAX_OUTPUT_BYTES):
     passed, and OutputTooLarge raised once either stream passes limit bytes,
     so no command can hold a scan open or fill its memory.
     """
-    env = dict(os.environ, LC_ALL="C")
+    # TRIVY_* settings (a server to send images to, extra scanners) never reach the deep scan's Trivy.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("TRIVY_")}
+    env["LC_ALL"] = "C"
     with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           env=env) as process:
         buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
@@ -122,6 +124,8 @@ class Deps:
     request: object = web.request_text
     # Opt-in docker_updates only: Docker Hub's tag pages, on their own host list.
     hub: object = fetch_docker_hub
+    # Opt-in docker_deep only: the clock its time budget runs on.
+    clock: object = time.monotonic
 
 
 def _failed(message):
@@ -466,6 +470,7 @@ def collect_facts(config, now, paths, deps):
         facts["docker"] = None
     facts["docker_config"] = sources.docker_daemon
     facts["docker_posture"] = docker_posture(config, paths, now, deps)
+    facts["docker_deep"] = docker_deep(config, paths, now, deps, facts)
 
     if config.get("agents", True):
         facts["agents"] = agent_scan(paths, sources)
@@ -486,6 +491,16 @@ def docker_posture(config, paths, now, deps):
         facts["hub"] = dockerhub.gather(docker.hub_targets(facts), os.path.join(paths.cache_dir, dockerhub.CACHE_FILE),
                                         now, deps.hub)
     return facts
+
+
+def docker_deep(config, paths, now, deps, facts):
+    """The opt-in deep Docker scan's facts (dockerscan.py). Runs nothing while docker_deep is off."""
+    if not config.get("docker_deep"):
+        return dockerscan.off()
+    posture = facts["docker_posture"]
+    kev_cves = dockerscan.load_kev(facts, paths, now, deps.fetch) if posture["state"] == "ok" else []
+    return dockerscan.gather(config, posture, os.path.join(paths.cache_dir, dockerscan.CACHE_FILE), now,
+                             deps.which, deps.run, deps.clock, kev_cves)
 
 
 def agent_scan(paths, sources):

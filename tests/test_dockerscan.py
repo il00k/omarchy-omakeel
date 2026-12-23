@@ -1,0 +1,851 @@
+"""The opt-in deep Docker scan: Trivy image reports, the risky-settings check, the cache, and their findings.
+
+Nothing here runs Docker or Trivy or touches the network. FakeDocker (from
+test_docker.py) answers the docker CLI and plants keys in every container's
+environment and command line; FakeTrivy answers `trivy version`, the
+database download and `trivy image` from tests/fixtures/trivy-image.json,
+which plants a password in every field OmaKeel must drop (Match, Code, Lines,
+the image's environment, a misconfiguration's message). A planted value
+showing up anywhere fails the test.
+"""
+
+import ast
+import dataclasses
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+import support  # noqa: F401  (sets the import path)
+from omakeel import cli, collect, docker, dockerscan, model, parse
+from test_docker import SECRET, SECRETS, DockerCase, FakeDocker, container_id, go_json, image_id, stamp
+from test_intel import DAY, NOW
+
+LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "omakeel")
+# A password Trivy would print in Match and Code.Lines. Not shaped like any provider key, so only dropping it hides it.
+PLANTED = "hunter2-" + "planted-value-" + "x9"
+# A key-shaped name for a file inside an image, which redaction must hide.
+KEY = SECRET
+
+
+def report(image, planted=PLANTED, key=KEY):
+    return (support.fixture("trivy-image.json").replace("@@IMAGE_HEX@@", image.split(":", 1)[1])
+            .replace("@@SECRET@@", planted).replace("@@KEY@@", key))
+
+
+def empty_report(image):
+    return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": []})
+
+
+def short(image):
+    return image.split(":", 1)[1][:12]
+
+
+class HostDocker(FakeDocker):
+    """FakeDocker that also renders docker.HOST_FORMAT, exactly that template and nothing else."""
+
+    def _container_field(self, c, action):
+        if action == "__self__":
+            return c
+        return super()._container_field(c, action)
+
+    def _render(self, fmt, field):
+        if fmt != docker.HOST_FORMAT:
+            return super()._render(fmt, field)
+        c = field("__self__")
+        return go_json([c["id"], "/" + c["name"], c["reference"], c.get("privileged", False),
+                        c.get("network", "bridge"), [list(m) for m in c.get("mounts", [])]])
+
+
+class FakeTrivy:
+    """trivy version, trivy image --download-db-only and trivy image, from canned answers."""
+
+    def __init__(self):
+        self.calls = []
+        self.reports = {}               # image id -> report text, an exception, or (code, out, err)
+        self.downloaded_at = NOW - 3600  # None: no database on disk yet
+        self.java = False               # whether Trivy's Java data is on disk
+        self.download = (0, "", "")     # what --download-db-only does
+        self.clock = None               # a FakeClock that each image scan moves forward
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        if argv[1] == "version":
+            db = {"Version": 2, "UpdatedAt": stamp(self.downloaded_at - 3600),
+                  "DownloadedAt": stamp(self.downloaded_at)} if self.downloaded_at else None
+            java = {"DownloadedAt": stamp(NOW - DAY)} if self.java else None
+            return 0, json.dumps({"Version": "0.77.0", "VulnerabilityDB": db, "JavaDB": java}), ""
+        if "--download-db-only" in argv:
+            if isinstance(self.download, BaseException):
+                raise self.download
+            if self.download[0] == 0:
+                self.downloaded_at = NOW
+            return self.download
+        if self.clock:
+            self.clock.now += self.clock.step
+        outcome = self.reports.get(argv[-1], None)
+        if outcome is None:
+            return 0, empty_report(argv[-1]), ""
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome if isinstance(outcome, tuple) else (0, outcome, "")
+
+    def scans(self):
+        return [argv for argv in self.calls if argv[1] == "image" and "--download-db-only" not in argv]
+
+    def downloads(self):
+        return [argv for argv in self.calls if "--download-db-only" in argv]
+
+
+class FakeClock:
+    def __init__(self, step=0):
+        self.now = 1000.0
+        self.step = step
+
+    def __call__(self):
+        return self.now
+
+
+class DeepCase(DockerCase):
+    def setUp(self):
+        super().setUp()
+        self.docker = HostDocker()
+        self.machine.routes["docker container"] = self.docker
+        self.machine.routes["docker image"] = self.docker
+        self.trivy = FakeTrivy()
+        self.machine.routes["trivy version"] = self.trivy
+        self.machine.routes["trivy image"] = self.trivy
+        self.machine.tools["trivy"] = "/usr/bin/trivy"
+        self.clock = FakeClock()
+        self.trivy.clock = self.clock
+        hub_deps, clock = self.machine.deps, self.clock
+        self.machine.deps = lambda: dataclasses.replace(hub_deps(), clock=clock)
+
+    def turn_on(self):
+        code, _, err = self.machine.invoke("config", "--set", "docker_deep=on")
+        self.assertEqual(code, 0, err)
+
+    def deep(self, doc=None):
+        doc = doc or self.machine.document()
+        prefixes = dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES + (
+            dockerscan.TRIVY_ID, dockerscan.DB_ID, dockerscan.SCAN_FAILED_PREFIX, dockerscan.PENDING_ID,
+            dockerscan.HOST_FAILED_ID)
+        return {f["id"]: f for f in doc["findings"] if f["id"].startswith(prefixes)}
+
+    def cache_path(self):
+        return os.path.join(self.machine.env["XDG_CACHE_HOME"], "omakeel", dockerscan.CACHE_FILE)
+
+    def write_kev(self, *cves):
+        path = os.path.join(self.machine.env["XDG_CACHE_HOME"], "omakeel", "kev.json")
+        self.machine.write(path, json.dumps({"fetched_at": NOW, "cves": list(cves)}))
+
+    def shop(self, n=1, running=True, local=False, **container):
+        """An image named shop:latest whose report is the fixture, with a container web running it."""
+        image = self.docker.image(n, ["shop:latest"] if n == 1 else [f"shop{n}:latest"],
+                                  digests=[] if local else None)
+        self.trivy.reports[image] = report(image)
+        if running:
+            self.docker.container(n, "web" if n == 1 else f"web{n}", image, "shop:latest" if n == 1 else f"shop{n}")
+            self.docker.containers[-1].update(container)
+        return image
+
+
+# ---- the switch
+
+
+class SwitchTests(DeepCase):
+    def test_the_switch_is_off_by_default_and_the_cli_turns_it_on_and_off(self):
+        self.assertIs(model.DEFAULT_CONFIG["docker_deep"], False)
+        for value, expected in (("on", True), ("off", False)):
+            code, out, _ = self.machine.invoke("config", "--set", f"docker_deep={value}")
+            self.assertEqual((code, json.loads(out)["docker_deep"]), (0, expected))
+        code, _, err = self.machine.invoke("config", "--set", "docker_deep=maybe")
+        self.assertNotEqual(code, 0)
+        self.assertIn("on or off", err)
+
+    def test_off_it_runs_no_trivy_and_no_risky_settings_inspect_and_writes_no_cache(self):
+        self.shop(privileged=True, network="host", mounts=[("/var/run/docker.sock", "/var/run/docker.sock")])
+        doc = self.scan()
+        self.assertEqual(self.trivy.calls, [])
+        self.assertFalse([a for a in self.docker_commands() if docker.HOST_FORMAT in a])
+        self.assertEqual(self.deep(doc), {})
+        self.assertEqual(doc["dockerDeep"]["state"], "off")
+        self.assertFalse(os.path.exists(self.cache_path()))
+        self.assertNotIn("trivy", {row["tool"] for row in doc["prereqs"]})
+
+    def test_on_with_the_docker_check_off_it_runs_nothing(self):
+        self.shop(privileged=True)
+        self.turn_on()
+        self.machine.invoke("config", "--set", "docker=off")
+        doc = self.scan()
+        self.assertEqual(self.trivy.calls, [])
+        # Only the ports check's own `docker ps` runs.
+        self.assertEqual([a[1] for a in self.docker_commands()], ["ps"])
+        self.assertEqual((self.deep(doc), doc["dockerDeep"]["state"]), ({}, "no-docker"))
+
+    def test_on_while_docker_cannot_be_read_it_runs_nothing_more(self):
+        self.shop()
+        self.turn_on()
+        self.docker.fail = (1, "", "permission denied while trying to connect to the Docker daemon socket\n")
+        doc = self.scan()
+        self.assertEqual(self.trivy.calls, [])
+        self.assertEqual(doc["dockerDeep"]["state"], "no-docker")
+        self.assertEqual(self.deep(doc), {})
+
+
+# ---- Trivy missing
+
+
+class MissingTrivyTests(DeepCase):
+    def test_without_trivy_one_quiet_note_says_how_to_install_it_and_the_risky_settings_still_work(self):
+        del self.machine.tools["trivy"]
+        self.shop(privileged=True)
+        self.turn_on()
+        doc = self.scan()
+        found = self.deep(doc)
+        self.assertEqual(self.trivy.calls, [])
+        note = found[dockerscan.TRIVY_ID]
+        self.assertEqual((note["kind"], note["level"], note["fix"]),
+                         ("tool-trivy-missing", "quiet", "sudo pacman -Syu --needed trivy"))
+        self.assertEqual((note["canDismiss"], note["dismissBlock"]), (False, "coverage"))
+        self.assertIn("docker:privileged:web", found)
+        self.assertFalse([f for f in found if f.startswith(dockerscan.IMAGE_PREFIXES)])
+        row = next(r for r in doc["prereqs"] if r["tool"] == "trivy")
+        self.assertEqual((row["present"], row["feature"], row["command"]),
+                         (False, "docker_deep", "sudo pacman -Syu --needed trivy"))
+        self.assertEqual(doc["dockerDeep"]["trivy"], "missing")
+        self.assertFalse(os.path.exists(self.cache_path()))
+
+
+# ---- what an image report becomes
+
+
+class ImageTests(DeepCase):
+    def test_known_security_holes_become_one_card_per_image_with_each_cve_listed(self):
+        image = self.shop()
+        self.turn_on()
+        found = self.deep(self.scan())
+        vulns = found[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["kind"], vulns["category"], vulns["severity"]), ("docker-image-vulns", "docker", "Critical"))
+        self.assertEqual(vulns["cves"], ["CVE-2026-1111", "CVE-2026-2222", "CVE-2026-3333", "CVE-2026-5555"])
+        p = vulns["params"]
+        # The LOW one is dropped, the duplicate counted once, the GHSA id counted but never linked.
+        self.assertEqual((p["critical"], p["high"], p["fixable"], p["total"]), (1, 4, 3, 5))
+        self.assertEqual((p["image"], p["imageId"], p["local"]), ("shop:latest", short(image), False))
+        details = {d["id"]: d for d in vulns["cveDetails"]}
+        self.assertEqual(details["CVE-2026-1111"], {"id": "CVE-2026-1111", "type": "unknown", "advisory": "openssl 3.5.1-1",
+                                                    "fixed": "3.5.1-2", "status": "Critical"})
+        self.assertEqual(details["CVE-2026-3333"]["fixed"], "1.3.1, 1.4.0")
+        self.assertIsNone(details["CVE-2026-2222"]["fixed"])
+        self.assertEqual((vulns["reach"], vulns["loaded"], vulns["fixable"]), ("container", True, True))
+        self.assertEqual(vulns["fix"], "docker pull shop:latest")
+        self.assertEqual(vulns["level"], "warning")
+
+    def test_hostile_package_names_and_versions_never_reach_the_document(self):
+        self.shop()
+        self.turn_on()
+        text = json.dumps(self.scan())
+        for hostile in ("rm -rf", "$(id)", "`id`", "bad name"):
+            self.assertNotIn(hostile, text)
+
+    def test_scoring_puts_known_exploited_and_running_first(self):
+        cases = (
+            ({"running": True, "kev": True}, "urgent"),
+            ({"running": False, "kev": True}, "warning"),
+            ({"running": True, "kev": False}, "warning"),
+            ({"running": False, "kev": False}, "quiet"),
+        )
+        for case, level in cases:
+            with self.subTest(case):
+                self.setUp()
+                if case["kev"]:
+                    self.write_kev("CVE-2026-1111")
+                image = self.shop(running=case["running"])
+                self.turn_on()
+                vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+                self.assertEqual(vulns["level"], level)
+                self.assertEqual(vulns["kev"], ["CVE-2026-1111"] if case["kev"] else [])
+
+    def test_only_unfixed_holes_stay_quiet_even_when_running(self):
+        image = self.shop()
+        self.trivy.reports[image] = json.dumps({"Results": [{"Target": image, "Vulnerabilities": [
+            {"VulnerabilityID": "CVE-2026-7777", "PkgName": "libx", "InstalledVersion": "1", "Severity": "CRITICAL"}]}]})
+        self.turn_on()
+        vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["level"], vulns["fixable"], vulns["fix"]), ("quiet", False, None))
+
+    def test_the_kev_list_is_read_even_when_the_host_cve_check_is_off(self):
+        self.write_kev("CVE-2026-1111")
+        image = self.shop()
+        self.turn_on()
+        self.machine.invoke("config", "--set", "host_cves=off")
+        vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["kev"], vulns["level"]), (["CVE-2026-1111"], "urgent"))
+
+    def test_an_image_built_on_this_computer_offers_no_pull(self):
+        image = self.shop(local=True)
+        self.turn_on()
+        vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((vulns["fix"], vulns["params"]["local"]), (None, True))
+
+    def test_the_same_cve_in_two_images_gives_two_cards_that_never_share_an_id(self):
+        first, second = self.shop(1), self.shop(2)
+        self.turn_on()
+        doc = self.scan()
+        found = self.deep(doc)
+        ids = [f"docker:vuln:{short(first)}", f"docker:vuln:{short(second)}"]
+        self.assertTrue(all(i in found for i in ids))
+        self.assertNotEqual(*ids)
+        self.assertEqual(len({f["id"] for f in doc["findings"]}), len(doc["findings"]))
+        for i in ids:
+            self.assertIn("CVE-2026-1111", found[i]["cves"])
+        # Removing one image resolves only its own cards.
+        del self.docker.images[second]
+        self.docker.containers = [c for c in self.docker.containers if c["image"] != second]
+        doc = self.scan(now=NOW + 60)
+        self.assertIn(ids[1], doc["drift"]["resolvedIds"])
+        self.assertNotIn(ids[0], doc["drift"]["resolvedIds"])
+        self.assertIn(ids[0], self.deep(doc))
+
+    def test_root_and_other_build_settings_get_plain_quiet_cards_from_the_image_only(self):
+        image = self.shop()
+        self.turn_on()
+        found = self.deep(self.scan())
+        root = found[f"docker:root:{short(image)}"]
+        self.assertEqual((root["kind"], root["level"]), ("docker-image-root", "quiet"))
+        other = found[f"docker:misconfig:{short(image)}"]
+        # The MEDIUM one is dropped, and an example Dockerfile shipped inside the image is never counted.
+        self.assertEqual((other["params"]["checks"], other["level"]), (["DS-0029"], "quiet"))
+        self.assertNotIn("usr/share/doc", json.dumps(found))
+
+    def test_files_that_look_like_keys_are_named_by_path_and_rule_only(self):
+        image = self.shop()
+        self.turn_on()
+        found = self.deep(self.scan())
+        secret = found[f"docker:secret:{short(image)}"]
+        self.assertEqual((secret["kind"], secret["level"], secret["severity"]), ("docker-image-secret", "warning", "Critical"))
+        self.assertEqual(secret["params"]["count"], 2)
+        self.assertIn("/app/config/.env", secret["params"]["files"])
+        self.assertEqual(secret["params"]["rules"], ["aws-secret-access-key", "private-key"])
+        self.assertIn("a file OmaKeel will not name", secret["evidence"]["proof"])
+        self.assertTrue(secret["canDismiss"])
+
+
+# ---- secrets never kept
+
+
+class RedactionTests(DeepCase):
+    def test_a_planted_password_appears_nowhere_omakeel_writes_or_prints(self):
+        image = self.shop(privileged=True, mounts=[("/var/run/docker.sock", "/var/run/docker.sock")])
+        self.turn_on()
+        code, scan_out, scan_err = self.machine.invoke("scan")
+        self.assertEqual(code, 0, scan_err)
+        _, status, status_err = self.machine.invoke("status", "--json")
+        parsed = dockerscan.parse_report(report(image), image)
+        with open(self.cache_path(), encoding="utf-8") as handle:
+            cache = handle.read()
+        doc = self.machine.document()
+        outputs = {
+            "parsed": json.dumps(parsed), "cache": cache, "document": json.dumps(doc),
+            "board view": json.dumps(doc["dockerDeep"]), "status": status, "logs": scan_out + scan_err + status_err,
+            "commands": json.dumps(self.machine.runs.calls),
+        }
+        for where, text in outputs.items():
+            for planted in (PLANTED, KEY, KEY.lower()) + SECRETS:
+                self.assertNotIn(planted, text, where)
+            self.assertNotIn("SHOP_API_KEY", text, where)
+            self.assertNotIn("BEGIN PRIVATE KEY", text, where)
+
+    def test_parsed_secrets_keep_only_the_allowlisted_fields(self):
+        image = image_id(1)
+        parsed = dockerscan.parse_report(report(image), image)
+        self.assertEqual({key for s in parsed["secrets"] for key in s}, {"path", "rule", "category", "severity"})
+        self.assertEqual(parsed["secrets"][0], {"path": "/app/config/.env", "rule": "aws-secret-access-key",
+                                                "category": "AWS", "severity": "Critical"})
+        self.assertEqual(parsed["secrets"][1]["path"], "")
+        self.assertEqual({key for v in parsed["vulns"] for key in v}, {"id", "pkg", "installed", "fixed", "severity"})
+        self.assertEqual(set(parsed), {"vulns", "vulnCount", "secrets", "secretCount", "misconfigs"})
+
+    def test_an_error_from_trivy_never_carries_its_output_into_the_document(self):
+        image = self.shop()
+        self.trivy.reports[image] = (1, "", f"FATAL secret {PLANTED} in layer")
+        self.turn_on()
+        text = json.dumps(self.scan())
+        self.assertNotIn(PLANTED, text)
+        self.assertIn(f"tool:docker-scan:{short(image)}", text)
+
+
+# ---- failures, limits and the time budget
+
+
+class FailureTests(DeepCase):
+    def failed(self, outcome):
+        image = self.shop()
+        other = self.shop(2)
+        self.trivy.reports[image] = outcome
+        self.turn_on()
+        found = self.deep(self.scan())
+        return found, image, other
+
+    def test_a_timeout_garbage_huge_or_hostile_json_is_one_could_not_scan_row_for_that_image_only(self):
+        outcomes = {
+            "timed-out": subprocess.TimeoutExpired(["trivy"], 240),
+            "error": OSError("boom"),
+            "unreadable": "this is not json",
+            "busy": (1, "", "FATAL unable to initialize fanal cache: cache may be in use by another process: timeout"),
+            "too-much-output": "x" * (dockerscan.MAX_TRIVY_OUTPUT + 1),
+        }
+        nested = "[" * 100000 + "]" * 100000
+        for reason, outcome in list(outcomes.items()) + [("unreadable", nested), ("unreadable", '{"Results": NaN}'),
+                                                          ("unreadable", '{"Results": {"a": 1}}'),
+                                                          ("unreadable", "[1, 2]")]:
+            with self.subTest(reason):
+                self.setUp()
+                found, image, other = self.failed(outcome)
+                row = found[f"tool:docker-scan:{short(image)}"]
+                self.assertEqual((row["kind"], row["level"], row["params"]["reason"]),
+                                 ("tool-docker-scan-failed", "quiet", reason))
+                self.assertEqual((row["canDismiss"], row["dismissBlock"]), (False, "coverage"))
+                self.assertFalse([f for f in found if f.startswith(dockerscan.IMAGE_PREFIXES) and short(image) in f])
+                self.assertIn(f"docker:vuln:{short(other)}", found)
+
+    def test_a_failed_image_is_never_called_all_clear_and_keeps_its_snooze(self):
+        image = self.shop()
+        self.turn_on()
+        self.scan()
+        vuln_id = f"docker:vuln:{short(image)}"
+        code, _, err = self.machine.invoke("snooze", vuln_id, "--days", "7")
+        self.assertEqual(code, 0, err)
+        os.unlink(self.cache_path())
+        self.trivy.reports[image] = subprocess.TimeoutExpired(["trivy"], 240)
+        doc = self.scan(now=NOW + 60)
+        self.assertNotIn(vuln_id, self.deep(doc))
+        self.assertNotIn(vuln_id, doc["drift"]["newIds"])
+        self.assertIn(vuln_id, self.stored_snoozes())
+        self.assertEqual(doc["dockerDeep"]["failed"], 1)
+
+    def test_images_that_do_not_fit_the_time_budget_wait_for_the_next_scan(self):
+        self.clock.step = 200
+        images = [self.shop(n) for n in (1, 2, 3, 4)]
+        self.turn_on()
+        doc = self.scan()
+        read = {a[-1] for a in self.trivy.scans()}
+        self.assertEqual(len(read), 2)
+        pending = self.deep(doc)[dockerscan.PENDING_ID]
+        self.assertEqual((pending["kind"], pending["level"], pending["params"]), ("tool-docker-scan-pending", "quiet", {"count": 2}))
+        self.assertEqual(doc["dockerDeep"]["pending"], 2)
+        # The next scan reads only the two that waited.
+        self.trivy.calls.clear()
+        doc = self.scan(now=NOW + 60)
+        self.assertEqual({a[-1] for a in self.trivy.scans()}, set(images) - read)
+        self.assertNotIn(dockerscan.PENDING_ID, self.deep(doc))
+        self.assertTrue(all(f"docker:vuln:{short(i)}" in self.deep(doc) for i in images))
+
+    def test_images_that_waited_prove_nothing_and_the_ones_read_prove_only_themselves(self):
+        self.clock.step = 200
+        images = [self.shop(n) for n in (1, 2, 3)]
+        facts = collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW,
+                                      collect.state.Paths(self.machine.env), self.machine.deps())
+        settled = model.settled(facts)
+        read = [a[-1] for a in self.trivy.scans()]
+        self.assertEqual(len(read), 2)
+        self.assertNotIn(dockerscan.VULN_PREFIX, settled)
+        for image in images:
+            self.assertEqual(f"docker:vuln:{short(image)}" in settled, image in read)
+
+    def test_every_command_carries_a_timeout_inside_the_budget(self):
+        seen = []
+        self.shop()
+        self.turn_on()
+
+        def record(argv, timeout):
+            seen.append((argv[0], timeout))
+            return self.machine.routes["trivy image" if argv[:2] == ["trivy", "image"] else
+                                       "trivy version" if argv[0] == "trivy" else
+                                       "docker container" if argv[1:2] == ["container"] else
+                                       "docker image" if argv[1:2] == ["image"] else "docker ps"](argv) \
+                if argv[0] in ("trivy", "docker") and argv[1:2] != ["ps"] else (0, "", "")
+        deps = dataclasses.replace(self.machine.deps(), run=record)
+        collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW, collect.state.Paths(self.machine.env), deps)
+        trivy = [t for name, t in seen if name == "trivy"]
+        self.assertTrue(trivy)
+        self.assertTrue(all(0 < t <= dockerscan.BUDGET_SECONDS for t in trivy), trivy)
+
+
+# ---- the cache and the vulnerability data
+
+
+class CacheTests(DeepCase):
+    def test_a_second_scan_the_same_day_reads_no_image_and_runs_no_trivy(self):
+        self.shop()
+        self.turn_on()
+        first = self.deep(self.scan())
+        self.trivy.calls.clear()
+        second = self.deep(self.scan(now=NOW + 3600))
+        self.assertEqual(self.trivy.calls, [])
+        self.assertEqual(first.keys(), second.keys())
+        self.assertEqual(self.machine.document()["dockerDeep"]["db"], "cached")
+
+    def test_the_cache_is_private_versioned_and_keyed_by_image_id(self):
+        image = self.shop()
+        self.turn_on()
+        self.scan()
+        mode = stat.S_IMODE(os.stat(self.cache_path()).st_mode)
+        self.assertEqual(mode, 0o600)
+        with open(self.cache_path(), encoding="utf-8") as handle:
+            cache = json.load(handle)
+        self.assertEqual(cache["schema"], dockerscan.CACHE_SCHEMA)
+        self.assertEqual(list(cache["images"]), [image])
+
+    def test_after_a_day_or_for_a_new_copy_of_the_image_it_scans_again(self):
+        image = self.shop()
+        self.turn_on()
+        self.scan()
+        self.trivy.calls.clear()
+        self.scan(now=NOW + DAY)
+        self.assertEqual([a[-1] for a in self.trivy.scans()], [image])
+        # The tag moves to a new copy: only that one is read.
+        self.trivy.calls.clear()
+        newer = self.docker.image(9, ["shop:latest"])
+        self.docker.images[image]["tags"] = []
+        self.docker.containers[0]["image"] = newer
+        self.trivy.reports[newer] = report(newer)
+        doc = self.scan(now=NOW + DAY + 60)
+        self.assertEqual([a[-1] for a in self.trivy.scans()], [newer])
+        self.assertIn(f"docker:vuln:{short(newer)}", self.deep(doc))
+
+    def test_a_corrupt_old_or_tampered_cache_is_ignored_and_never_trusted(self):
+        image = self.shop()
+        self.turn_on()
+        tampered = {"schema": 1, "images": {image: {"scannedAt": NOW, "report": {
+            "vulns": [{"id": "CVE-2026-9999", "pkg": "x; rm -rf ~", "installed": PLANTED + " $(id)", "fixed": "", "severity": "Critical",
+                       "Match": PLANTED}],
+            "vulnCount": 1, "secrets": [{"path": "/x", "rule": "r", "category": "c", "severity": "High", "Match": PLANTED,
+                                         "Code": {"Lines": [PLANTED]}}],
+            "secretCount": 1, "misconfigs": []}}}}
+        for content in ("not json{", json.dumps({"schema": 0, "images": {}}), json.dumps([1]), json.dumps(tampered),
+                        json.dumps({"schema": 1, "images": {"../../etc": {}}, "dbAttemptAt": "x"})):
+            with self.subTest(content[:30]):
+                self.machine.write(self.cache_path(), content)
+                text = json.dumps(self.scan())
+                self.assertNotIn(PLANTED, text)
+                self.assertNotIn("rm -rf", text)
+                self.assertNotIn("$(id)", text)
+
+    def test_a_cache_file_that_is_a_symlink_is_never_followed(self):
+        self.shop()
+        self.turn_on()
+        target = os.path.join(self.machine.root, "elsewhere.json")
+        self.machine.write(target, json.dumps({"schema": 1, "images": {}}))
+        os.makedirs(os.path.dirname(self.cache_path()), exist_ok=True)
+        os.symlink(target, self.cache_path())
+        self.scan()
+        self.assertTrue(self.trivy.scans())
+        self.assertFalse(os.path.islink(self.cache_path()))
+
+    def test_without_trivy_s_java_data_java_archives_are_skipped_and_the_rest_is_still_read(self):
+        self.shop()
+        self.turn_on()
+        doc = self.scan()
+        argv = self.trivy.scans()[0]
+        skipped = [argv[i + 1] for i, word in enumerate(argv) if word == "--skip-files"]
+        self.assertEqual(skipped, ["**/*.jar", "**/*.war", "**/*.ear", "**/*.par"])
+        self.assertLess(argv.index("--skip-files"), argv.index("--"))
+        self.assertEqual(self.trivy.downloads(), [])
+        self.assertFalse([a for a in self.trivy.calls if "--download-java-db-only" in a])
+        self.assertIs(doc["dockerDeep"]["java"], False)
+        # A scan served from the cache still knows.
+        self.assertIs(self.scan(now=NOW + 60)["dockerDeep"]["java"], False)
+
+    def test_with_trivy_s_java_data_java_archives_are_read(self):
+        self.trivy.java = True
+        self.shop()
+        self.turn_on()
+        doc = self.scan()
+        self.assertNotIn("--skip-files", self.trivy.scans()[0])
+        self.assertIs(doc["dockerDeep"]["java"], True)
+        self.assertIs(self.scan(now=NOW + 60)["dockerDeep"]["java"], True)
+
+    def test_fresh_data_is_not_downloaded_again(self):
+        self.shop()
+        self.turn_on()
+        self.scan()
+        self.assertEqual(self.trivy.downloads(), [])
+        self.assertTrue(all("--skip-db-update" in a for a in self.trivy.scans()))
+
+    def test_old_data_is_refreshed_once_a_day_before_any_image_is_read(self):
+        self.trivy.downloaded_at = NOW - 2 * DAY
+        self.shop()
+        self.turn_on()
+        doc = self.scan()
+        self.assertEqual(len(self.trivy.downloads()), 1)
+        kinds = [a[1] if "--download-db-only" not in a else "db" for a in self.trivy.calls]
+        self.assertEqual(kinds, ["version", "db", "image"])
+        self.assertEqual(doc["dockerDeep"]["db"], "fresh")
+
+    def test_offline_with_old_data_it_scans_with_that_data_and_says_so_plainly(self):
+        self.trivy.downloaded_at = NOW - 3 * DAY
+        self.trivy.download = (1, "", "FATAL failed to download vulnerability DB: dial tcp: no such host")
+        image = self.shop()
+        self.turn_on()
+        doc = self.scan()
+        note = self.deep(doc)[dockerscan.DB_ID]
+        self.assertEqual((note["kind"], note["level"]), ("tool-trivy-db-stale", "quiet"))
+        self.assertIn(f"docker:vuln:{short(image)}", self.deep(doc))
+        # It does not try the download again until a day has passed.
+        os.unlink(self.cache_path())
+        self.machine.write(self.cache_path(), json.dumps({"schema": 1, "dbAttemptAt": NOW, "images": {}}))
+        self.trivy.calls.clear()
+        self.scan(now=NOW + 3600)
+        self.assertEqual(self.trivy.downloads(), [])
+        self.assertTrue(self.trivy.scans())
+
+    def test_with_no_data_at_all_and_no_network_no_image_is_read_and_one_note_says_why(self):
+        self.trivy.downloaded_at = None
+        self.trivy.download = subprocess.TimeoutExpired(["trivy"], 240)
+        self.shop(privileged=True)
+        self.turn_on()
+        doc = self.scan()
+        found = self.deep(doc)
+        self.assertEqual(found[dockerscan.DB_ID]["kind"], "tool-trivy-db-failed")
+        self.assertEqual(self.trivy.scans(), [])
+        self.assertIn("docker:privileged:web", found)
+        self.assertNotIn(dockerscan.VULN_PREFIX, " ".join(found))
+
+
+# ---- running containers' risky settings
+
+
+class HostTests(DeepCase):
+    def test_privileged_host_network_and_the_docker_socket_are_each_their_own_card(self):
+        self.shop(privileged=True, network="host", mounts=[("/var/run/docker.sock", "/var/run/docker.sock"),
+                                                            ("/home/alice/site", "/srv")])
+        self.turn_on()
+        found = self.deep(self.scan())
+        expected = {"docker:privileged:web": ("docker-privileged", "warning"),
+                    "docker:socket:web": ("docker-socket", "warning"),
+                    "docker:hostnet:web": ("docker-host-network", "quiet")}
+        for finding_id, (kind, level) in expected.items():
+            self.assertEqual((found[finding_id]["kind"], found[finding_id]["level"]), (kind, level))
+            self.assertEqual(found[finding_id]["params"], {"container": "web", "image": "shop:latest"})
+            self.assertIsNone(found[finding_id]["fix"])
+
+    def test_every_way_the_socket_is_shared_is_caught_and_ordinary_folders_are_not(self):
+        shared = [("/run/docker.sock", "/var/run/docker.sock"), ("/var/run/docker.sock", "/tmp/d.sock"),
+                  ("/run/user/1000/docker.sock", "/run/docker.sock"), ("/var/run", "/host/run"), ("/run", "/x"),
+                  ("/", "/host"), ("/srv/data", "/var/run/docker.sock")]
+        for mount in shared:
+            with self.subTest(mount):
+                self.setUp()
+                self.shop(mounts=[mount])
+                self.turn_on()
+                self.assertIn("docker:socket:web", self.deep(self.scan()))
+        for mount in (("/home/alice/site", "/srv"), ("/var/lib/docker/volumes/x/_data", "/data"), ("/run/media", "/m")):
+            with self.subTest(mount):
+                self.setUp()
+                self.shop(mounts=[mount])
+                self.turn_on()
+                self.assertNotIn("docker:socket:web", self.deep(self.scan()))
+
+    def test_an_ordinary_container_has_no_risky_setting_card(self):
+        self.shop(network="bridge")
+        self.turn_on()
+        self.assertFalse([f for f in self.deep(self.scan()) if f.startswith(dockerscan.HOST_PREFIXES)])
+
+    def test_the_risky_settings_check_reads_only_its_own_fields_never_the_environment(self):
+        self.shop(privileged=True)
+        self.turn_on()
+        self.scan()
+        host = [a for a in self.docker_commands() if docker.HOST_FORMAT in a]
+        self.assertEqual(len(host), 1)
+        self.assertEqual(docker.command(*host[0][1:]), host[0])
+        text = json.dumps(self.machine.document())
+        for planted in SECRETS + ("ANTHROPIC_API_KEY", "--password", "API_TOKEN"):
+            self.assertNotIn(planted, text)
+
+    def test_the_template_names_only_the_allowed_fields(self):
+        fields = set(re.findall(r"(\$m)?(\.[A-Za-z.]+)", docker.HOST_FORMAT))
+        named = {(m or "") + f for m, f in fields}
+        self.assertEqual(named, {".Id", ".Name", ".Config.Image", ".HostConfig.Privileged", ".HostConfig.NetworkMode",
+                                 ".Mounts", "$m.Source", "$m.Destination"})
+        for forbidden in (".Config.Env", "{{json .}}", "{{json . }}", "{{.}}", ".Env", ".Cmd", ".Args", ".Labels",
+                          "json .HostConfig}}", "json .Mounts}}", ".HostConfig.Binds"):
+            self.assertNotIn(forbidden, docker.HOST_FORMAT)
+
+    def test_a_failed_inspect_is_one_quiet_note_and_keeps_snoozes(self):
+        self.shop(privileged=True)
+        self.turn_on()
+        self.scan()
+        self.machine.invoke("snooze", "docker:privileged:web", "--days", "7")
+        real = self.docker
+
+        def failing(argv):
+            if docker.HOST_FORMAT in argv:
+                return 0, "garbage\n", ""
+            return real(argv)
+        self.machine.routes["docker container"] = failing
+        doc = self.scan(now=NOW + 60)
+        note = self.deep(doc)[dockerscan.HOST_FAILED_ID]
+        self.assertEqual((note["kind"], note["level"]), ("tool-docker-host-failed", "quiet"))
+        self.assertIn("docker:privileged:web", self.stored_snoozes())
+
+    def test_host_lines_end_only_at_a_newline(self):
+        line = go_json([container_id(1), "/web", "nginx", True, "host\x85" + container_id(2), []])
+        found = dockerscan.parse_host(line + "\n" + go_json([container_id(3), "/db", "x", False, "bridge", []]) + "\r\n")
+        self.assertEqual([(c["name"], c["privileged"], c["network"]) for c in found],
+                         [("web", True, ""), ("db", False, "bridge")])
+        with self.assertRaises(parse.ParseError):
+            dockerscan.parse_host("garbage\n")
+
+
+# ---- pin, dismiss, snooze and drift
+
+
+class LifecycleTests(DeepCase):
+    def test_a_warning_can_be_dismissed_as_expected_and_stays_dismissed_while_cached(self):
+        self.shop(privileged=True)
+        self.turn_on()
+        warnings = self.scan()["summary"]["warning"]
+        code, _, err = self.machine.invoke("dismiss", "docker:privileged:web")
+        self.assertEqual(code, 0, err)
+        doc = self.scan(now=NOW + 60)
+        self.assertTrue(self.deep(doc)["docker:privileged:web"]["dismissed"])
+        self.assertEqual((doc["summary"]["warning"], doc["summary"]["dismissed"]), (warnings - 1, 1))
+
+    def test_an_urgent_card_and_a_coverage_note_cannot_be_dismissed(self):
+        self.write_kev("CVE-2026-1111")
+        image = self.shop()
+        self.trivy.reports[self.shop(2)] = "garbage"
+        self.turn_on()
+        self.scan()
+        for finding_id in (f"docker:vuln:{short(image)}", f"tool:docker-scan:{short(image_id(2))}"):
+            code, _, _ = self.machine.invoke("dismiss", finding_id)
+            self.assertEqual(code, cli.EXIT_REFUSED, finding_id)
+
+    def test_a_new_card_is_drift_and_a_removed_container_resolves_its_cards(self):
+        self.turn_on()
+        self.scan()
+        self.shop(privileged=True)
+        doc = self.scan(now=NOW + 60)
+        self.assertIn("docker:privileged:web", doc["drift"]["newIds"])
+        self.docker.containers.clear()
+        doc = self.scan(now=NOW + 120)
+        self.assertIn("docker:privileged:web", doc["drift"]["resolvedIds"])
+
+    def test_a_snooze_wakes_when_a_new_security_hole_is_listed(self):
+        image = self.shop()
+        self.turn_on()
+        self.scan()
+        vuln_id = f"docker:vuln:{short(image)}"
+        self.machine.invoke("snooze", vuln_id, "--days", "30")
+        self.assertTrue(self.deep(self.scan(now=NOW + 60))[vuln_id]["snoozed"])
+        os.unlink(self.cache_path())
+        self.trivy.reports[image] = report(image).replace("CVE-2026-2222", "CVE-2026-8888")
+        doc = self.scan(now=NOW + 120)
+        self.assertFalse(self.deep(doc)[vuln_id]["snoozed"])
+        self.assertIn(vuln_id, [w["id"] for w in doc["summary"]["woke"]])
+
+    def test_a_container_stopping_never_changes_the_image_fingerprint(self):
+        image = self.shop()
+        self.turn_on()
+        before = self.deep(self.scan())[f"docker:vuln:{short(image)}"]["fingerprint"]
+        self.docker.containers[0]["running"] = False
+        after = self.deep(self.scan(now=NOW + 60))[f"docker:vuln:{short(image)}"]
+        self.assertEqual((after["fingerprint"], after["loaded"]), (before, False))
+
+
+# ---- the board's summary
+
+
+class ViewTests(DeepCase):
+    def test_the_board_card_gets_counts_and_times_and_nothing_else(self):
+        self.shop(privileged=True)
+        self.shop(2, running=False)
+        self.turn_on()
+        view = self.scan()["dockerDeep"]
+        self.assertEqual(view, {
+            "state": "ok", "scannedAt": NOW, "trivy": "ok", "db": "fresh", "dbUpdatedAt": NOW - 7200,
+            "images": 2, "read": 2, "pending": 0, "failed": 0, "lastRead": NOW, "withVulns": 2, "withSecrets": 2,
+            "kev": 0, "containers": 1, "risky": 1, "host": "ok", "java": False,
+        })
+
+
+# ---- the commands themselves
+
+
+class CommandTests(unittest.TestCase):
+    def test_a_scan_reads_only_docker_s_copy_without_licenses_and_with_the_id_after_double_dash(self):
+        argv = dockerscan.scan_command(image_id(1), 240)
+        self.assertEqual(argv[:2], ["trivy", "image"])
+        self.assertEqual(argv[-2:], ["--", image_id(1)])
+        self.assertEqual(argv[argv.index("--image-src") + 1], "docker")
+        self.assertEqual(argv[argv.index("--scanners") + 1], "vuln,secret,misconfig")
+        self.assertEqual(argv[argv.index("--severity") + 1], "HIGH,CRITICAL")
+        self.assertEqual(argv[argv.index("--config") + 1], "/dev/null")
+        for flag in ("--skip-db-update", "--skip-java-db-update", "--skip-check-update", "--offline-scan",
+                     "--disable-telemetry", "--skip-version-check", "--list-all-pkgs=false"):
+            self.assertIn(flag, argv)
+        self.assertNotIn("license", " ".join(argv))
+        self.assertTrue(all(isinstance(word, str) for word in argv))
+
+    def test_anything_but_a_full_image_id_is_refused(self):
+        for bad in ("-v/:/host", "a;b", "$(x)", "`x`", image_id(1) + "\n", "nginx:latest", "--server=x", "",
+                    "sha256:" + "a" * 63, None, 7, image_id(1) + " --license"):
+            with self.subTest(bad):
+                with self.assertRaises(dockerscan.Refused):
+                    dockerscan.scan_command(bad, 240)
+
+    def test_the_host_format_passes_the_one_docker_guard_and_nothing_near_it_does(self):
+        cid = container_id(1)
+        self.assertEqual(docker.command("container", "inspect", "--format", docker.HOST_FORMAT, cid)[-1], cid)
+        for words in (("image", "inspect", "--format", docker.HOST_FORMAT, image_id(1)),
+                      ("container", "inspect", "--format", docker.HOST_FORMAT.replace(".Mounts", ".Config.Env"), cid),
+                      ("container", "inspect", "--format", docker.HOST_FORMAT + " ", cid),
+                      ("container", "inspect", "--format", docker.HOST_FORMAT, "-v/:/host")):
+            with self.assertRaises(docker.Refused, msg=words):
+                docker.command(*words)
+
+    def calls(self, name):
+        """(callee name, keyword names) for every call in one lib/omakeel module."""
+        with open(os.path.join(LIB, name), encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
+        out = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                callee = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+                out.append((callee, {k.arg: k.value for k in node.keywords}))
+        return out
+
+    def test_no_code_path_uses_splitlines_on_docker_or_trivy_output_or_a_shell(self):
+        for name in ("dockerscan.py", "docker.py", "dockerhub.py"):
+            self.assertNotIn("splitlines", [callee for callee, _ in self.calls(name)], name)
+        for name in sorted(n for n in os.listdir(LIB) if n.endswith(".py")):
+            for callee, keywords in self.calls(name):
+                self.assertNotIn(callee, ("system", "popen", "getoutput", "getstatusoutput"), name)
+                shell = keywords.get("shell")
+                self.assertTrue(shell is None or (isinstance(shell, ast.Constant) and shell.value is False), name)
+
+    def test_trivy_settings_from_the_environment_never_reach_the_command(self):
+        code = "import os, sys; sys.stdout.write(','.join(sorted(k for k in os.environ if k.startswith('TRIVY_'))))"
+        with mock.patch.dict(os.environ, {"TRIVY_SERVER": "http://evil.invalid", "TRIVY_SCANNERS": "license"}):
+            status, out, _ = collect.run_command([sys.executable, "-c", code], 10)
+        self.assertEqual((status, out), (0, ""))
+
+    def test_version_output_gives_the_database_times_and_odd_output_gives_none(self):
+        text = json.dumps({"VulnerabilityDB": {"UpdatedAt": "2026-12-22T19:13:42.899523926Z",
+                                               "DownloadedAt": "2026-12-23T01:13:29.802548856Z"}})
+        db = dockerscan.parse_db(text)
+        self.assertEqual(db["downloadedAt"] - db["updatedAt"], 5 * 3600 + 59 * 60 + 47)
+        for odd in ("", "garbage", "[]", json.dumps({"VulnerabilityDB": None}), json.dumps({"VulnerabilityDB": {"DownloadedAt": 5}})):
+            self.assertEqual(dockerscan.parse_db(odd), {"downloadedAt": None, "updatedAt": None, "java": False})
+        java = json.dumps({"VulnerabilityDB": {}, "JavaDB": {"DownloadedAt": "2026-12-23T01:13:29Z"}})
+        self.assertIs(dockerscan.parse_db(java)["java"], True)
+
+
+if __name__ == "__main__":
+    unittest.main()

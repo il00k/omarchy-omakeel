@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import agents, docker, intel, snooze
+from . import agents, docker, dockerscan, intel, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -33,11 +33,12 @@ TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 # The category switches are on by default. The agent audit and the local,
 # read-only Docker check are on too. The opt-in intelligence checks
 # (docs/intel.md), docker_updates among them, are off until the user turns
-# them on; each one sends nothing and runs nothing while off.
+# them on; each one sends nothing and runs nothing while off. So is the deep
+# Docker scan (docker_deep), which reads images with Trivy.
 DEFAULT_CONFIG = {
     "host_cves": True, "kernel": True, "exposure": True, "agents": True, "docker": True,
     "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
-    "docker_updates": False,
+    "docker_updates": False, "docker_deep": False,
 }
 # How the user left the board: the size dragged out, in pixels, and whether it
 # is expanded. A key is there only while it is set, so a missing key means the
@@ -680,18 +681,27 @@ def _mapping_text(entry):
     return f"{entry['address']}:{span}"
 
 
+# The finding fields a spec may set besides the ones every spec has (dockerscan.py's image CVEs).
+SPEC_EXTRAS = ("severity", "cves", "kev", "loaded", "fixable", "cveDetails")
+
+
 def _spec_findings(facts, specs):
-    """Findings from plain specs (intel.py, docker.py), with the same shape as the rest."""
+    """Findings from plain specs (intel.py, docker.py, dockerscan.py), with the same shape as the rest."""
     return [
         _finding(spec["id"], spec["category"], spec["kind"], reach=spec["reach"], params=spec["params"],
                  fix=spec["fix"], installed=spec["installed"], fixed=spec["fixed"],
-                 evidence=_evidence(facts, spec["candidates"], spec["proof"]))
+                 evidence=_evidence(facts, spec["candidates"], spec["proof"]),
+                 **{key: spec[key] for key in SPEC_EXTRAS if key in spec})
         for spec in specs
     ]
 
 
 def _docker_facts(facts):
     return facts.get("docker_posture") or docker.off()
+
+
+def _deep_facts(facts):
+    return facts.get("docker_deep") or dockerscan.off()
 
 
 def build_findings(facts):
@@ -708,6 +718,8 @@ def build_findings(facts):
         found += agents.findings(facts, _finding, _evidence)
     if config["docker"]:
         found += _spec_findings(facts, docker.findings(_docker_facts(facts)))
+    if config["docker"] and config["docker_deep"]:
+        found += _spec_findings(facts, dockerscan.findings(_deep_facts(facts), _docker_facts(facts)))
     found += _spec_findings(facts, intel.findings(facts))
     return intel.enrich_cve_details(found, facts)
 
@@ -736,6 +748,8 @@ def settled(facts):
         out.append("agent:")
     if config["docker"]:
         out += docker.settled_prefixes(_docker_facts(facts), config["docker_updates"])
+    if config["docker"] and config["docker_deep"]:
+        out += dockerscan.settled_prefixes(_deep_facts(facts))
     out += intel.settled_prefixes(facts)
     return tuple(out)
 
@@ -798,6 +812,15 @@ def level_of(finding):
     if kind in ("docker-image-replaced", "docker-image-old"):
         # An old copy alone is for your awareness. Built over a year ago, it very likely misses security fixes.
         return WARNING if finding["params"].get("age") == "very-old" else QUIET
+    # ---- the opt-in deep Docker scan (dockerscan.py)
+    if kind == "docker-image-vulns":
+        # Like a package: known to be exploited and running is urgent. A fix waiting in a running container is a
+        # warning. Everything else, an image no container runs included, is for your awareness.
+        if finding["kev"]:
+            return URGENT if finding["loaded"] else WARNING
+        return WARNING if finding["fixable"] and finding["loaded"] else QUIET
+    if kind in ("docker-image-secret", "docker-privileged", "docker-socket"):
+        return WARNING
     return QUIET
 
 
@@ -870,6 +893,7 @@ def _document(facts, findings, drift, woke, now):
         "posture": posture(facts),
         "mcp": agents.mcp_view(facts, findings),
         "prereqs": intel.prereqs(facts, config),
+        "dockerDeep": dockerscan.view(_deep_facts(facts)),
         "findings": findings,
     }
 

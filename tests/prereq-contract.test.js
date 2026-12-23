@@ -28,7 +28,7 @@ function pythonRows(config, present) {
   return JSON.parse(out)
 }
 
-const ALL_ON = { host_cves: true, kernel: true, exposure: true, agents: true, osv: true, circl: true, kev_notify: true, firmware: true, stale_apps: true }
+const ALL_ON = { host_cves: true, kernel: true, exposure: true, agents: true, osv: true, circl: true, kev_notify: true, firmware: true, stale_apps: true, docker_deep: true }
 
 test("every tool the Python chooser lists as missing shows on the Checks tab", () => {
   const { tools, rows } = pythonRows(ALL_ON, {})

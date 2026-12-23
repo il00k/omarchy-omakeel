@@ -10,6 +10,9 @@ that is not on READ_ONLY. So nothing here can pull, run, start, stop, kill,
 remove, prune, build, log in or change anything. The formats ask only for
 ids, names, image references, build dates, sizes and two Docker Compose
 labels: never environment variables, command lines, mounts or other labels.
+The one exception is HOST_FORMAT, used only by the opt-in deep scan
+(dockerscan.py): it adds the privileged flag, the network mode and the two
+paths of each mount, and nothing else.
 
 Docker not installed, or its daemon not running, is a silent skip: there is
 nothing to check. Permission denied, a timeout or output OmaKeel cannot read
@@ -56,6 +59,15 @@ CONTAINER_FORMAT = "[" + ",".join((
     '{{json (index .Config.Labels "com.docker.compose.project.working_dir")}}',
 )) + "]"
 IMAGE_FORMAT = "\t".join(("{{.Id}}", "{{.Created}}", "{{.Size}}", "{{json .RepoTags}}", "{{json .RepoDigests}}"))
+# The opt-in deep scan's risky-settings check (dockerscan.py). One JSON array
+# per container: its id, name and image, whether it is privileged, its network
+# mode, and each mount's two paths. Nothing else of HostConfig or Mounts, and
+# never the environment or the command line.
+HOST_FORMAT = "[" + ",".join((
+    "{{json .Id}}", "{{json .Name}}", "{{json .Config.Image}}",
+    "{{json .HostConfig.Privileged}}", "{{json .HostConfig.NetworkMode}}",
+    "[{{range $i, $m := .Mounts}}{{if $i}},{{end}}[{{json $m.Source}},{{json $m.Destination}}]{{end}}]",
+)) + "]"
 
 # The only docker commands OmaKeel runs, each with the flags it may carry.
 # Every one of them only reads.
@@ -66,7 +78,9 @@ READ_ONLY = {
     ("image", "ls"): ("--quiet", "--no-trunc", "--filter"),
     ("image", "inspect"): ("--format",),
 }
-FORMATS = {("ps",): PORTS_FORMAT, ("container", "inspect"): CONTAINER_FORMAT, ("image", "inspect"): IMAGE_FORMAT}
+# The formats each command may carry: a command with a format must use one of these.
+FORMATS = {("ps",): (PORTS_FORMAT,), ("container", "inspect"): (CONTAINER_FORMAT, HOST_FORMAT),
+           ("image", "inspect"): (IMAGE_FORMAT,)}
 FILTERS = ("dangling=true",)
 SHORT_ID = re.compile(r"[0-9a-f]{12,64}")
 
@@ -99,7 +113,7 @@ def command(*words):
             continue
         if word not in READ_ONLY[key]:
             raise Refused(f"docker {' '.join(key)} may not carry {word}")
-        if word == "--format" and (not rest or rest.pop(0) != FORMATS[key]):
+        if word == "--format" and (not rest or rest.pop(0) not in FORMATS[key]):
             raise Refused("only OmaKeel's own format may be used")
         if word == "--filter" and (not rest or rest.pop(0) not in FILTERS):
             raise Refused("only the dangling filter may be used")
@@ -138,7 +152,7 @@ def run_read_only(run, *words):
 
 def off(state="off", reason=""):
     return {"state": state, "reason": reason, "complete": False, "containers": [], "dangling": {"count": 0, "bytes": 0},
-            "hub": {"state": "off", "complete": False, "latest": {}}}
+            "images": {}, "hub": {"state": "off", "complete": False, "latest": {}}}
 
 
 def split_reference(reference):
@@ -215,6 +229,7 @@ def _container_fact(container, images, by_tag, now):
         if split and found and found["repo"] == split["repo"] and parse.IMAGE_ID.fullmatch(digest):
             digests.append(digest)
     return {
+        "id": container["id"],
         "name": container["name"],
         # A container started from an image id has no name to download again.
         "image": container["reference"] if split else None,
@@ -231,11 +246,11 @@ def _container_fact(container, images, by_tag, now):
     }
 
 
-def _inspect(run, kind, fmt_parse, ids):
-    """(state, reason, parsed, complete) for one inspect over ids."""
+def inspect(run, kind, fmt, fmt_parse, ids):
+    """(state, reason, parsed, complete) for one inspect over ids with the format fmt."""
     if not ids:
         return "ok", "", fmt_parse(""), True
-    state, reason, out = run_read_only(run, kind, "inspect", "--format", FORMATS[(kind, "inspect")], *ids)
+    state, reason, out = run_read_only(run, kind, "inspect", "--format", fmt, *ids)
     if state not in ("ok", "partial"):
         return state, reason, None, False
     try:
@@ -260,7 +275,7 @@ def gather(run, now):
             return off("failed", "unreadable")
     ids = list(dict.fromkeys(listings[0] + listings[1]))
     complete = len(ids) <= MAX_CONTAINERS
-    state, reason, containers, whole = _inspect(run, "container", parse.parse_docker_containers, ids[:MAX_CONTAINERS])
+    state, reason, containers, whole = inspect(run, "container", CONTAINER_FORMAT, parse.parse_docker_containers, ids[:MAX_CONTAINERS])
     if state != "ok":
         return off(state, reason)
     complete = complete and whole
@@ -277,7 +292,7 @@ def gather(run, now):
     used = {container["imageId"] for container in containers}
     wanted = list(dict.fromkeys(sorted(used) + tagged + dangling))
     complete = complete and len(wanted) <= MAX_IMAGES
-    state, reason, images, whole = _inspect(run, "image", parse.parse_docker_images, wanted[:MAX_IMAGES])
+    state, reason, images, whole = inspect(run, "image", IMAGE_FORMAT, parse.parse_docker_images, wanted[:MAX_IMAGES])
     if state != "ok":
         return off(state, reason)
     complete = complete and whole
@@ -293,6 +308,9 @@ def gather(run, now):
     facts["containers"] = sorted(
         (_container_fact(c, images, by_tag, now) for c in containers if c["running"]), key=lambda c: c["name"])
     facts["dangling"] = {"count": len(unused), "bytes": sum((images.get(i) or {}).get("size", 0) for i in unused)}
+    # The images the opt-in deep scan may read: every one a container uses or a name points at.
+    facts["images"] = {image_id: {"tags": image["tags"], "digests": image["digests"]}
+                       for image_id, image in images.items() if image["tags"] or image_id in used}
     return facts
 
 
