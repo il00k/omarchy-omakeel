@@ -96,7 +96,7 @@ From the `docker` check, on by default. It reads your containers and images with
 | `tool-docker-denied`, `tool-docker-failed`, `tool-docker-hub-unavailable` | Docker refused this user, did not answer in time or answered with something OmaKeel could not read, or Docker Hub could not be reached | **Quiet** |
 
 - An old image alone is for your awareness, so it stays **Quiet** and off the bar. Past a year it very likely misses security fixes, so it becomes a **Warning**.
-- No Docker finding is ever **Urgent**. OmaKeel does not scan images for CVEs: it has no local list of which image holds which CVE, and it does not add a network lookup for one. OmaKeel never says an image is vulnerable, only how old it is.
+- No finding from this check is ever **Urgent**. This check does not scan images for CVEs: it says only how old an image is, never that it is vulnerable. The opt-in deep scan below reads images for known security holes, and only its findings can be **Urgent**.
 - Some images are built with a fixed placeholder date, such as 1970-01-01, so that two builds are byte for byte the same. A build date before 2013, or in the future, says nothing about age, and such an image is never called old.
 - An image pinned to one exact copy (a reference ending in `@sha256:…`) is never called replaced, and its fix does not suggest downloading it again.
 - A copy counts as newer only when its build date is later than the one the container runs, and both dates are real. When the image's name now points at a different image that is older or has no real date, OmaKeel never calls it newer and offers no command, because starting the container again or downloading could switch it to that other image. The proof says the name now points at a different image, not a newer one, and the fix says to decide which copy you want and, to keep the current one, to set the container to it by its image id or give it its own name before creating the container again. It never says to recreate the container as before.
@@ -107,6 +107,32 @@ From the `docker` check, on by default. It reads your containers and images with
 Each finding's level, fingerprint and id stay the same from one day to the next. The age in days is in the proof only, so a snooze does not wake every day. It wakes when the image changes, when a newer copy is downloaded, or when the image passes a year. Unused images wake a snooze only when they grow past the next step: 1, 2, 5, 10, 20, 50, 100, 200 or 500 GB.
 
 Every Docker image finding, the year-old **Warning** included, can be dismissed as expected, because keeping an older image on purpose (for example a database version your app needs) is your choice. A dismissal ends when the container gets another image, when a newer copy is downloaded, or when the image passes a year. The three notices cannot be dismissed for good, like every check that cannot run. See [snoozes.md](snoozes.md#what-cannot-be-dismissed).
+
+## Deep Docker security scan (`docker_deep`)
+
+> In review for a later release (issue #38), not part of a released version yet.
+
+From the opt-in `docker_deep` switch, off by default, which needs the `docker` check on. It reads images with Trivy and running containers' settings with one narrow `docker container inspect`, never with `sudo`, and changes nothing. What it sends, caches and runs is in [intel.md](intel.md#docker_deep-deep-docker-security-scan).
+
+| Finding | Condition | Level |
+| --- | --- | --- |
+| `docker-image-vulns` | A High or Critical CVE on CISA's exploited list (KEV), in an image a running container uses | **Urgent** |
+| `docker-image-vulns` | A KEV CVE in an image no container runs, or a High or Critical CVE with a fixed version in a running container's image | **Warning** |
+| `docker-image-vulns` | Any other High or Critical CVE (no fix yet, or an image no container runs) | **Quiet** |
+| `docker-image-secret` | A file in the image looks like it holds a password, token or private key (Trivy, High or Critical) | **Warning** |
+| `docker-image-root` | The image names no normal user, so it runs as root (Trivy's `DS-0002`) | **Quiet** |
+| `docker-image-misconfig` | Other High or Critical build settings in the image's own configuration | **Quiet** |
+| `docker-privileged` | A running container is privileged | **Warning** |
+| `docker-socket` | A running container has Docker's control socket (`docker.sock`), or a folder that holds it (`/`, `/run`, `/var/run`), from this computer | **Warning** |
+| `docker-host-network` | A running container uses host networking | **Quiet** |
+| `tool-trivy-missing`, `tool-trivy-db-stale`, `tool-trivy-db-failed`, `tool-docker-scan-failed`, `tool-docker-scan-pending`, `tool-docker-host-failed` | Trivy is not installed, its list is old or missing, one image could not be read, some images wait for the next scan, or the containers' settings could not be read | **Quiet** |
+
+- It mirrors the package rules above: being exploited now (KEV) and in use (a running container, like a loaded package) is what makes a hole urgent. Most images carry many unfixed base-system holes, so those stay **Quiet** and off the bar.
+- One card per image lists every CVE, with the package, the installed version and the fixed one. Only Medium, Low and Unknown holes are left out. Its id holds the image id, so the same CVE in two images is two cards.
+- Whether a container runs the image is not in the fingerprint, so stopping or starting a container never wakes a snooze. A new CVE, a fix appearing, or a change in severity does.
+- Privileged mode and a shared `docker.sock` are a **Warning**, not **Urgent**, because you set them yourself when you created the container, and some tools need them. You can dismiss them as expected. Host networking is **Quiet**: its open ports already show up in the listening ports check.
+- A file that looks like a key can be dismissed as expected, because public images often ship harmless test keys. OmaKeel never shows the key, only where the file is.
+- A KEV hole in a running container is **Urgent**, so it cannot be dismissed for good. The notices cannot be dismissed either. An image that could not be read, or waits for the next scan, proves nothing: its earlier snoozes and dismissals are kept.
 
 ## Drift
 
@@ -149,4 +175,5 @@ Kernel, firewall, listening-port, and Docker findings each have a plain descript
 - Unknown firewall state is treated as not blocking.
 - Wildcard listeners behind a DROP firewall are quiet once known, and warnings while new.
 - Docker wildcard ports are always urgent.
-- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker image finding is urgent.
+- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker posture finding is urgent.
+- With the opt-in deep scan, a KEV CVE in a running container's image is urgent, a fixable High or Critical one there is a warning, and the rest are quiet. A privileged container, a shared `docker.sock` and a file that looks like a key are warnings.

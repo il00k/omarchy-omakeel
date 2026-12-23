@@ -99,6 +99,19 @@ The **Docker containers and images** check runs only read-only Docker commands, 
 
 None of these notices lights the bar.
 
+## The deep Docker scan did not check every image
+
+Only with **Deep Docker security scan** on (in review for a later release, not released yet). None of these notices lights the bar, and none is ever an all clear.
+
+- **"Trivy is not installed, so images were not checked"**. Install it with `sudo pacman -Syu --needed trivy`, then rescan. OmaKeel never runs `sudo`. The check of running containers' settings still runs without Trivy.
+- **"The list of known security holes could not be downloaded"**. Trivy has no list yet and could not download one (about 50 to 80 MB). Check that you are online and rescan. To see Trivy's own error, run `trivy image --download-db-only` in a terminal.
+- **"Using older vulnerability data"**. The daily download failed, so Trivy used the list it already had. OmaKeel tries again within a day.
+- **"Images waiting for the next scan"**. Each scan reads images for at most 6 minutes, so a big first scan takes a few scans. Results are kept for a day, so later scans only read what is left. Press **Rescan** to go on now.
+- **"Could not check the image …"**. Trivy did not finish within its time, printed more than 16 MiB, printed something OmaKeel could not read, or another Trivy run (yours, or another tool's) was using Trivy's files at the same moment. Only one Trivy can use them at a time. Rescan when the other run is done. To see why, run `trivy image <name>` in a terminal.
+- **Java programs inside images were skipped**. Trivy needs its separate Java data to read `.jar` files, and without it the whole image would fail, so OmaKeel skips those files. Run `trivy image --download-java-db-only` once yourself to add it; it is much larger than the main list.
+- **The scan takes a long time, or the disk is busy**. That is Trivy reading image layers, at most once a day per image. Switch **Deep Docker security scan** off on the **Checks** tab to stop it; nothing deeper than the normal Docker check runs then.
+- **"Your running containers' settings could not be checked"**. Docker did not answer in time. Run `docker ps` to see whether it works, then rescan.
+
 ## A snooze did not hold
 
 A snooze or a dismissal ends early when the finding changes, and a dismissal also ends when the finding becomes urgent. The board says why on the scan where it woke. See [snoozes](snoozes.md#when-a-snooze-ends-early).

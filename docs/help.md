@@ -97,6 +97,27 @@ A container is a program Docker runs from an **image**, a saved copy of that pro
 
 Removing a container keeps your images, and keeps any data you stored in a Docker volume. Data stored only inside the container is lost, so check where your app keeps its data before you remove it.
 
+### Deep Docker security scan
+
+> In review for a later release (issue #38), not part of a released version yet.
+
+These cards appear only after you turn on **Deep Docker security scan** on the **Checks** tab. It is off by default because it costs something: Trivy, a free scanner, downloads a list of known security holes (about 50 to 80 MB, at most once a day), and reading each image keeps your disk busy for a while. On a spinning hard drive you may hear it. OmaKeel reads each image at most once a day, one at a time, and for at most a few minutes per scan; the rest wait for the next scan. It never downloads an image and never starts, stops or changes a container.
+
+A **CVE** is a security hole that has been published, with an id such as `CVE-2026-1111`. **Trivy** is the tool that reads your images and lists them. Install it with `sudo pacman -Syu --needed trivy` (OmaKeel shows the command and never runs it).
+
+- **"… has known security holes: N critical, N high"** (`docker:vuln:<image id>`): software inside the image has published security holes. The **CVEs** card lists each one, the software it is in, and the version that fixes it. **Urgent** ▲ means one of them is on the US government's list of holes attackers use right now (KEV) and a running container uses the image. **Warning** ◆ means a fix exists and a running container uses the image. **Quiet** ● means there is no fix yet, or no container runs the image. To fix it, download the newest copy of the image (`docker pull <name>`, the command shown) and start its containers again from it, the same way as for an old image above. If the image was built on this computer, build it again instead, for example with `docker compose build --pull`. If the newest copy still has the hole, its makers have not fixed it yet.
+- **"… holds files that look like passwords or keys"** (Warning): Trivy found a file inside the image that looks like it holds a password, token or private key. Anyone with a copy of the image can read it. OmaKeel shows only where the file is and what kind of key it looks like, never the key. If it is a real key, change it where it is used and remove the file from the image. Public images sometimes ship harmless test keys: if so, choose **Dismiss as expected**.
+- **"… is built to run as root, the all-powerful user"** (Quiet): the image does not name a normal user. Many official images work this way. Prefer a version that runs as a normal user, or start the container with `--user 1000:1000` if the program still works.
+- **"… has risky build settings"** (Quiet): other settings in how the image was built go against common safety advice. They are listed under **Proof & location**.
+- **"… has full control of your computer (privileged)"** (Warning): the container was started with `--privileged` (or `privileged: true` in Docker Compose). A program inside can do anything root can do on this computer. Create the container again without it, unless you really need it.
+- **"… can control Docker, and through it your whole computer"** (Warning): Docker's control socket, `docker.sock`, is shared into the container. Anything that controls Docker can take over the computer. Keep it only for a Docker management tool you trust.
+- **"… shares your computer's network directly (host networking)"** (Quiet): the container uses this computer's own network, so it can reach services meant to stay private on this computer. Some tools, such as home automation, need it.
+- **"Trivy is not installed, so images were not checked"**: install it with the command shown, then rescan. The containers' settings were still checked.
+- **"Using older vulnerability data"**: Trivy could not download today's list, so it used the older one. Check that you are online.
+- **"Could not check the image …"** or **"Images waiting for the next scan"**: that image was not read on this scan. This is never an all clear. Rescan later.
+
+**How do I know I'm protected?** This scan covers the software inside your Docker images and how your running containers are set up. It does not cover what programs inside a running container are doing right now (only the image they started from is read), software outside Docker (the other checks cover that), or security holes nobody has published yet. Without Trivy's separate Java data, Java programs inside images (`.jar` files) are skipped, and the card on the **Checks** tab says so. To add it, run `trivy image --download-java-db-only` yourself once; it is a much larger download, so OmaKeel never starts it. No cards means none of these known problems were found, not that nothing can go wrong.
+
 ### AI agents and MCP servers
 
 These findings come from the files in your home folder that set up your AI agents (Claude Code, Codex, Gemini, Cursor, and others) and their MCP servers, the add-on tools an agent can start. The scanner only reads these files. Scanning never starts an agent or an MCP server.
