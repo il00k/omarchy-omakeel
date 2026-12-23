@@ -526,7 +526,7 @@ var HELP_URL = "https://github.com/il00k/omarchy-omakeel/wiki/Help"
 // The in-app Quick Start, as i18n keys: one card per topic, a heading and a
 // few short lines. The full Help page holds everything else.
 var QUICK_START = [
-  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.hidden", "quickstart.status.unknown", "quickstart.status.scanning"] },
+  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.colors", "quickstart.status.hidden", "quickstart.status.unknown", "quickstart.status.scanning"] },
   { heading: "quickstart.board", lines: ["quickstart.board.move", "quickstart.board.grip", "quickstart.board.expand", "quickstart.board.remember"] },
   { heading: "quickstart.checks", lines: ["quickstart.checks.cves", "quickstart.checks.kernel", "quickstart.checks.ports", "quickstart.checks.agents", "quickstart.checks.optin"] },
   { heading: "quickstart.safe", lines: ["quickstart.safe.read", "quickstart.safe.agents", "quickstart.safe.fixes"] }
