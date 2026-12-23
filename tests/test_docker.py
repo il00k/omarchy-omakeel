@@ -150,6 +150,10 @@ class DockerCase(HarnessCase):
         doc = doc or self.machine.document()
         return {f["id"]: f for f in doc["findings"] if f["category"] == "docker"}
 
+    def stored_snoozes(self):
+        with open(self.machine.path("snoozes.json"), encoding="utf-8") as handle:
+            return snooze.parse_store(json.load(handle))
+
     def docker_commands(self):
         return [argv for argv in self.machine.runs.calls if argv[0] == "docker"]
 
@@ -602,12 +606,12 @@ class LifecycleTests(DockerCase):
         self.machine.invoke("snooze", "docker:image:web", "--days", "30")
         self.docker.fail = (1, "", "Cannot connect to the Docker daemon. Is the docker daemon running?")
         self.scan(now=NOW + DAY)
-        stored = snooze.parse_store(json.load(open(self.machine.path("snoozes.json"))))
+        stored = self.stored_snoozes()
         self.assertIn("docker:image:web", stored)
         self.docker.fail = None
         self.docker.containers = []
         self.scan(now=NOW + 2 * DAY)
-        stored = snooze.parse_store(json.load(open(self.machine.path("snoozes.json"))))
+        stored = self.stored_snoozes()
         self.assertNotIn("docker:image:web", stored)
 
 
@@ -715,7 +719,7 @@ class HubTests(DockerCase):
         self.machine.invoke("snooze", "docker:update:web", "--days", "30")
         self.hub[self.URL] = OSError("offline")
         self.scan(now=NOW + 2 * DAY)
-        self.assertIn("docker:update:web", snooze.parse_store(json.load(open(self.machine.path("snoozes.json")))))
+        self.assertIn("docker:update:web", self.stored_snoozes())
 
     def test_a_hostile_deeply_nested_answer_is_hub_unavailable_and_the_scan_still_finishes(self):
         # About 600 KB, under the 1 MiB cap, and nested deeper than Python's JSON reader can follow.
