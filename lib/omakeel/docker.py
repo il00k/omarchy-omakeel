@@ -199,6 +199,13 @@ def _container_fact(container, images, by_tag, now):
     age = _age_days(image.get("created"), now)
     pinned = bool(split and split["digest"])
     current = by_tag.get(_tag_key(split)) if split and not pinned else None
+    if current == container["imageId"]:
+        current = None
+    # The tag may have been moved to any image. It is a newer copy only when both
+    # build dates are real and the tag's image was built later.
+    current_age = _age_days((images.get(current) or {}).get("created"), now) if current else None
+    newer = current and age is not None and current_age is not None and \
+        images[current]["created"] > image["created"]
     digests = []
     for entry in image.get("digests") or []:
         name, _, digest = entry.partition("@")
@@ -212,7 +219,8 @@ def _container_fact(container, images, by_tag, now):
         "imageId": container["imageId"],
         "ageDays": age,
         "built": _built(image.get("created"), age),
-        "newerLocal": current if current and current != container["imageId"] else None,
+        "newerLocal": current if newer else None,
+        "movedLocal": current if current and not newer else None,
         "pinned": pinned,
         "digests": sorted(set(digests)),
         "hubKey": hub_key(split) if not pinned else None,
@@ -327,7 +335,8 @@ def _spec(finding_id, kind, params=None, fix=None, reach="none", candidates=(), 
 
 def _fix(container, kind):
     # A pinned image downloads the same old copy again, with or without Compose: the fix is to change the pin.
-    if container["pinned"]:
+    # A tag moved to another image that is not newer could switch the container to it on a restart or pull.
+    if container["pinned"] or container["movedLocal"]:
         return None
     if container["compose"]:
         # The project name, so a stack started with `-p` is the one started again, not a new one named after the folder.
@@ -349,6 +358,9 @@ def _container_findings(container, hub):
         proof.append(f"docker image inspect: built {container['built']}, {container['ageDays']} days ago")
     if container["pinned"]:
         proof.append("The image is pinned to one exact copy (@sha256).")
+    if container["movedLocal"]:
+        proof.append(f"docker image inspect: {image} now points at a different image ({_short(container['movedLocal'])}), "
+                     "not a newer one, which this container does not use")
     if container["newerLocal"]:
         proof.append(f"docker image inspect: {image} now points at image {_short(container['newerLocal'])}, "
                      "already downloaded, which this container does not use")

@@ -469,6 +469,30 @@ class FindingTests(DockerCase):
         self.assertEqual(finding["params"]["newer"], image_id(2).split(":")[1][:12])
         self.assertIn("already downloaded", finding["evidence"]["proof"])
 
+    def test_a_tag_moved_to_an_older_image_is_never_called_a_newer_copy(self):
+        # nginx:latest now points at an image built 800 days ago; the container runs one built 10 days ago.
+        running = self.docker.image(1, [], age_days=10)
+        self.docker.image(2, ["nginx:latest"], age_days=800)
+        self.docker.container(1, "web", running, "nginx", project="site", folder=self.machine.home)
+        self.assertEqual(self.docker_findings(self.scan()), {}, "a 10-day-old copy is not old, and the tag is not newer")
+
+    def test_an_old_image_whose_tag_moved_to_an_older_one_says_so_and_offers_no_command(self):
+        running = self.docker.image(1, [], age_days=400)
+        self.docker.image(2, ["nginx:latest"], age_days=800)
+        self.docker.container(1, "web", running, "nginx", project="site", folder=self.machine.home)
+        finding = self.docker_findings(self.scan())["docker:image:web"]
+        self.assertEqual(finding["kind"], "docker-image-old")
+        self.assertEqual(finding["params"]["newer"], "")
+        self.assertIsNone(finding["fix"], "restarting or pulling could switch it to the other, older image")
+        self.assertIn("now points at a different image", finding["evidence"]["proof"])
+        self.assertIn("not a newer one", finding["evidence"]["proof"])
+
+    def test_a_tag_moved_to_an_image_with_no_usable_date_is_not_called_newer(self):
+        running = self.docker.image(1, [], age_days=20)
+        self.docker.image(2, ["nginx:latest"], created="1970-01-01T00:00:00Z")
+        self.docker.container(1, "web", running, "nginx")
+        self.assertEqual(self.docker_findings(self.scan()), {})
+
     def test_a_replaced_copy_over_a_year_old_is_a_warning(self):
         self.web_container(age_days=500, newer=True)
         self.assertEqual(self.docker_findings(self.scan())["docker:image:web"]["level"], "warning")
