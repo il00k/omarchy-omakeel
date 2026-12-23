@@ -63,6 +63,21 @@ test("a version only installed says it matters less and offers to remove it", ()
   assert.equal(M.rowContext(f, t), "26.15.0 · mise · installed, not default")
 })
 
+test("a version whose default OmaKeel could not tell says so and offers no command", () => {
+  const f = byId("runtime:node:26.12.0")
+  assert.match(M.describe(f, t).why, /could not tell whether it is your default version/)
+  const plan = M.fixPlan(f, t)
+  assert.equal(plan.command, "")
+  assert.match(plan.guidance, /shows no command/)
+  assert.equal(M.rowContext(f, t), "26.12.0 · nvm · default unknown")
+})
+
+test("a kernel issue OmaKeel could not read is named on the card", () => {
+  const kernel = Object.assign({}, MACHINE_SUMMARY.kernel, { flagged: 0, listed: 3, checked: 3, unreadable: 1 })
+  const card = M.machineCard(doc({ machine: Object.assign({}, MACHINE_SUMMARY, { kernel }) }), t, "x")
+  assert.ok(card.lines.includes("Linux kernel 7.3.10 (7.3.10-4-omarchy) · 3 known issues for this version, none rated High or Critical · could not tell for 1"), JSON.stringify(card.lines))
+})
+
 test("a line that gets no more fixes says the fix is on a newer line", () => {
   const f = runtime("runtime:node:18.20.0", { version: "18.20.0", fixed: "20.18.2", newLine: true }, { reach: "runtime-active", level: "urgent", loaded: true, fix: "mise use -g node@20.18.2" })
   assert.match(M.describe(f, t).why, /No fix is coming for its version line: the fix is in 20\.18\.2, on a newer line/)
@@ -174,7 +189,7 @@ test("the Checks tab lists both machine scan switches, on by default, in plain w
 
 test("the Machine scan tile says what was checked, and is muted when off or unreachable", () => {
   const tile = M.postureRows(doc(), t).find((r) => r.key === "machine")
-  assert.deepEqual([tile.label, tile.value, tile.tone], ["Machine scan", "3 dev tools, kernel 7.3.10", "ok"], "Ruby, with no list to check, is not counted")
+  assert.deepEqual([tile.label, tile.value, tile.tone], ["Machine scan", "4 dev tools, kernel 7.3.10", "ok"], "Ruby, with no list to check, is not counted; a partly read tool is")
   const offline = M.postureRows(doc({ machine: Object.assign({}, MACHINE_SUMMARY, { feeds: { state: "unavailable" } }) }), t).find((r) => r.key === "machine")
   assert.deepEqual([offline.value, offline.tone], ["Lists not reached", "muted"])
   const partly = M.postureRows(doc({ machine: Object.assign({}, MACHINE_SUMMARY, { feeds: { state: "unavailable", answered: true } }) }), t).find((r) => r.key === "machine")
@@ -187,12 +202,13 @@ test("the Machine scan tile says what was checked, and is muted when off or unre
 
 test("the Machine scan card shows that a clean machine was scanned, tool by tool", () => {
   const card = M.machineCard(doc(), t, "12/22/26 9:00 AM")
-  assert.equal(card.summary, "Checked 3 developer tools and your running kernel (7.3.10) on 12/22/26 9:00 AM.")
+  assert.equal(card.summary, "Checked 4 developer tools and your running kernel (7.3.10) on 12/22/26 9:00 AM.")
   assert.deepEqual(card.lines, [
     "Node.js 26.13.1 · mise · in use · serious flaw found, see Findings",
     "Node.js 26.15.1 · mise · installed, not default · no serious known flaw",
     "Python 3.14.10 · pacman · in use · checked by the Arch advisory check",
     "Ruby 3.4.1 · on PATH · in use · no security list to check against yet",
+    "pnpm 10.30.3 · asdf · default unknown · checked, but some issues could not be read",
     "Linux kernel 7.3.10 (7.3.10-4-omarchy) · serious known flaws: 1, see Findings",
     "Reboot needed to finish a kernel update (7.3.11 is installed).",
   ])
@@ -259,6 +275,7 @@ test("every catalog key the machine kinds can ask for exists", () => {
     runtime("a", { fixed: null }, { reach: "runtime-installed", fix: "mise uninstall node@1.0.0" }),
     kernelFlaw("exposure-active", { fixed: null }),
     runtime("b", { fixed: "20.18.2", newLine: true }, { reach: "runtime-active", fix: "mise use -g node@20.18.2" }),
+    runtime("c", { fixed: null }, { reach: "runtime-unsure" }),
   ])
   for (const f of samples) {
     const base = M.keyBase(f)

@@ -502,12 +502,15 @@ def docker_posture(config, paths, now, deps):
 def machine_scan(config, paths, now, deps, facts, running):
     """The developer tools and kernel security facts, sharing one upstream cache and request budget."""
     runtimes_on, kernel_on = config.get("runtimes", True), config.get("kernel_cves", True)
-    out = {"runtimes": runtimes.off(), "kernel_cves": kernel.off(), "feeds": {"state": "off", "savedAt": None, "error": ""}}
+    out = {"runtimes": runtimes.off(), "kernel_cves": kernel.off(), "feeds": {"state": "off", "savedAt": None, "error": ""},
+           "machine_kev": []}
     if not (runtimes_on or kernel_on):
         return out
     feeds = upstream.Feeds(os.path.join(paths.cache_dir, upstream.CACHE_FILE), now, deps.machine)
     arch_cves = {cve for advisory in facts["arch_audit"]["advisories"] for cve in advisory["issues"]}
-    kev_cves = facts["kev"]["cves"]
+    # The exploited list makes a machine flaw urgent. With Host CVEs off it is not loaded for packages, so load it here.
+    kev_cves = facts["kev"]["cves"] if facts["kev"]["status"] != "off" else kev.load(paths.kev_cache, now, deps.fetch).as_facts()["cves"]
+    out["machine_kev"] = kev_cves
     if runtimes_on:
         out["runtimes"] = runtimes.gather(deps.run, paths.home, deps.which, feeds, arch_cves)
     if kernel_on:

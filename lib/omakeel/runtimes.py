@@ -249,25 +249,104 @@ def _dir_versions(folder, prefix=""):
     return found
 
 
+MISSING = object()
+
+
+def _small_lines(path):
+    """The lines of a small settings file, [] when it does not exist, or MISSING when it cannot be read."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read(64 * 1024 + 1)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return MISSING
+    return MISSING if len(text) > 64 * 1024 else [line.strip(" \t") for line in parse.lines(text)]
+
+
+def _newest(found):
+    return max(found, key=lambda v: versions.key(versions.parse(v))) if found else None
+
+
+def _nvm_default(home, found):
+    """The version nvm's default alias names, "" for none, or None when OmaKeel cannot tell (lts/*, a chain of aliases)."""
+    lines = _small_lines(os.path.join(home, ".nvm", "alias", "default"))
+    if lines is MISSING:
+        return None
+    alias = lines[0] if lines else ""
+    if alias == "":
+        return ""
+    parsed = versions.parse(alias)
+    if parsed is not None:
+        return versions.text(parsed)
+    if alias in ("node", "stable"):
+        return _newest(found) or ""
+    major = re.fullmatch(r"v?(\d{1,9})(?:\.(\d{1,9}))?", alias, re.ASCII)
+    if major:
+        prefix = [int(part) for part in major.groups() if part is not None]
+        return _newest([v for v in found if list(versions.parse(v)[:len(prefix)]) == prefix]) or ""
+    return None
+
+
+def _asdf_defaults(home):
+    """{asdf tool name: version} from ~/.tool-versions, the global defaults, or None when it cannot be read."""
+    lines = _small_lines(os.path.join(home, ".tool-versions"))
+    if lines is MISSING:
+        return None
+    out = {}
+    for line in lines:
+        words = [word for word in re.split(r"[ \t]+", line.split("#", 1)[0]) if word]
+        if len(words) >= 2 and words[0] not in out:
+            parsed = versions.parse(words[1])
+            out[words[0]] = versions.text(parsed) if parsed else None
+    return out
+
+
+def _pyenv_default(home):
+    """The version ~/.pyenv/version names, "" for the system Python, or None when it cannot be read."""
+    lines = _small_lines(os.path.join(home, ".pyenv", "version"))
+    if lines is MISSING:
+        return None
+    parsed = versions.parse(lines[0]) if lines and lines[0] else None
+    return versions.text(parsed) if parsed else ("" if not lines or lines[0] in ("", "system") else None)
+
+
+def _install(tool, name, version, manager, path, default):
+    """One install found in a folder. default is the manager's default version, "" for none, None when unknown."""
+    return {"tool": tool, "name": name, "version": version, "manager": manager, "path": path,
+            "active": default is not None and version == default, "sure": default is not None}
+
+
 def folder_installs(home, mise_listed):
-    """Installs read from folder names only: nvm, asdf, pyenv, and mise's own folder when mise could not list them."""
+    """Installs read from folder names only: nvm, asdf, pyenv, and mise's own folder when mise could not list them.
+
+    Which one is the default comes from each manager's own settings file,
+    read, never run: nvm's alias/default, ~/.tool-versions, ~/.pyenv/version.
+    When that file cannot be read, the install is marked not sure, and no
+    command to remove it is offered.
+    """
     out = []
-    for version, path in _dir_versions(os.path.join(home, ".nvm", "versions", "node"), "v"):
-        out.append({"tool": "node", "name": "node", "version": version, "manager": "nvm", "path": path, "active": False})
-    for version, path in _dir_versions(os.path.join(home, ".pyenv", "versions")):
-        out.append({"tool": "python", "name": "python", "version": version, "manager": "pyenv", "path": path, "active": False})
+    nvm = _dir_versions(os.path.join(home, ".nvm", "versions", "node"), "v")
+    default = _nvm_default(home, [version for version, _ in nvm]) if nvm else ""
+    for version, path in nvm:
+        out.append(_install("node", "node", version, "nvm", path, default))
+    pyenv = _dir_versions(os.path.join(home, ".pyenv", "versions"))
+    default = _pyenv_default(home) if pyenv else ""
+    for version, path in pyenv:
+        out.append(_install("python", "python", version, "pyenv", path, default))
     asdf = os.path.join(home, ".asdf", "installs")
+    asdf_defaults = _asdf_defaults(home)
     for name, tool in sorted(BY_ASDF.items()):
+        default = asdf_defaults.get(name, "") if asdf_defaults is not None else None
         for version, path in _dir_versions(os.path.join(asdf, name)):
-            out.append({"tool": tool.key, "name": name, "version": version, "manager": "asdf", "path": path, "active": False})
+            out.append(_install(tool.key, name, version, "asdf", path, default))
     if not mise_listed:
         installs = os.path.join(home, ".local", "share", "mise", "installs")
         for name, tool in sorted(BY_MISE.items()):
             if ":" in name:
                 continue
             for version, path in _dir_versions(os.path.join(installs, name)):
-                out.append({"tool": tool.key, "name": name, "version": version, "manager": "mise", "path": path,
-                            "active": False})
+                out.append(_install(tool.key, name, version, "mise", path, None))
     return out
 
 
@@ -345,10 +424,12 @@ def path_installs(run, home, which, realpath=os.path.realpath):
                               "path": os.path.dirname(os.path.dirname(real)), "active": True})
             continue
         plain.append((tool, path, real))
-    owners = {}
+    owners, asked = {}, False
     if plain:
         state, out = run_tool(run, home, "pacman", "-Qo", *sorted({real for _, _, real in plain}))
-        owners = parse_owners(out) if state in ("ok", "exit") else {}
+        # exit is pacman saying some paths have no owner; it still names the owned ones.
+        asked = state in ("ok", "exit")
+        owners = parse_owners(out) if asked else {}
     for tool, path, real in plain:
         owner = owners.get(real)
         if owner:
@@ -363,8 +444,8 @@ def path_installs(run, home, which, realpath=os.path.realpath):
             version = versions.text(parsed) if parsed else None
         elif tool.version_file:
             version = _version_file(tool, real)
-        elif _safe_to_run(real):
-            # The resolved file, so a symlink swapped after the checks cannot change what runs.
+        elif asked and _safe_to_run(real):
+            # Only once pacman said it does not own it. The resolved file, so a symlink swapped after the checks cannot change what runs.
             state, out = run_tool(run, home, real, *tool.args)
             version = parse_version_output(tool, out) if state == "ok" else None
         found.append({"tool": tool.key, "name": tool.mise[0], "version": version, "manager": "path", "path": real,
@@ -447,7 +528,11 @@ def _osv_hits(feeds, ecosystem, name, version, ids):
     hits, other, unreadable, fixes = [], 0, 0, []
     for vid in ids:
         found, record = feeds.osv_record(vid, ecosystem, name)
-        if not found or record is None or record["withdrawn"]:
+        if not found:
+            # Not read this scan (offline, or the request budget ran out): it may still be serious.
+            unreadable += 1
+            continue
+        if record is None or record["withdrawn"]:
             continue
         affected, fixed = versions.osv_affected(version, record["affected"], ecosystem, name)
         if affected is None:
@@ -516,7 +601,7 @@ def check(discovered, feeds, arch_cves):
                 entry["status"] = "unknown"
             else:
                 entry["hits"], entry["other"], entry["unreadable"], entry["fixed"] = _node_hits(version, advisories, releases)
-                entry["status"] = "checked"
+                entry["status"] = "partial" if entry["unreadable"] else "checked"
         elif tool.feed:
             answer = answers.get((tool.feed[1], tool.feed[2], version))
             if answer is None:
@@ -526,7 +611,7 @@ def check(discovered, feeds, arch_cves):
                 complete = complete and not answer["more"]
                 entry["hits"], entry["other"], entry["unreadable"], entry["fixed"] = _osv_hits(
                     feeds, tool.feed[1], tool.feed[2], version, answer["ids"])
-                entry["status"] = "checked"
+                entry["status"] = "partial" if entry["unreadable"] else "checked"
         # The Arch advisory check already reports these.
         entry["hits"] = [hit for hit in entry["hits"] if hit["cve"] not in arch_cves]
         entry["newLine"] = any(hit.get("newLine") for hit in entry["hits"])
@@ -560,7 +645,7 @@ def _fix(entry, install):
     """The command to copy, or None. Only mise and nvm have one; OmaKeel never runs it."""
     fixed, version = entry["fixed"], entry["version"]
     manager, name = install["manager"], install.get("name") or entry["tool"]
-    if not MISE_NAME.fullmatch(name):
+    if not MISE_NAME.fullmatch(name) or not install.get("sure", True):
         return None
     if manager == "mise":
         if install["active"]:
@@ -601,7 +686,9 @@ def findings(fact, kev_cves):
         cves = sorted({hit["cve"] for hit in hits if hit["cve"]})
         severity = hits[0]["severity"]
         active = entry["active"]
-        state = "in use" if active else "installed, not your default"
+        sure = active or install.get("sure", True)
+        state = "in use" if active else ("installed, not your default" if sure else
+                                         "installed; OmaKeel could not tell whether it is your default")
         proof = [agents.redact(_where(entry, install, home, state))]
         for hit in hits[:MAX_PROOF_CVES]:
             score = f" (CVSS {hit['score']})" if hit["score"] is not None else ""
@@ -623,7 +710,8 @@ def findings(fact, kev_cves):
                        "manager": install["manager"], "where": tilde(install["path"], home),
                        "name": install.get("name") or entry["tool"], "severity": severity, "cves": cves[:20],
                        "fixed": entry["fixed"], "newLine": entry["newLine"]},
-            "fix": _fix(entry, install), "reach": "runtime-active" if active else "runtime-installed",
+            "fix": _fix(entry, install),
+            "reach": "runtime-active" if active else ("runtime-installed" if sure else "runtime-unsure"),
             "installed": entry["version"], "fixed": entry["fixed"],
             "candidates": [install["path"]], "proof": proof + [verdict],
             "fields": {"severity": severity, "cves": cves, "kev": [c for c in cves if c in kev], "loaded": active,
@@ -640,7 +728,8 @@ def summary(fact):
     for entry in fact["entries"][:40]:
         install = entry["installs"][0]
         rows.append({"tool": entry["tool"], "label": entry["label"], "version": entry["version"],
-                     "manager": install["manager"], "active": entry["active"], "status": entry["status"],
+                     "manager": install["manager"], "active": entry["active"],
+                     "sure": entry["active"] or install.get("sure", True), "status": entry["status"],
                      "flagged": bool(entry["hits"]), "other": entry["other"]})
     return {"tools": rows, "unknownVersions": fact["unknownVersions"], "complete": fact["complete"]}
 

@@ -745,6 +745,60 @@ class RuntimeDiscoveryTests(BoxTestCase):
         finding = self.finding(self.box.scan(NOW + 60), "runtime:node:26.13.1")
         self.assertEqual(finding["fixed"], "26.15.1")
 
+    def test_nvm_asdf_and_pyenv_defaults_are_read_from_their_settings_files(self):
+        nvm = os.path.join(self.box.home, ".nvm")
+        os.makedirs(os.path.join(nvm, "versions", "node", "v26.13.1"))
+        os.makedirs(os.path.join(nvm, "versions", "node", "v26.12.0"))
+        write(os.path.join(nvm, "alias", "default"), "26\n")
+        os.makedirs(os.path.join(self.box.home, ".asdf", "installs", "nodejs", "26.15.0"))
+        write(os.path.join(self.box.home, ".tool-versions"), "nodejs 26.15.0 # mine\npython 3.12.1\n")
+        doc = self.box.scan()
+        nvm_finding = self.finding(doc, "runtime:node:26.13.1")
+        self.assertEqual((nvm_finding["reach"], nvm_finding["level"], nvm_finding["fix"]),
+                         ("runtime-active", "urgent", "nvm install 26.15.1"), "nvm's default 26 is 26.13.1, the newest 26")
+        asdf_finding = self.finding(doc, "runtime:node:26.15.0")
+        self.assertEqual(asdf_finding["reach"], "runtime-active")
+        self.assertFalse(self.finding(doc, "runtime:node:26.12.0")["loaded"])
+
+    def test_an_alias_omakeel_cannot_resolve_is_unsure_and_offers_no_removal(self):
+        nvm = os.path.join(self.box.home, ".nvm")
+        os.makedirs(os.path.join(nvm, "versions", "node", "v26.13.1"))
+        write(os.path.join(nvm, "alias", "default"), "lts/*\n")
+        finding = self.finding(self.box.scan(), "runtime:node:26.13.1")
+        self.assertEqual((finding["reach"], finding["level"], finding["fix"]), ("runtime-unsure", "warning", None))
+        self.assertIn("could not tell whether it is your default", finding["evidence"]["proof"])
+
+    def test_mises_folder_read_without_mise_is_unsure(self):
+        os.makedirs(os.path.join(self.box.home, ".local", "share", "mise", "installs", "node", "26.13.1"))
+        finding = self.finding(self.box.scan(), "runtime:node:26.13.1")
+        self.assertEqual((finding["reach"], finding["fix"]), ("runtime-unsure", None))
+
+    def test_when_pacman_cannot_be_asked_no_program_on_path_is_run(self):
+        program = os.path.join(self.tmp.name, "opt", "node", "bin", "node")
+        write(program, "", 0o755)
+        self.box.tools["node"] = program
+        self.box.routes["pacman -Qo"] = support.TIMED_OUT("pacman", 8)
+        doc = self.box.scan()
+        self.assertNotIn(program, [c[0] for c in self.box.last_run.calls])
+        self.assertEqual(doc["machine"]["runtimes"]["unknownVersions"], 1)
+
+    def test_records_that_could_not_be_read_make_a_tool_partial_not_clean(self):
+        self.box.mise()
+        self.box.feeds.batch[("npm", "pnpm", "10.30.3")] = ["GHSA-hwx4-2j3j-g496"]
+        self.box.feeds.records["GHSA-hwx4-2j3j-g496"] = OSError("offline")
+        doc = self.box.scan()
+        rows = {(t["tool"], t["version"]): t for t in doc["machine"]["runtimes"]["tools"]}
+        self.assertEqual(rows[("pnpm", "10.30.3")]["status"], "partial")
+        self.assertFalse(doc["machine"]["runtimes"]["complete"])
+
+    def test_the_exploited_list_still_counts_with_host_cves_off(self):
+        self.box.dirty_wrap()
+        state.write_json(os.path.join(self.box.env["XDG_CACHE_HOME"], "omakeel", "kev.json"),
+                         {"fetched_at": NOW, "cves": ["CVE-2026-145930"]})
+        self.box.invoke("config", "--set", "host_cves=off")
+        finding = self.finding(self.box.scan(NOW + 60), "kernel-cve:CVE-2026-145930")
+        self.assertEqual((finding["level"], finding["kev"]), ("urgent", ["CVE-2026-145930"]))
+
     def test_no_mise_and_no_tools_is_silent(self):
         doc = self.box.scan()
         self.assertEqual([f["id"] for f in doc["findings"] if f["category"] in ("runtimes", "kernel")], [])
@@ -1034,7 +1088,7 @@ class ScanIntegrationTests(BoxTestCase):
         self.assertEqual(machine["kernel"]["release"], "7.3.10-4-omarchy")
         self.assertEqual((machine["kernel"]["listed"], machine["kernel"]["flagged"]), (1, 1))
         rows = {(t["tool"], t["version"]): t for t in machine["runtimes"]["tools"]}
-        self.assertEqual(rows[("node", "26.13.1")]["status"], "checked")
+        self.assertEqual(rows[("node", "26.13.1")]["status"], "partial", "one Node.js advisory has a range OmaKeel cannot read")
         self.assertTrue(rows[("node", "26.13.1")]["flagged"])
         self.assertFalse(rows[("node", "26.15.1")]["flagged"])
         self.assertEqual(machine["feeds"]["state"], "fresh")

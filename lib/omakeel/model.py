@@ -702,7 +702,7 @@ FEEDS_ID = "tool:machine-feeds"
 
 def _machine_specs(facts, config):
     """The machine scan's findings: developer tools, kernel flaws, and at most one note about the lists."""
-    kev = (facts.get("kev") or {}).get("cves") or []
+    kev = facts.get("machine_kev") or (facts.get("kev") or {}).get("cves") or []
     specs = []
     if config["runtimes"]:
         specs += runtimes.findings(facts.get("runtimes") or runtimes.off(), kev)

@@ -323,6 +323,7 @@ def osv_affected(version, affected, ecosystem, name):
     version_key = key(parsed)
     unknown = False
     found = False
+    listed_hit = False
     for entry in affected[:MAX_RANGES]:
         if not isinstance(entry, dict):
             continue
@@ -331,8 +332,9 @@ def osv_affected(version, affected, ecosystem, name):
             continue
         found = True
         listed = entry.get("versions")
+        # A listed version is affected; its ranges are still read for the fixed version.
         if isinstance(listed, list) and version in listed[:5000]:
-            return True, None
+            listed_hit = True
         ranges = entry.get("ranges")
         readable = False
         for item in ranges[:MAX_RANGES] if isinstance(ranges, list) else []:
@@ -348,6 +350,8 @@ def osv_affected(version, affected, ecosystem, name):
                 return True, fixed
         if not readable and not (isinstance(listed, list) and listed):
             unknown = True
+    if listed_hit:
+        return True, None
     if not found or unknown:
         return None, None
     return False, None

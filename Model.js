@@ -215,8 +215,9 @@ function whySuffix(f) {
   if (f && (f.kind === "docker-image-old" || f.kind === "docker-image-replaced")) return f.params && f.params.age === "very-old" ? "very-old.why" : "why"
   // A developer tool: in use or only installed, and whether a fixed release exists.
   if (f && f.kind === "runtime-cve") {
-    if (f.reach !== "runtime-installed" && isText(f.fixed) && f.params && f.params.newLine === true) return "newline.why"
-    return (f.reach === "runtime-installed" ? "installed." : "") + (isText(f.fixed) ? "" : "nofix.") + "why"
+    if (f.reach === "runtime-active" && isText(f.fixed) && f.params && f.params.newLine === true) return "newline.why"
+    var where = f.reach === "runtime-installed" ? "installed." : f.reach === "runtime-unsure" ? "unsure." : ""
+    return where + (isText(f.fixed) ? "" : "nofix.") + "why"
   }
   // A kernel flaw: its exposure state.
   if (f && f.kind === "kernel-cve") return exposureKey(f) + ".why"
@@ -236,6 +237,8 @@ function whySuffix(f) {
 function fixSuffix(f) {
   var p = f && f.params ? f.params : {}
   if (f && f.kind === "runtime-cve") {
+    // OmaKeel could not tell whether this is the default, so it offers no command and says why.
+    if (f.reach === "runtime-unsure") return "unsure.fix"
     if (!isText(f.fixed) && f.reach !== "runtime-installed") return "nofix.fix"
     if (copyable(f) === "") return "manual.fix"
     if (f.reach === "runtime-installed") return "installed.fix"
@@ -849,7 +852,7 @@ function machinePosture(doc, t) {
 }
 
 var MACHINE_MANAGERS = ["mise", "nvm", "asdf", "pyenv", "path", "pacman"]
-var MACHINE_STATUSES = ["checked", "arch", "no-feed", "unknown"]
+var MACHINE_STATUSES = ["checked", "partial", "arch", "no-feed", "unknown"]
 var MACHINE_TOOL_LINES = 20
 
 // The developer tools the scanner listed, each with only the fields the card shows, checked.
@@ -863,7 +866,7 @@ function machineTools(m) {
 
 // The tools a list (or the Arch check) actually looked at. A tool with no list, or one not checked this time, is only found.
 function checkedTools(m) {
-  return machineTools(m).filter(function (tool) { return tool.status === "checked" || tool.status === "arch" })
+  return machineTools(m).filter(function (tool) { return tool.status === "checked" || tool.status === "partial" || tool.status === "arch" })
 }
 
 // The running kernel's upstream version when OSV answered for it this scan or from a saved answer, else "".
@@ -900,7 +903,8 @@ function machineCard(doc, t, when) {
   var lines = tools.slice(0, MACHINE_TOOL_LINES).map(function (tool) {
     var status = tool.flagged === true ? "flagged" : tool.status
     return fill(tr("machine.card.tool"), [clip(tool.label, 40), clip(tool.version, 40), tr("machine.manager." + tool.manager),
-      tr(tool.active === true ? "machine.card.active" : "machine.card.installed"), tr("machine.status." + status)])
+      tr(tool.active === true ? "machine.card.active" : tool.sure === false ? "machine.card.unsure" : "machine.card.installed"),
+      tr("machine.status." + status)])
   })
   if (tools.length > MACHINE_TOOL_LINES) lines.push(fill(tr("machine.card.more"), [tools.length - MACHINE_TOOL_LINES]))
   var kernel = m.kernel && typeof m.kernel === "object" ? m.kernel : null
@@ -915,6 +919,7 @@ function machineCard(doc, t, when) {
     else if (listed === 0) verdict = tr("machine.card.kernel.none")
     else if (looked < listed) verdict = fill(tr("machine.card.kernel.some"), [looked, listed])
     else verdict = fill(tr("machine.card.kernel.clean"), [listed])
+    if (kernelVersion && machineCount(kernel.unreadable) > 0) verdict += " · " + fill(tr("machine.card.kernel.unreadable"), [machineCount(kernel.unreadable)])
     lines.push(fill(tr("machine.card.kernel"), [clip(kernel.upstream, 40), clip(kernel.release || "", 100), verdict]))
     if (isText(kernel.installed)) lines.push(fill(tr("machine.card.reboot"), [clip(kernel.installed, 40)]))
   }
@@ -1153,8 +1158,8 @@ function rowContext(f, t) {
     case "docker-dangling-images":
       return fill(t("row.docker.dangling"), [p.gb || ""])
     case "runtime-cve":
-      return [clip(f.installed || "", 40), MANAGERS.indexOf(p.manager) >= 0 ? t("row.runtime." + p.manager) : "",
-        t(f.reach === "runtime-installed" ? "row.runtime.installed" : "row.runtime.active")].filter(isText).join(" · ")
+      var use = f.reach === "runtime-installed" ? "row.runtime.installed" : f.reach === "runtime-unsure" ? "row.runtime.unsure" : "row.runtime.active"
+      return [clip(f.installed || "", 40), MANAGERS.indexOf(p.manager) >= 0 ? t("row.runtime." + p.manager) : "", t(use)].filter(isText).join(" · ")
     case "kernel-cve":
       return [clip(p.cve || "", 40), exposureText(f, function (key) { return t(key + ".short") })].filter(isText).join(" · ")
     default:

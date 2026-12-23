@@ -106,6 +106,7 @@ These findings come from the **Developer tools** check. A developer tool is a pr
   - **Installed, not your default** (Warning): it is on disk, but only runs when a project asks for it, so it matters less. If no project needs it any more, the command shown, such as `mise uninstall node@26.13.1`, removes it. If a project still asks for it, move that project to the fixed release.
   - **No fixed release yet** (Quiet): there is nothing to install yet. OmaKeel shows the command once a fix is out.
   - **Installed by hand**: OmaKeel cannot tell which installer put it there, so it shows no command. Update it the way you installed it.
+  - **Default unknown** (Warning): OmaKeel could not tell whether this is your default version (for example an nvm default of `lts/*`). It shows no command; check whether you still use it, then update or remove it with the tool that installed it.
 - **"OmaKeel could not read mise's list of tools"**: mise answered in a way OmaKeel could not read. Run `mise ls` in a terminal, then rescan.
 - The **Machine scan** card on the **Checks** tab lists every tool OmaKeel found, with its version, how it was installed, whether it is your default, and whether it was checked. A tool with no public list OmaKeel trusts yet (Python, Bun, Deno and Ruby installed outside pacman) is listed but not checked.
 

@@ -137,6 +137,10 @@ class OsvAffectedTests(unittest.TestCase):
         data = self.affected(versions_list=["26.13.1"])
         self.assertEqual(versions.osv_affected("26.13.1", data, "Linux", "Kernel"), (True, None))
 
+    def test_a_listed_version_still_takes_its_fix_from_the_ranges(self):
+        data = self.affected([{"introduced": "7.0.0"}, {"fixed": "7.3.11"}], versions_list=["7.3.10"])
+        self.assertEqual(versions.osv_affected("7.3.10", data, "Linux", "Kernel"), (True, "7.3.11"))
+
     def test_git_only_or_unreadable_ranges_say_could_not_tell(self):
         git = [{"package": {"ecosystem": "Linux", "name": "Kernel"},
                 "ranges": [{"type": "GIT", "events": [{"introduced": "0"}, {"fixed": "abc"}]}]}]
