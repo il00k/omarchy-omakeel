@@ -25,11 +25,24 @@ var INTEL_KINDS = [
   "osv-malicious", "osv-advisory", "firmware-update", "stale-app", "tool-osv-unavailable",
   "tool-circl-unavailable", "tool-notify-missing", "tool-fwupd-missing", "tool-fwupd-failed"
 ]
+// Docker posture kinds (category docker), each with its catalog prefix.
+var DOCKER_KEYS = {
+  "docker-image-replaced": "docker.replaced",
+  "docker-image-old": "docker.old",
+  "docker-image-update": "docker.update",
+  "docker-dangling-images": "docker.dangling",
+  "tool-docker-denied": "docker.tool.denied",
+  "tool-docker-failed": "docker.tool.failed",
+  "tool-docker-hub-unavailable": "docker.tool.hub-unavailable"
+}
+var DOCKER_KINDS = Object.keys(DOCKER_KEYS)
+// The Docker kinds about one running container.
+var CONTAINER_KINDS = ["docker-image-replaced", "docker-image-old", "docker-image-update"]
 var KINDS = [
   "cve-package", "kernel-reboot", "firewall-off", "exposure-docker",
   "exposure-listener", "tool-arch-audit-missing", "tool-arch-audit-failed",
   "tool-kev-unavailable", "tool-kev-stale", "tool-firewall-unknown", "tool-ss-unavailable"
-].concat(AGENT_KINDS, INTEL_KINDS)
+].concat(AGENT_KINDS, INTEL_KINDS, DOCKER_KINDS)
 var WAKE_REASONS = ["fix-available", "severity-changed", "changed", "expired", "urgent", "cannot-dismiss"]
 
 // The latest.json document, or null when the text is missing, too large, or
@@ -157,29 +170,41 @@ function describe(f, t) {
     // Scanner-written kinds: the catalog owns the words. A missing key falls
     // back to the kind name and a generic note, never to a crash.
     var titleText = kindText(f, "title", t)
-    var whyText = kindText(f, osvWhySuffix(f), t)
+    var whyText = kindText(f, whySuffix(f), t)
     out.title = titleText !== "" ? fill(titleText, i18nArgs(f)) : String(f.kind)
     out.why = whyText !== "" ? fill(whyText, i18nArgs(f)) : t("board.why.fallback")
   }
   return out
 }
 
-// The i18n prefix for a scanner-written kind: agent.<short> or intel.<kind>.
-// "" for every other kind.
+// The i18n prefix for a scanner-written kind: agent.<short>, intel.<kind>,
+// or the Docker kind's entry in DOCKER_KEYS. "" for every other kind.
 function kindKeyBase(kind) {
   if (typeof kind !== "string") return ""
   if (kind.indexOf("agent-") === 0 && AGENT_KINDS.indexOf(kind) >= 0) return "agent." + kind.slice("agent-".length)
   if (INTEL_KINDS.indexOf(kind) >= 0) return "intel." + kind
+  if (DOCKER_KEYS.hasOwnProperty(kind)) return DOCKER_KEYS[kind]
   return ""
 }
 
-// An OSV advisory's why depends on its fix status: "" means OSV lists no fix,
-// null means the detail could not be read this scan.
-function osvWhySuffix(f) {
+// The why key under a kind's prefix. An OSV advisory's depends on its fix
+// status: "" means OSV lists no fix, null means the detail could not be read
+// this scan. A container's depends on how old its image is.
+function whySuffix(f) {
+  if (f && (f.kind === "docker-image-old" || f.kind === "docker-image-replaced")) return f.params && f.params.age === "very-old" ? "very-old.why" : "why"
   if (!f || f.kind !== "osv-advisory") return "why"
   if (f.fixed === "") return "unfixed.why"
   if (!isText(f.fixed)) return "unknown.why"
   return "why"
+}
+
+// The fix key under a kind's prefix. A container started by Docker Compose
+// is fixed from its folder, and one pinned to an exact copy by changing the pin.
+function fixSuffix(f) {
+  var p = f && f.params ? f.params : {}
+  if (!f || CONTAINER_KINDS.indexOf(f.kind) < 0) return "fix"
+  if (p.compose === true) return "compose.fix"
+  return p.pinned === true && f.kind === "docker-image-old" ? "pinned.fix" : "fix"
 }
 
 // The translated text under one kind key, or "" when the catalog lacks it.
@@ -205,6 +230,8 @@ function i18nArgs(f) {
   if (kind === "firmware-update") return [p.device || "", f.installed || "", p.release || f.fixed || ""]
   if (kind === "stale-app") return [p.name || "", p.program || p.age_days || ""]
   if (kind === "tool-fwupd-failed") return [p.error || ""]
+  if (CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || "", p.built || ""]
+  if (kind === "docker-dangling-images") return [p.gb || ""]
   return []
 }
 
@@ -473,7 +500,7 @@ function haystack(finding) {
   var parts = [
     finding && finding.id, p.package, p.proto, p.port, p.last,
     finding && finding.installed, finding && finding.fixed, finding && finding.severity,
-    p.agent, p.rule, p.name, p.device, p.server, p.host
+    p.agent, p.rule, p.name, p.device, p.server, p.host, p.container, p.image
   ]
   var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves, finding && finding.owasp, p.owasp]
   var text = []
@@ -908,7 +935,7 @@ function fixPlan(f, t) {
       var by = typeof f.fixText === "string" ? f.fixText.slice(0, 400) : ""
       guidance = by === "" ? tr("board.fix.agent") : by + " " + tr("board.fix.agent")
     } else {
-      guidance = fill(kindText(f, "fix", tr), i18nArgs(f)) || tr("fix.none")
+      guidance = fill(kindText(f, fixSuffix(f), tr), i18nArgs(f)) || tr("fix.none")
     }
   }
   return { command: copyable(f), guidance: guidance }
@@ -936,6 +963,12 @@ function rowContext(f, t) {
       return p.mcp === true ? listener + " · " + t("board.row.mcp") : listener
     case "exposure-docker":
       return fill(t("row.docker"), [Array.isArray(p.containers) && p.containers.length > 0 ? p.containers.join(", ") : t("row.docker.noname")])
+    case "docker-image-replaced":
+    case "docker-image-old":
+    case "docker-image-update":
+      return [clip(p.image || "", 120), isText(p.built) ? fill(t("row.docker.built"), [p.built]) : ""].filter(isText).join(" · ")
+    case "docker-dangling-images":
+      return fill(t("row.docker.dangling"), [p.gb || ""])
     default:
       return keyBase(f) !== "" ? scannedRowContext(f) : ""
   }
@@ -1486,18 +1519,20 @@ function mcpView(doc) {
 }
 
 // The config switches the Checks list shows, with the labels and hints the
-// board draws. The first four are on by default; the rest are off.
-var DEFAULT_ON = ["host_cves", "kernel", "exposure", "agents"]
+// board draws. The first five are on by default; the rest are off.
+var DEFAULT_ON = ["host_cves", "kernel", "exposure", "agents", "docker"]
 var SWITCHES = [
   { key: "host_cves", label: "check.host-cves", hint: "check.host-cves.hint" },
   { key: "kernel", label: "check.kernel", hint: "check.kernel.hint" },
   { key: "exposure", label: "check.exposure", hint: "check.exposure.hint" },
   { key: "agents", label: "board.check.agents", hint: "board.check.agents.hint" },
+  { key: "docker", label: "board.check.docker", hint: "board.check.docker.hint" },
   { key: "osv", label: "board.check.osv", hint: "board.check.osv.hint" },
   { key: "circl", label: "board.check.circl", hint: "board.check.circl.hint" },
   { key: "kev_notify", label: "board.check.kev-notify", hint: "board.check.kev-notify.hint" },
   { key: "firmware", label: "board.check.firmware", hint: "board.check.firmware.hint" },
-  { key: "stale_apps", label: "board.check.stale-apps", hint: "board.check.stale-apps.hint" }
+  { key: "stale_apps", label: "board.check.stale-apps", hint: "board.check.stale-apps.hint" },
+  { key: "docker_updates", label: "board.check.docker-updates", hint: "board.check.docker-updates.hint" }
 ]
 
 function switchSpec(key) {

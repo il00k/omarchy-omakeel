@@ -6,6 +6,7 @@ const assert = require("node:assert/strict")
 const fs = require("fs")
 const path = require("path")
 const { loadModel, root } = require("./load-model")
+const { DOCKER_SAMPLES } = require("./docker-samples")
 
 const M = loadModel()
 const en = JSON.parse(fs.readFileSync(path.join(root, "i18n", "en.json"), "utf8"))
@@ -432,9 +433,9 @@ test("switchOn reads a boolean, the strings on and off, or the default when the 
   assert.equal(M.switchOn(null, "host_cves"), true)
 })
 
-test("switchRows lists all nine switches with labels and hints, and their state", () => {
+test("switchRows lists all eleven switches with labels and hints, and their state", () => {
   const rows = M.switchRows({ osv: true, circl: false }, t)
-  assert.deepEqual(rows.map((r) => r.key), ["host_cves", "kernel", "exposure", "agents", "osv", "circl", "kev_notify", "firmware", "stale_apps"])
+  assert.deepEqual(rows.map((r) => r.key), ["host_cves", "kernel", "exposure", "agents", "docker", "osv", "circl", "kev_notify", "firmware", "stale_apps", "docker_updates"])
   const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
   assert.equal(byKey.osv.on, true)
   assert.equal(byKey.circl.on, false)
@@ -556,7 +557,7 @@ test("every catalog key is read by the board, the bar widget, or a key family Mo
   const asked = new Set()
   const recording = (key) => { asked.add(key); return t(key) }
   const advisories = [{ fixed: "" }, { fixed: null }].map((o) => Object.assign({}, INTEL_SAMPLES[1], o))
-  for (const f of INTEL_SAMPLES.concat(advisories)) { M.describe(f, recording); M.fixPlan(f, recording) }
+  for (const f of INTEL_SAMPLES.concat(advisories, DOCKER_SAMPLES)) { M.describe(f, recording); M.fixPlan(f, recording); M.rowContext(f, recording) }
   const families = [
     (key) => /^reach\.[a-z]+$/.test(key) && M.reachText({ reach: key.slice("reach.".length) }, t) === en[key],
     (key) => /^woke\./.test(key) && M.wakeText({ id: "x", reason: key.slice("woke.".length) }, t).includes(en[key]),

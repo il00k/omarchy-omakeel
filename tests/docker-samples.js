@@ -1,0 +1,39 @@
+// Docker posture findings in the shape lib/omakeel/docker.py writes them,
+// one for every catalog variant: each kind, Compose, a pinned image, and an
+// image over a year old. Shared by the board tests and the live board test.
+
+function dockerFinding(kind, params, overrides) {
+  return Object.assign({
+    id: "docker:image:" + (params.container || "x"), category: "docker", kind, level: "quiet", reach: "container",
+    params, fix: null, severity: null, installed: null, fixed: null, cves: [], kev: [], loaded: false, fixable: false,
+    blocked: false, new: false, snoozed: false, snoozeUntil: null, dismissed: false, dismissedAt: null,
+    fingerprint: "fp-" + kind + "-" + (params.container || ""), canDismiss: true, dismissBlock: null, canPin: false,
+    cveDetails: [], fixCheck: null,
+    evidence: { paths: [], openPath: null, openKind: null, proof: "docker container inspect: " + (params.container || "") + " runs " + (params.image || "") },
+  }, overrides || {})
+}
+
+function container(name, extra) {
+  return Object.assign({
+    container: name, image: "nginx:latest", built: "2025-01-02", age: "old", imageId: "0123456789ab",
+    newer: "", compose: false, pinned: false,
+  }, extra || {})
+}
+
+const DOCKER_SAMPLES = [
+  dockerFinding("docker-image-replaced", container("web", { newer: "fedcba987654", age: "" }), { fix: null }),
+  dockerFinding("docker-image-replaced", container("web-compose", { newer: "fedcba987654", compose: true }), { fix: "docker compose up -d" }),
+  dockerFinding("docker-image-replaced", container("web-ancient", { newer: "fedcba987654", age: "very-old" }), { level: "warning" }),
+  dockerFinding("docker-image-old", container("db", { image: "postgres:16" }), { fix: "docker pull postgres:16" }),
+  dockerFinding("docker-image-old", container("db-ancient", { image: "postgres:9", built: "2019-05-06", age: "very-old" }), { level: "warning", fix: "docker pull postgres:9" }),
+  dockerFinding("docker-image-old", container("db-compose", { compose: true }), { fix: "docker compose pull && docker compose up -d" }),
+  dockerFinding("docker-image-old", container("pinned", { image: "redis@sha256:" + "a".repeat(64), pinned: true })),
+  dockerFinding("docker-image-update", container("cache", { image: "redis:7", age: "" }), { id: "docker:update:cache", fix: "docker pull redis:7" }),
+  dockerFinding("docker-image-update", container("cache-compose", { image: "redis:7", age: "", compose: true }), { id: "docker:update:cache-compose", fix: "docker compose pull && docker compose up -d" }),
+  dockerFinding("docker-dangling-images", { gb: 5 }, { id: "docker:dangling", reach: "disk", fix: "docker image prune" }),
+  dockerFinding("tool-docker-denied", {}, { id: "tool:docker-cli", reach: "none", canDismiss: false, dismissBlock: "coverage" }),
+  dockerFinding("tool-docker-failed", { reason: "timed-out" }, { id: "tool:docker-cli", reach: "none", canDismiss: false, dismissBlock: "coverage" }),
+  dockerFinding("tool-docker-hub-unavailable", {}, { id: "tool:docker-hub", reach: "none", canDismiss: false, dismissBlock: "coverage" }),
+]
+
+module.exports = { DOCKER_SAMPLES, dockerFinding, container }

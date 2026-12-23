@@ -45,6 +45,9 @@ import qs.Commons as Commons
 //   bar-icon-fail  click Always show with an omarchy-bar that fails
 //   bar-icon-stale click Always show while the board's first read still runs
 //   bar-icon-queue click Always show, then Hide when clear while the first set runs
+//   docker-card    pick each Docker finding and print what its card and row
+//                  show, the Docker rows on the Checks tab, and Tab to
+//                  Dismiss as expected on an old image
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -140,6 +143,7 @@ ShellRoot {
     if (harness.scenario === "actions") { startActions(); return }
     if (harness.scenario === "hover") { startHover(); return }
     if (harness.scenario === "checks-keys") { startChecksKeys(); return }
+    if (harness.scenario === "docker-card") { startDockerCard(); return }
     if (harness.scenario === "list-room") {
       var until = Date.now() + 600
       harness.steps = [waitUntil(function() { return Date.now() > until }), reportListRoom]
@@ -665,6 +669,63 @@ ShellRoot {
       pinHint: detailShows("Trusts this change as it is now"), dismissHint: detailShows("Hides it until something about it changes"),
       secretNote: detailShows("A key or password in a file can't be dismissed for good"),
       dismissedNote: detailShows("Dismissed as expected on"), status: board.item.actionStatus }
+  }
+
+  // The shape a finding's row draws, found after the list scrolled to it.
+  function rowGlyph(id) {
+    var row = find(findingList(), function(o) { return o.subtitle !== undefined && o.modelData && o.modelData.id === id })
+    var glyph = row ? find(row, function(o) { return o.status !== undefined && o.font !== undefined && o.text !== "" }) : null
+    return glyph ? { text: glyph.text, status: glyph.status, color: String(glyph.color), visible: glyph.visible } : null
+  }
+
+  // What the card of the selected finding shows, from the board's own words for it.
+  function dockerCardState(id) {
+    var words = board.item.selectedDescribed
+    var fix = board.item.selectedFix
+    return {
+      id: board.item.selected ? board.item.selected.id : "",
+      title: detailShows(words.title), why: detailShows(words.why.slice(0, 60)),
+      guidance: detailShows(fix.guidance.slice(0, 60)), command: fix.command === "" || detailShows(fix.command),
+      commandText: fix.command, proof: board.item.selectedProof.length > 0 && detailShows(board.item.selectedProof[0].slice(0, 40)),
+      dismiss: detailButton("Dismiss as expected") !== null,
+      coverageNote: detailShows("A check that can't run can't be dismissed for good"),
+      acknowledge: detailButton("Acknowledge 7d") !== null,
+      row: rowGlyph(id)
+    }
+  }
+
+  function startDockerCard() {
+    var p = harness.panes
+    var ids = board.item.rows.filter(function(f) { return f.category === "docker" }).map(function(f) { return f.id })
+    p.cards = []
+    p.tabs = []
+    harness.steps = []
+    ids.forEach(function(id) {
+      harness.steps.push(function() { pick(id) })
+      harness.steps.push(function() { findingList().positionViewAtIndex(board.item.selectedIndex, ListView.Contain) })
+      harness.steps.push(function() { p.cards.push(dockerCardState(id)) })
+    })
+    var tab = function() {
+      var f = focusState()
+      p.tabs.push(f.text)
+      if (f.text === "Dismiss as expected") { p.focus = f; return }
+      if (p.tabs.length > 120) return
+      mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+      harness.steps.unshift(tab)
+    }
+    harness.steps = harness.steps.concat([
+      function() { p.look = lookState(); pick("docker:image:db-ancient") },
+      function() { grab("docker-old-card", function() { harness.stage = nextStep }) },
+      function() { mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+      tab,
+      function() { board.item.setView("checks") },
+      settledPane(function() { return board.item.scrollPanes.other }),
+      function() {
+        p.checks = ["Docker containers and images", "Newer Docker images online"].map(function(label) { return textItem(label) !== null })
+        grab("docker-card", function() { report(p) })
+      },
+    ])
+    harness.stage = nextStep
   }
 
   function startActions() {
