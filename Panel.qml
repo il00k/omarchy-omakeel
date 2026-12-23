@@ -1273,7 +1273,7 @@ Item {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.snoozed")
               tally: root.summary ? root.summary.snoozed : 0
-              status: "quiet"
+              status: "snoozed"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5

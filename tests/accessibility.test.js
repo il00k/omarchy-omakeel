@@ -195,21 +195,22 @@ test("no accessible status color is green", () => {
 // ---- Shapes
 
 test("every state the board and bar show has its own glyph and a label", () => {
-  const states = ["urgent", "warning", "quiet", "ok", "dismissed", "unknown", "scanning"]
+  const states = ["urgent", "warning", "quiet", "ok", "dismissed", "snoozed", "unknown", "scanning"]
   assert.deepEqual(Object.keys(M.STATUS).sort(), states.slice().sort())
   const glyphs = states.map((s) => M.statusGlyph(s))
   for (const g of glyphs) assert.ok(typeof g === "string" && g.length > 0)
   assert.equal(new Set(glyphs).size, glyphs.length, `glyphs repeat: ${glyphs.join(" ")}`)
-  assert.deepEqual(glyphs, ["\u25B2", "\u25C6", "\u25CF", "\u2713", "\u25CB", "?", "\u2026"])
+  assert.deepEqual(glyphs, ["\u25B2", "\u25C6", "\u25CF", "\u2713", "\u25CB", "\u25D4", "?", "\u2026"])
   const en = JSON.parse(fs.readFileSync(path.join(root, "i18n", "en.json"), "utf8"))
   for (const s of states) assert.ok(en[M.STATUS[s].label], `${s}: ${M.STATUS[s].label} is in en.json`)
   assert.equal(M.statusGlyph("nope"), "")
   assert.equal(M.statusGlyph("__proto__"), "")
 })
 
-test("a row shows dismissed as its own state, a snoozed one as quiet, and a posture's muted tone as quiet", () => {
+test("a row shows dismissed and snoozed as states of their own, and a posture's muted tone as quiet", () => {
   assert.equal(M.rowStatus({ level: "urgent", dismissed: true }), "dismissed")
-  assert.equal(M.rowStatus({ level: "warning", snoozed: true }), "quiet")
+  assert.equal(M.rowStatus({ level: "warning", snoozed: true }), "snoozed")
+  assert.notEqual(M.statusGlyph("snoozed"), M.statusGlyph("quiet"), "snoozed and quiet differ in shape")
   assert.equal(M.rowStatus({ level: "urgent" }), "urgent")
   assert.equal(M.rowStatus(null), "quiet")
   assert.deepEqual(["ok", "warning", "urgent", "muted", "odd"].map(M.toneStatus), ["ok", "warning", "urgent", "quiet", "quiet"])
@@ -326,9 +327,9 @@ test("on an opaque bar the shield and the count clear 4.5:1 in the bar's text co
   assert.ok(short.some((name) => name.startsWith("catppuccin-latte colorblind")), JSON.stringify(short))
   // The shape is its own part; the count never shares its color.
   const parts = M.barTextParts("alert", { urgent: 2, warning: 1 }, "S")
-  assert.deepEqual(parts, { lead: "S ", glyph: "\u25B2", tail: " 3" })
-  assert.deepEqual(M.barTextParts("clear", null, "S"), { lead: "S ", glyph: "\u2713", tail: "" })
-  assert.deepEqual(M.barTextParts("none", null, "S"), { lead: "S", glyph: "", tail: "" })
+  assert.deepEqual(parts, { lead: "S ", glyph: "\u25B2", tail: " 3", state: "urgent" })
+  assert.deepEqual(M.barTextParts("clear", null, "S"), { lead: "S ", glyph: "\u2713", tail: "", state: "ok" })
+  assert.deepEqual(M.barTextParts("none", null, "S"), { lead: "S", glyph: "", tail: "", state: "" })
 })
 
 test("the bar label is colored for urgent, and in an accessible palette for warning too", () => {

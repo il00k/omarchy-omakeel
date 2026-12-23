@@ -377,11 +377,29 @@ BarWidget {
         font.bold: true
       }
 
-      Label {
+      // The headline leads with the state's shape, as the bar does: ✓ when
+      // all is clear, so the card never says it in words alone.
+      Row {
         width: parent.width
-        visible: text !== ""
-        text: root.headline
-        font.bold: root.hasAlert
+        spacing: Style.space(6)
+        visible: headline.text !== ""
+
+        Text {
+          id: headlineGlyph
+          visible: text !== ""
+          textFormat: Text.PlainText
+          text: root.barParts.glyph
+          color: root.shapeColor(root.barParts.state)
+          font.family: Style.font.family
+          font.pixelSize: root.px(Style.font.body)
+          font.bold: true
+        }
+        Label {
+          id: headline
+          width: parent.width - (headlineGlyph.visible ? headlineGlyph.width + parent.spacing : 0)
+          text: root.headline
+          font.bold: root.hasAlert
+        }
       }
 
       Caption {

@@ -380,7 +380,7 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
     assert.ok(p.tilesRight <= p.tilesRow, `the tiles fit the header: ${p.tilesRight} in ${p.tilesRow}`)
     assert.equal(p.tab, true, "the Dismissed tab shows its count")
     assert.deepEqual(p.ring, { text: "\u25CB", visible: true }, "a dismissed row shows the hollow \u25CB")
-    assert.ok(["\u25B2", "\u25C6", "\u25CF"].includes(p.dot), `other rows show their level's filled shape: ${p.dot}`)
+    assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25D4"].includes(p.dot), `other rows show their level's filled shape: ${p.dot}`)
 
     assert.deepEqual([p.drift.pin, p.drift.pinHint, p.drift.dismiss, p.drift.acknowledge], [true, true, false, true], "a drift offers Pin, not Dismiss")
     assert.deepEqual([p.secret.dismiss, p.secret.secretNote, p.secret.acknowledge, p.secret.pin], [false, true, true, false], "a key in a file says why it cannot be dismissed")
@@ -407,9 +407,9 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
 test("with the default look the board draws every status's shape in the theme's own colors, with thin borders", { skip }, () => {
   withBoard(lastScan(), ({ play, barLog }) => {
     const { look } = play("display-look")
-    assert.ok(look.rows.length > 0 && look.rows.every((g) => ["\u25B2", "\u25C6", "\u25CF", "\u25CB"].includes(g)), JSON.stringify(look.rows))
+    assert.ok(look.rows.length > 0 && look.rows.every((g) => ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"].includes(g)), JSON.stringify(look.rows))
     assert.ok(look.rows.includes("\u25B2"), "an urgent row shows \u25B2 in Theme default too")
-    assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25CF", "\u25CB"], "each count tile leads with its level's shape")
+    assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"], "each count tile leads with its level's shape")
     assert.equal(look.posture.length, 3, "each posture item shows its shape")
     // The theme's own urgent where it clears 3:1 for a shape, else the text color.
     const M = require("./load-model").loadModel()
@@ -430,9 +430,9 @@ test("Colorblind-safe, Large text and Strong borders draw shapes on rows, tiles 
   document.config = { ...document.config, palette: "colorblind", text_size: "large", borders: "strong" }
   const look = withLook(document)
   assert.ok(look.rows.length > 0)
-  for (const glyph of look.rows) assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25CB"].includes(glyph), glyph)
+  for (const glyph of look.rows) assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"].includes(glyph), glyph)
   assert.ok(look.rows.includes("\u25B2"), "an urgent row shows ▲")
-  assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25CF", "\u25CB"], "each count tile leads with its level's shape")
+  assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"], "each count tile leads with its level's shape")
   assert.equal(look.posture.length, 3, "each posture item shows its shape")
   assert.equal(look.titlePx, Math.round(plain.titlePx * 1.25))
   assert.equal(look.captionPx, Math.round(plain.captionPx * 1.25))

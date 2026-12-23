@@ -92,7 +92,16 @@ ShellRoot {
       function() { r.scanning = label(); w.busy = false; show(themed(urgentDoc)) },
       function() { r.themeUrgent = label(); show(themed(warningDoc)) },
       function() { r.themeWarning = label(); show(themed(clearDoc)); w.settings = { alwaysShow: true } },
-      function() { r.themeClear = label(); w.settings = { alwaysShow: false }; show(themed(urgentDoc)); w.open() },
+      function() { r.themeClear = label(); w.open() },
+      function() {
+        var glyph = find(card(), function(o) { return o.visible && o.textFormat !== undefined && o.text === "\u2713" })
+        var line = find(card(), function(o) { return o.visible && o.textFormat !== undefined && o.text === w.headline && o.text !== "" })
+        r.clearHeadline = { glyph: glyph !== null, text: line ? line.text : "" }
+        w.close()
+        w.settings = { alwaysShow: false }
+        show(themed(urgentDoc))
+        w.open()
+      },
       function() {
         var rows = findAll(card(), function(o) { return o.visible && o.textFormat !== undefined && ["\u25B2", "\u25C6"].indexOf(o.text) >= 0 })
         r.themePreviewGlyphs = rows.map(function(o) { return o.text })

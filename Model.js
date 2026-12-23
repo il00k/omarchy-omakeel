@@ -1598,6 +1598,7 @@ var STATUS = {
   quiet: { glyph: "\u25CF", label: "section.quiet" },
   ok: { glyph: "\u2713", label: "status.ok" },
   dismissed: { glyph: "\u25CB", label: "section.dismissed" },
+  snoozed: { glyph: "\u25D4", label: "section.snoozed" },
   unknown: { glyph: "?", label: "status.unknown" },
   scanning: { glyph: "\u2026", label: "scanning" }
 }
@@ -1606,10 +1607,12 @@ function statusGlyph(state) {
   return Object.prototype.hasOwnProperty.call(STATUS, state) ? STATUS[state].glyph : ""
 }
 
-// The state a board row shows: dismissed has its own hollow shape, and a
-// snoozed row reads as quiet.
+// The state a board row shows: dismissed and snoozed have shapes of their
+// own, and are drawn in the quiet color.
 function rowStatus(f) {
-  return f && f.dismissed === true ? "dismissed" : shownLevel(f)
+  if (f && f.dismissed === true) return "dismissed"
+  if (f && f.snoozed === true) return "snoozed"
+  return shownLevel(f)
 }
 
 // A posture tone as a state: muted means the check is off or unknown.
@@ -1717,10 +1720,11 @@ function barText(surface, summary, icon, format) {
 function barTextParts(surface, summary, icon, format) {
   var fmt = typeof format === "function" ? format : String
   if (surface === "alert" && summary) {
-    return { lead: icon + " ", glyph: statusGlyph(summary.urgent > 0 ? "urgent" : "warning"), tail: " " + fmt(summary.urgent + summary.warning) }
+    var level = summary.urgent > 0 ? "urgent" : "warning"
+    return { lead: icon + " ", glyph: statusGlyph(level), tail: " " + fmt(summary.urgent + summary.warning), state: level }
   }
   var state = surface === "scanning" ? "scanning" : surfaceMarked(surface) ? "unknown" : surface === "clear" ? "ok" : ""
-  return state !== "" ? { lead: icon + " ", glyph: statusGlyph(state), tail: "" } : { lead: icon, glyph: "", tail: "" }
+  return state !== "" ? { lead: icon + " ", glyph: statusGlyph(state), tail: "", state: state } : { lead: icon, glyph: "", tail: "", state: "" }
 }
 
 // Which level colors the bar label: urgent, as always, and in an accessible

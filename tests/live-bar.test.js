@@ -106,6 +106,8 @@ test("with Colorblind-safe the bar shows the state's shape, colors warning too, 
   assert.match(r.themeWarning.text, new RegExp(`^${SHIELD} \u25C6 \\d+$`, "u"), "warnings-only differs from urgent by its shape, not only its color")
   assert.equal(r.themeWarning.active, false)
   assert.equal(r.themeClear.text, `${SHIELD} \u2713`)
+  assert.equal(r.clearHeadline.glyph, true, "the all-clear headline on the card leads with \u2713")
+  assert.notEqual(r.clearHeadline.text, "", "beside its words")
   assert.ok(r.themePreviewGlyphs.length > 0 && r.themePreviewGlyphs.every((g) => g === "\u25B2" || g === "\u25C6"), "the card's rows show their shapes in Theme default")
   assert.equal(r.cardFound, true)
   assert.ok(r.previewGlyphs.length > 0 && r.previewGlyphs.every((g) => g === "\u25B2" || g === "\u25C6"), JSON.stringify(r.previewGlyphs))
