@@ -12,7 +12,7 @@ AI agent findings (`agent-*`, from the AI agents check), opt-in intel findings (
 
 A kind the board does not know is dropped by the parser. A scanner kind the catalog has no text for shows its kind name and a generic note, never a crash.
 
-Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys, and for Docker from the `docker.*` key that `Model.DOCKER_KEYS` names for each kind. A Docker container finding has its own reason for an image over a year old (`very-old.why`), and its own fix for Docker Compose (`compose.fix`) and for an image pinned to one exact copy (`pinned.fix`). Placeholders such as `%1` are filled from the finding, and a key that is missing falls back to the kind name and a generic note.
+Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys, and for Docker from the `docker.*` key that `Model.DOCKER_KEYS` names for each kind. A Docker container finding has its own reason for an image over a year old (`very-old.why`), its own fix for Docker Compose (`compose.fix`) and for an image pinned to one exact copy (`pinned.fix`), and a fix that names no command (`manual.fix`) when the scanner offers none, such as for a container started from an image id or a name shaped like a key. Placeholders such as `%1` are filled from the finding, and a key that is missing falls back to the kind name and a generic note.
 
 OWASP tags (for example `MCP01`) are chips in the detail pane. Each chip links to a reference page only when the scanner wrote one and the host is on the allowlist (`owasp.org`, `genai.owasp.org`, `modelcontextprotocol.io`). Anything else is not a link.
 

@@ -30,6 +30,10 @@ const DOCKER_SAMPLES = [
   dockerFinding("docker-image-old", container("pinned", { image: "redis@sha256:" + "a".repeat(64), pinned: true })),
   dockerFinding("docker-image-update", container("cache", { image: "redis:7", age: "" }), { id: "docker:update:cache", fix: "docker pull redis:7" }),
   dockerFinding("docker-image-update", container("cache-compose", { image: "redis:7", age: "", compose: true }), { id: "docker:update:cache-compose", fix: "docker compose -p site pull && docker compose -p site up -d" }),
+  // No command to copy: started from an image id, or a name shaped like a key that OmaKeel will not copy.
+  dockerFinding("docker-image-old", container("by-id", { image: "image 0123456789ab" }), { fix: null }),
+  dockerFinding("docker-image-replaced", container("hidden-compose", { newer: "fedcba987654", compose: true }), { fix: null }),
+  dockerFinding("docker-image-update", container("hidden-update", { image: "[redacted]:latest", age: "" }), { id: "docker:update:hidden-update", fix: null }),
   dockerFinding("docker-dangling-images", { gb: 5 }, { id: "docker:dangling", reach: "disk", fix: "docker image prune" }),
   dockerFinding("tool-docker-denied", {}, { id: "tool:docker-cli", reach: "none", canDismiss: false, dismissBlock: "coverage" }),
   dockerFinding("tool-docker-failed", { reason: "timed-out" }, { id: "tool:docker-cli", reach: "none", canDismiss: false, dismissBlock: "coverage" }),

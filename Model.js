@@ -199,12 +199,17 @@ function whySuffix(f) {
 }
 
 // The fix key under a kind's prefix. A container started by Docker Compose
-// is fixed from its folder, and one pinned to an exact copy by changing the pin.
+// is fixed from its folder, and one pinned to an exact copy by changing the
+// pin. When the scanner offers no command where one is expected (a container
+// started from an image id, or a name shaped like a key that is never
+// copied), the words must not point to "the command shown".
 function fixSuffix(f) {
   var p = f && f.params ? f.params : {}
   if (!f || CONTAINER_KINDS.indexOf(f.kind) < 0) return "fix"
-  if (p.compose === true) return "compose.fix"
-  return p.pinned === true && f.kind === "docker-image-old" ? "pinned.fix" : "fix"
+  if (p.pinned === true && f.kind === "docker-image-old") return "pinned.fix"
+  var expected = p.compose === true || f.kind !== "docker-image-replaced"
+  if (expected && copyable(f) === "") return "manual.fix"
+  return p.compose === true ? "compose.fix" : "fix"
 }
 
 // The translated text under one kind key, or "" when the catalog lacks it.
