@@ -22,6 +22,8 @@ sudo pacman -Syu --needed arch-audit pacman-contrib iproute2
 
 OmaKeel never runs this for you. The full list is in [Installation](installation.md#requirements).
 
+If you already use Docker, there is nothing to add. The **Docker containers and images** check is on by default. It tells you when a running container uses an old copy of its software (a **Warning** once that copy is over a year old) and when unused images pile up on disk. It only reads, and stays silent when Docker is not installed or not running. Your user must be able to reach Docker, which usually means being in the `docker` group; see [Troubleshooting](troubleshooting.md#docker-containers-and-images-are-not-checked) before you add yourself. **Newer Docker images online** asks Docker Hub whether newer copies exist. It is off until you turn it on under **Checks**, and needs the Docker check on and an internet connection. Do not install Docker just for OmaKeel.
+
 ## 2. Install the plugin
 
 ```bash
