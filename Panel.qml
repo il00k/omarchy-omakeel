@@ -2241,7 +2241,8 @@ Item {
                         model: displayRow.modelData.choices
                         delegate: KeyButton {
                           required property var modelData
-                          text: modelData.label
+                          // The chosen one also leads with a check mark, so it reads as text, not only as a fill.
+                          text: (modelData.selected ? Model.statusGlyph("ok") + " " : "") + modelData.label
                           bordered: true
                           selected: modelData.selected
                           Accessible.name: displayRow.modelData.label + ": " + modelData.label

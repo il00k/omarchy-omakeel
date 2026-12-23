@@ -758,7 +758,8 @@ ShellRoot {
   }
 
   function button(text) {
-    return find(content(), function(o) { return o.tooltipText !== undefined && o.text === text && o.visible && o.width > 0 })
+    // A chosen Display button leads its label with a check mark.
+    return find(content(), function(o) { return o.tooltipText !== undefined && (o.text === text || o.text === "\u2713 " + text) && o.visible && o.width > 0 })
   }
 
   function clickOn(item) {
@@ -838,6 +839,7 @@ ShellRoot {
           p.after = board.item.look.palette
           p.selected = button("High contrast").selected
           p.themeSelected = button("Theme default").selected
+          p.labels = [button("High contrast").text, button("Theme default").text]
           p.foreground = String(board.item.foreground)
           p.light = board.item.lightSurface
           p.scanFailed = board.item.scanFailed

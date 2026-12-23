@@ -437,6 +437,7 @@ test("Checks > Display > High contrast saves palette contrast through the real s
     assert.equal(p.found, true)
     assert.deepEqual([p.before, p.after], ["theme", "contrast"])
     assert.deepEqual([p.selected, p.themeSelected], [true, false], "the chosen button is selected")
+    assert.deepEqual(p.labels, ["\u2713 High contrast", "Theme default"], "the chosen button also says so in text, with a check mark")
     assert.equal(p.foreground, p.light ? "#000000" : "#ffffff", "High contrast draws text in pure black or white")
     assert.equal(p.scanFailed, false, "no scan ran: the fake scanner fails every scan")
     assert.deepEqual(config(), { palette: "contrast" })

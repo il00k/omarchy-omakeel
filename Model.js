@@ -1591,8 +1591,8 @@ function displaySettings(config) {
 }
 
 // Every state the bar and the board show, with its shape and the label that
-// names it. The one place a state maps to a glyph. Each glyph differs from the
-// others in outline, not only in fill, and all are in JetBrainsMono Nerd Font.
+// names it. The one place a state maps to a glyph. Each glyph is its own shape,
+// or for dismissed the hollow form of quiet, and all are in JetBrainsMono Nerd Font.
 var STATUS = {
   urgent: { glyph: "\u25B2", label: "section.urgent" },
   warning: { glyph: "\u25C6", label: "section.warning" },
