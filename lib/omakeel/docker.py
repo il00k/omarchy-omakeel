@@ -235,13 +235,17 @@ def _inspect(run, kind, fmt_parse, ids):
 
 def gather(run, now):
     """Every Docker fact for this scan, from read-only commands only. Never raises for a failed command."""
-    state, reason, out = run_read_only(run, "container", "ls", "--all", "--quiet", "--no-trunc")
-    if state != "ok":
-        return off(state, reason)
-    try:
-        ids = parse.parse_docker_ids(out)
-    except parse.ParseError:
-        return off("failed", "unreadable")
+    listings = []
+    # Running containers first, so stopped ones never take a running one's place under the cap.
+    for extra in ((), ("--all",)):
+        state, reason, out = run_read_only(run, "container", "ls", *extra, "--quiet", "--no-trunc")
+        if state != "ok":
+            return off(state, reason)
+        try:
+            listings.append(parse.parse_docker_ids(out))
+        except parse.ParseError:
+            return off("failed", "unreadable")
+    ids = list(dict.fromkeys(listings[0] + listings[1]))
     complete = len(ids) <= MAX_CONTAINERS
     state, reason, containers, whole = _inspect(run, "container", parse.parse_docker_containers, ids[:MAX_CONTAINERS])
     if state != "ok":

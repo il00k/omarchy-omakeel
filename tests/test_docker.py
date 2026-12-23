@@ -368,7 +368,7 @@ class StateTests(DockerCase):
         ghost = dict(self.docker.containers[0], id=container_id(9), name="ghost")
 
         def vanish(argv):
-            if argv[1:3] == ["container", "ls"]:
+            if argv[1:3] == ["container", "ls"] and ghost not in self.docker.containers:
                 self.docker.containers.append(ghost)
             elif argv[1:3] == ["container", "inspect"]:
                 self.docker.containers.remove(ghost)
@@ -392,6 +392,16 @@ class StateTests(DockerCase):
         self.assertEqual(len(facts["containers"]), docker.MAX_CONTAINERS)
         self.assertFalse(facts["complete"])
         self.assertNotIn(docker.IMAGE_PREFIX, docker.settled_prefixes(facts, False))
+
+    def test_stopped_containers_never_crowd_a_running_one_out_of_the_cap(self):
+        image = self.docker.image(1, ["nginx:latest"], age_days=400)
+        for n in range(docker.MAX_CONTAINERS + 5):
+            self.docker.containers.append({"id": f"{n:064x}", "name": f"stopped{n}", "image": image, "reference": "nginx",
+                                           "running": False, "labels": {}, "env": [], "cmd": []})
+        self.docker.container(250, "web", image, "nginx")
+        facts = docker.gather(self.docker_run(), NOW)
+        self.assertEqual([c["name"] for c in facts["containers"]], ["web"])
+        self.assertIn("docker:image:web", self.docker_findings(self.scan()))
 
     def test_every_docker_command_of_a_scan_is_read_only_and_never_through_a_shell(self):
         self.web_container(age_days=400, project="site", folder=self.machine.home)
