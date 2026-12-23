@@ -41,25 +41,25 @@ The result is saved to `~/.local/state/omakeel/latest.json`. After this first sc
 | Bar | Meaning |
 | --- | --- |
 | No icon | The last scan found nothing urgent and no warnings |
-| Shield and a number | That many urgent and warning findings |
+| Shield, ▲ and a number | That many urgent and warning findings, at least one of them urgent |
+| Shield, ◆ and a number | That many warnings, and nothing urgent |
 | Shield and **?** | OmaKeel cannot say the machine is clear, for example because `arch-audit` is not installed |
 | Shield and **…** | The first scan is running |
-| Shield alone | Nothing is urgent or a warning, and **Always show icon in bar** is on |
+| Shield and ✓ | Nothing is urgent or a warning, and **Always show icon in bar** is on |
 
-Click the shield to open the peek card. It shows one headline, the time of the last scan, and up to three urgent or warning titles. Below them are **Rescan** and **Open board**. Click the shield again, or click anywhere outside the card, to close it.
+The shapes tell urgent and warnings-only apart without relying on colour.
+
+Click the shield to open the peek card. It shows one headline, the time of the last scan, and up to three urgent or warning titles. Below them are the **Always show icon in bar** switch, **Rescan**, and **Open board**. Click the shield again, or click anywhere outside the card, to close it.
 
 ## 5. Keep the shield visible (optional)
 
-On a clean machine the shield is hidden, so there is nothing to click. To keep it on the bar, turn on `alwaysShow`:
+On a clean machine the shield is hidden, so there is nothing to click. To keep it on the bar, press the button beside **Always show icon in bar** on the card so it reads **On**. Press it again for **Off**. On the board, the same switch is **Checks** > **Display** > **Bar icon**, with **Always show** and **Hide when clear**. That works even while the shield is hidden.
+
+From a terminal:
 
 ```bash
-omarchy bar set io.github.il00k.omakeel alwaysShow true --json
-```
-
-To go back to the default:
-
-```bash
-omarchy bar set io.github.il00k.omakeel alwaysShow false --json
+omarchy bar set io.github.il00k.omakeel alwaysShow true --json    # always show
+omarchy bar set io.github.il00k.omakeel alwaysShow false --json   # hide when clear, the default
 ```
 
 Keep `--json`, so the value is saved as a boolean. The running bar picks up the change.
@@ -78,6 +78,8 @@ These commands work while the shield is hidden.
 The findings are on the left. Press `j` and `k` to move through them, and read the selected one on the right. On a small screen, `Page Down` and `Page Up` scroll it down to the fix and its buttons, and every pane with more than fits shows a scroll bar. **Overview** says why it matters, and **Recommended fix** says what to do. OmaKeel never runs a fix for you. Press `Esc` to close the board.
 
 Press **?** in the board header for a short tour of the board inside the board itself. Its **Open full Help** button opens the [Help page](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser.
+
+To make OmaKeel easier to see, open the **Checks** tab and scroll to **Display**. **Colors** offers **Colorblind-safe**, which uses blue, amber and vermilion-magenta and never red against green, and **High contrast**. Every status has its own shape in every palette. **Text size** offers **Large**, and **Borders** offers **Strong**. Press `Tab` to move between buttons, with a clear ring around the one that has the focus. See [Display and accessibility](board.md#display-and-accessibility).
 
 ## 7. Rescan after a fix
 

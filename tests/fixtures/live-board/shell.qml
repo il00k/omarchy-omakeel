@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import Quickshell
+import qs.Commons as Commons
 
 // Opens the real Panel.qml, plays the scenario named in OMAKEEL_SCENARIO, and
 // prints one RESULT line. Closing the board unloads it, as Omarchy does.
@@ -26,6 +27,24 @@ import Quickshell
 //   actions        on the narrowest board, the Dismissed tile and tab, and
 //                  Pin, Dismiss and Restore on the cards that offer them,
 //                  pressed against the real scanner
+//   display-look   print the shapes, text sizes, borders and status colors
+//                  the board draws with the look in the document
+//   display-click  click Checks > Display > High contrast, against the real scanner
+//   focus          Tab to a button and look at its ring, click with the
+//                  pointer, then Tab under the open Quick Start
+//   bar-icon       click Bar icon > Always show, then Hide when clear
+//   close-bar      choose Always show, then Hide when clear, and close the board
+//                  while the second is written
+//   close-bar-old  choose Always show, then Hide when clear, and close the board
+//                  at once, while the first is still written
+//   close-display  choose High contrast while a scan runs, then press Escape
+//   checks-keys    Tab through the Checks tab to Display > High contrast, checking
+//                  each focused item is in view, then Enter, Tab and Escape
+//   hover          rest the pointer on ?, Expand, and the Quick Start's Open full
+//                  Help, past the tooltip delay, then move it away
+//   bar-icon-fail  click Always show with an omarchy-bar that fails
+//   bar-icon-stale click Always show while the board's first read still runs
+//   bar-icon-queue click Always show, then Hide when clear while the first set runs
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -119,6 +138,16 @@ ShellRoot {
     if (harness.scenario.indexOf("quick-start") === 0) { openQuickStart(); return }
     if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
     if (harness.scenario === "actions") { startActions(); return }
+    if (harness.scenario === "hover") { startHover(); return }
+    if (harness.scenario === "checks-keys") { startChecksKeys(); return }
+    if (harness.scenario === "list-room") {
+      var until = Date.now() + 600
+      harness.steps = [waitUntil(function() { return Date.now() > until }), reportListRoom]
+      harness.stage = nextStep
+      return
+    }
+    if (harness.scenario.indexOf("display") === 0 || harness.scenario === "focus" || harness.scenario.indexOf("bar-icon") === 0
+      || harness.scenario.indexOf("close-") === 0) { startDisplay(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -468,6 +497,7 @@ ShellRoot {
       harness.steps = [
         look,
         function() { p.list = paneState(list); p.detail = paneState(detail); board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
         function() { p.checks = paneState(board.item.scrollPanes.other); report(p) },
       ]
       harness.stage = nextStep
@@ -651,10 +681,10 @@ ShellRoot {
         p.tilesRow = row ? Math.round(row.width) : 0
         p.tab = find(content(), function(o) { return o.tooltipText !== undefined && o.text === "Dismissed (1)" && o.visible }) !== null
         var list = findingList()
-        var ring = find(list, function(o) { return o.hollow === true })
-        var dot = find(list, function(o) { return o.hollow === false })
-        p.ring = ring ? { fill: ring.color.a, border: ring.border.width } : null
-        p.dot = dot ? { fill: dot.color.a, border: dot.border.width } : null
+        var ring = find(list, function(o) { return o.status === "dismissed" && o.font !== undefined })
+        var dot = find(list, function(o) { return o.status !== undefined && o.status !== "dismissed" && o.font !== undefined })
+        p.ring = ring ? { text: ring.text, visible: ring.visible } : null
+        p.dot = dot ? dot.text : null
         p.card = shown()
         pick("agent-mcp-drift-1")
       },
@@ -683,6 +713,15 @@ ShellRoot {
     harness.stage = nextStep
   }
 
+  // A step that waits for a tab the board just built: on a busy machine its
+  // scroll bar takes more than a turn to lay out.
+  function settledPane(pane) {
+    return waitUntil(function() {
+      var state = paneState(pane())
+      return !state.overflows || state.shown
+    })
+  }
+
   // The keys and the wheel on the Checks or MCP tab.
   function paneSteps(view) {
     var p = harness.panes
@@ -695,6 +734,7 @@ ShellRoot {
         var button = find(content(), function(o) { return o.text === (view === "mcp" ? "MCP servers" : "Checks") && o.tooltipText !== undefined })
         mouse.mouseClick(button, button.width / 2, button.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
       },
+      settledPane(other),
       function() {
         tab.view = board.item.view
         tab.rest = paneState(other())
@@ -719,6 +759,351 @@ ShellRoot {
         tab.selected = board.item.selectedIndex
       },
     ]
+  }
+
+  // ---- the Display section, keyboard focus and the bar icon
+
+  // Every item under from, shown, that passes test.
+  function findAll(item, test, out) {
+    var hits = out || []
+    if (!item.visible) return hits
+    if (test(item)) hits.push(item)
+    for (var i = 0; i < item.children.length; i++) findAll(item.children[i], test, hits)
+    return hits
+  }
+
+  function inside(item, test) {
+    for (var o = item ? item.parent : null; o; o = o.parent) if (test(o)) return o
+    return null
+  }
+
+  function button(text) {
+    // A chosen Display button leads its label with a check mark.
+    return find(content(), function(o) { return o.tooltipText !== undefined && (o.text === text || o.text === "\u2713 " + text) && o.visible && o.width > 0 })
+  }
+
+  function clickOn(item) {
+    mouse.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
+  }
+
+  // Scrolls the Checks and MCP pane until a button is in view, so the pointer can reach it.
+  function reveal(text) {
+    var pane = board.item.scrollPanes.other
+    var b = button(text)
+    var top = b.mapToItem(pane.contentItem, 0, 0).y
+    pane.contentY = Math.max(0, Math.min(top - pane.height / 2, pane.contentHeight - pane.height))
+    return b
+  }
+
+  // What the look draws: the shapes, where they are, the text sizes, the
+  // border widths, and the status colors next to the theme's own.
+  function lookState() {
+    var glyphs = findAll(content(), function(o) { return o.status !== undefined && o.font !== undefined && o.text !== "" })
+    var where = function(test) { return glyphs.filter(function(g) { return inside(g, test) !== null }).map(function(g) { return g.text }) }
+    var tiles = findAll(content(), function(o) { return o.tally !== undefined })
+    var cards = findAll(content(), function(o) { return o.heading !== undefined && o.width > 0 })
+    var urgentGlyph = glyphs.filter(function(g) { return g.text === "\u25B2" })[0]
+    var title = find(content(), function(o) { return o.text === "OmaKeel" && o.font !== undefined })
+    var caption = find(content(), function(o) { return typeof o.text === "string" && o.text.indexOf("Last scan") === 0 })
+    return {
+      rows: where(function(o) { return o.positionViewAtIndex !== undefined }),
+      tiles: where(function(o) { return o.tally !== undefined }),
+      // Each tile's shape and the color it is drawn in, as rendered.
+      tileShapes: glyphs.filter(function(g) { return inside(g, function(o) { return o.tally !== undefined }) !== null })
+        .map(function(g) { return { text: g.text, status: g.status, color: String(g.color) } }),
+      posture: where(function(o) { return o.modelData !== undefined && o.modelData !== null && o.modelData.tone !== undefined }),
+      urgentGlyphColor: urgentGlyph ? String(urgentGlyph.color) : "",
+      titlePx: title.font.pixelSize, captionPx: caption.font.pixelSize,
+      tileBorders: tiles.map(function(t) { return t.border.width }),
+      cardBorders: cards.map(function(c) { return c.border.width }),
+      tints: tiles.map(function(t) { return String(t.tint) }),
+      theme: { urgent: String(Commons.Color.urgent), warning: String(Commons.Color.warning), quiet: String(Commons.Color.muted) },
+      light: board.item.lightSurface,
+      foreground: String(board.item.foreground), themeForeground: String(Commons.Color.popups.text),
+      background: String(board.item.background)
+    }
+  }
+
+  // The rings drawn now, and the item with the keys.
+  function rings() {
+    return findAll(content(), function(o) { return o.target !== undefined && o.border !== undefined })
+  }
+
+  function focusState() {
+    var item = content().Window.activeFocusItem
+    var ring = item ? find(item, function(o) { return o.target === item && o.border !== undefined }) : null
+    var origin = ring ? ring.mapToItem(item, 0, 0) : null
+    return {
+      text: item && typeof item.text === "string" ? item.text : (item ? String(item) : ""),
+      button: !!item && item.tooltipText !== undefined,
+      ring: ring !== null && ring.visible, ringWidth: ring ? ring.border.width : 0,
+      outside: origin !== null && origin.x < 0 && origin.y < 0 && ring.width > item.width,
+      ringColor: ring ? String(ring.border.color) : "", foreground: String(board.item.foreground),
+      covered: !!item && inside(item, function(o) { return o.enabled === false }) !== null,
+      // In the Quick Start's own pane, or the header buttons and the grip it leaves uncovered.
+      clear: !!item && (inside(item, function(o) { return o.overlap !== undefined }) !== null
+        || ["?", "Expand", "Restore", "Close"].indexOf(item.text) >= 0
+        || find(item, function(c) { return c.startWidth !== undefined }) !== null)
+    }
+  }
+
+  // The button's own tooltip, a Popup among its resources.
+  function tooltipOf(b) {
+    for (var i = 0; i < b.data.length; i++) {
+      var o = b.data[i]
+      if (o && o.delay !== undefined && o.text === b.tooltipText) return o
+    }
+    return null
+  }
+
+  // Rests the pointer on a button, past its tooltip's 400 ms delay, and records
+  // what the pointer shows there, then moves it to an empty corner of the card.
+  function hoverSteps(name, out) {
+    var b = null
+    var rest = ""
+    var until = 0
+    return [
+      function() {
+        b = button(name)
+        rest = String(b.color)
+        mouse.mouseMove(b, b.width / 2, b.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+        until = Date.now() + 900
+      },
+      waitUntil(function() { return Date.now() > until }),
+      function() {
+        var tip = tooltipOf(b)
+        out[name] = { tooltipText: b.tooltipText, hot: b.hot === true, restColor: rest, hoverColor: String(b.color),
+          tooltip: tip !== null && tip.visible === true && tip.opened === true, keyboard: board.item.keyboardFocus === true }
+        mouse.mouseMove(content(), 2, content().height - 2, 0, Qt.NoButton, Qt.NoModifier)
+        until = Date.now() + 300
+      },
+      waitUntil(function() { return Date.now() > until }),
+      function() {
+        var tip = tooltipOf(b)
+        out[name].left = { hot: b.hot === true, color: String(b.color), tooltip: tip !== null && tip.visible === true }
+      },
+    ]
+  }
+
+  // How much of the findings list shows: its viewport and one row, and what
+  // the header above it takes.
+  function reportListRoom() {
+    var list = findingList()
+    report({ card: shown(), listHeight: Math.round(list.height), rowHeight: board.item.findingRowHeight,
+      shortCard: board.item.shortCard, textScale: board.item.look.textScale })
+  }
+
+  // Where the item with the keys is, and whether all of it, ring included,
+  // shows inside the pane it scrolls in.
+  function keysAt() {
+    var item = content().Window.activeFocusItem
+    var out = { text: item && typeof item.text === "string" ? item.text : String(item), inPane: null }
+    var pane = item ? item.parent : null
+    while (pane && (pane.contentY === undefined || pane.contentItem === undefined)) pane = pane.parent
+    if (item && pane) {
+      var top = item.mapToItem(pane, 0, 0).y
+      out.inPane = top >= 3 && top + item.height <= pane.height - 3
+      out.top = Math.round(top)
+      out.paneHeight = Math.round(pane.height)
+    }
+    return out
+  }
+
+  function startChecksKeys() {
+    var p = harness.panes
+    p.stops = []
+    var target = "High contrast"
+    var at = function() { var k = keysAt(); return k.text === target || k.text === "\u2713 " + target }
+    var tab = function() {
+      var k = keysAt()
+      p.stops.push(k)
+      if (at() || p.stops.length > 60) return
+      mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+      harness.steps.unshift(tab)
+    }
+    harness.steps = [
+      function() { board.item.setView("checks") },
+      settledPane(function() { return board.item.scrollPanes.other }),
+      function() { mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+      tab,
+      function() {
+        p.reached = at()
+        p.paneYBefore = Math.round(board.item.scrollPanes.other.contentY)
+        mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0)
+      },
+      waitUntil(function() { return board.item.look.palette === "contrast" && !board.item.busy && board.item.queue.length === 0 }),
+      function() {
+        var k = keysAt()
+        p.afterEnter = { text: k.text, inPane: k.inPane, keyboard: board.item.keyboardFocus, ring: focusState().ring }
+        mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+      },
+      function() {
+        p.afterTab = keysAt()
+        mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+        p.closedByEscape = board.item === null || board.item.opened === false
+        report(p)
+      },
+    ]
+    harness.stage = nextStep
+  }
+
+  function startHover() {
+    var p = harness.panes
+    var help = "Open full Help"
+    harness.steps = [].concat(
+      hoverSteps("?", p),
+      hoverSteps("Expand", p),
+      [function() { board.item.toggleQuickStart() }, waitUntil(function() { var b = button(help); return b !== null && b.height > 0 })],
+      hoverSteps(help, p),
+      [function() { report(p) }])
+    harness.stage = nextStep
+  }
+
+  function startDisplay() {
+    var p = harness.panes
+    var settled = function() { return !board.item.busy && board.item.queue.length === 0 }
+    if (harness.scenario === "display-look") {
+      harness.steps = [function() { p.look = lookState(); grab("display-look", function() { report(p) }) }]
+    } else if (harness.scenario === "display-click") {
+      harness.steps = [
+        function() { p.before = board.item.look.palette; board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { p.found = button("High contrast") !== null; reveal("High contrast") },
+        function() { clickOn(button("High contrast")) },
+        waitUntil(function() { return settled() && board.item.look.palette === "contrast" }),
+        function() {
+          p.after = board.item.look.palette
+          p.selected = button("High contrast").selected
+          p.themeSelected = button("Theme default").selected
+          p.labels = [button("High contrast").text, button("Theme default").text]
+          p.foreground = String(board.item.foreground)
+          p.light = board.item.lightSurface
+          p.scanFailed = board.item.scanFailed
+          grab("display-contrast", function() { report(p) })
+        },
+      ]
+    } else if (harness.scenario === "focus") {
+      harness.steps = [
+        function() { p.ringsBefore = rings().length; mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+        function() { p.first = focusState(); p.ringsAfterTab = rings().length; mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+        function() { p.second = focusState(); grab("focus-ring", function() { harness.stage = nextStep }) },
+        // The pointer rests on the focused button while the keys press it: still a keyboard press.
+        function() { var b = content().Window.activeFocusItem; mouse.mouseMove(b, b.width / 2, b.height / 2, 0, Qt.NoButton, Qt.NoModifier) },
+        function() { p.hotAtEnter = content().Window.activeFocusItem.hot === true; mouse.keyClick(Qt.Key_Return, Qt.NoModifier, 0) },
+        function() {
+          p.expandedByEnter = board.item.expanded
+          p.afterHoveredEnter = { keyboard: board.item.keyboardFocus, ring: focusState().ring }
+          var b = content().Window.activeFocusItem
+          mouse.mouseMove(b, b.width / 2, b.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+        },
+        function() { p.hotAtSpace = content().Window.activeFocusItem.hot === true; mouse.keyClick(Qt.Key_Space, Qt.NoModifier, 0) },
+        function() {
+          p.restoredByEnter = !board.item.expanded
+          p.afterHoveredSpace = { keyboard: board.item.keyboardFocus, ring: focusState().ring }
+          clickOn(button("Checks"))
+        },
+        function() { p.view = board.item.view; p.ringsAfterClick = rings().length; p.afterClick = board.item.keyboardFocus; board.item.toggleQuickStart() },
+        function() {
+          p.quickStart = board.item.quickStart
+          p.board = boardState()
+          p.under = []
+          mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+        },
+      ]
+      for (var i = 0; i < 8; i++) harness.steps.push(function() { p.under.push(focusState()); mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) })
+      harness.steps.push(function() { p.boardAfter = boardState(); report(p) })
+    } else if (harness.scenario === "close-bar") {
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        function() { clickOn(button("Hide when clear")) },
+        // The first write ends, and the second, Hide when clear, is running.
+        waitUntil(function() { return board.item.barIcon.writing === false && board.item.barIcon.queued === null }),
+        function() {
+          var b = board.item.barIcon
+          p.atClose = { writing: b.writing, queued: b.queued, shown: b.shown }
+          mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+          p.closed = board.item === null || board.item.opened === false
+          report(p)
+        },
+      ]
+    } else if (harness.scenario === "close-bar-old") {
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        function() {
+          clickOn(button("Hide when clear"))
+          var b = board.item.barIcon
+          p.atClose = { writing: b.writing, queued: b.queued, shown: b.shown }
+          mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+          p.closed = board.item === null || board.item.opened === false
+          report(p)
+        },
+      ]
+    } else if (harness.scenario === "close-display") {
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("High contrast"); board.item.rescan() },
+        function() {
+          p.scanning = board.item.busy
+          clickOn(button("High contrast"))
+          mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+          p.closed = board.item === null || board.item.opened === false
+          report(p)
+        },
+      ]
+    } else if (harness.scenario === "bar-icon-stale" || harness.scenario === "bar-icon-queue") {
+      var barState = function() {
+        return { on: board.item.barAlwaysShow, alwaysSelected: button("Always show").selected,
+          hideSelected: button("Hide when clear").selected, failed: board.item.barIconFailed }
+      }
+      var until = 0
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        function() {
+          if (harness.scenario === "bar-icon-queue") {
+            clickOn(button("Hide when clear"))
+            var s = barState()
+            p.during = { on: s.on, alwaysSelected: s.alwaysSelected, hideSelected: s.hideSelected }
+          }
+          until = Date.now() + 4000
+        },
+        // Long enough for the slow read or both slow writes, and the reads after them.
+        waitUntil(function() { return Date.now() > until }),
+        function() { p.settled = barState(); report(p) },
+      ]
+    } else {
+      harness.steps = [
+        function() { p.before = board.item.barAlwaysShow; board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        // A failed write reads the setting back, which turns the optimistic choice off again.
+        waitUntil(function() { return harness.scenario === "bar-icon-fail" ? board.item.barIconFailed && !board.item.barAlwaysShow : board.item.barAlwaysShow }),
+        function() {
+          p.always = { on: board.item.barAlwaysShow, alwaysSelected: button("Always show").selected, hideSelected: button("Hide when clear").selected }
+          var note = textItem("The bar icon setting was not changed")
+          p.failed = board.item.barIconFailed
+          p.note = note !== null && note.visible ? { text: note.text, plain: note.textFormat === Text.PlainText } : null
+          if (harness.scenario === "bar-icon-fail") { report(p); return }
+          clickOn(button("Hide when clear"))
+        },
+        waitUntil(function() { return !board.item.barAlwaysShow }),
+        function() {
+          p.hide = { on: board.item.barAlwaysShow, alwaysSelected: button("Always show").selected, hideSelected: button("Hide when clear").selected }
+          report(p)
+        },
+      ]
+    }
+    harness.stage = nextStep
   }
 
   TestEvent { id: mouse }
@@ -746,7 +1131,9 @@ ShellRoot {
       load: board.item ? board.item.load : "not loaded",
       ended: board.item && board.item.summary ? board.item.summary.woke.length : 0,
       card: board.item ? board.item.cardWidth + "x" + board.item.cardHeight : "",
-      notices: harness.notices ? harness.notices.height + " of " + harness.notices.contentHeight : "not found"
+      notices: harness.notices ? harness.notices.height + " of " + harness.notices.contentHeight : "not found",
+      steps: harness.steps.length, view: board.item ? board.item.view : "", busy: board.item ? board.item.busy : null,
+      sofar: harness.panes
     })
   }
 }

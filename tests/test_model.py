@@ -257,6 +257,33 @@ class SummaryTests(unittest.TestCase):
                     {**model.DEFAULT_CONFIG, "board_height": 700},
                 )
 
+    def test_normalize_config_keeps_a_display_choice_only_when_it_is_not_the_default(self):
+        for key, choices in model.DISPLAY_CHOICES.items():
+            for choice in choices[1:]:
+                with self.subTest(key=key, value=choice):
+                    self.assertEqual(model.normalize_config({key: choice}), {**model.DEFAULT_CONFIG, key: choice})
+            with self.subTest(key=key, value=choices[0]):
+                self.assertEqual(model.normalize_config({key: choices[0]}), model.DEFAULT_CONFIG)
+
+    def test_normalize_config_drops_a_hostile_display_value(self):
+        for bad in (None, "", "COLORBLIND", " colorblind", "colorblind\n", "default", 42, True, 1.25,
+                    ["colorblind"], {"palette": "colorblind"}, {}, "x" * 100_000):
+            for key in model.DISPLAY_CHOICES:
+                with self.subTest(key=key, value=repr(bad)[:20]):
+                    self.assertEqual(model.normalize_config({key: bad, "kernel": False}),
+                                     {**model.DEFAULT_CONFIG, "kernel": False})
+
+    def test_display_settings_fill_in_every_default(self):
+        self.assertEqual(model.display_settings(None), {"palette": "theme", "text_size": "normal", "borders": "normal"})
+        self.assertEqual(model.display_settings({"palette": "contrast", "borders": "loud"}),
+                         {"palette": "contrast", "text_size": "normal", "borders": "normal"})
+
+    def test_with_view_settings_replaces_the_view_and_keeps_the_switches_of_the_scan(self):
+        document = {"config": {"kernel": False, "palette": "contrast", "board_width": 900}, "findings": []}
+        viewed = model.with_view_settings(document, {"kernel": True, "palette": "colorblind", "text_size": "large"})
+        self.assertEqual(viewed["config"], {"kernel": False, "palette": "colorblind", "text_size": "large"})
+        self.assertEqual(model.with_view_settings(document, {})["config"], {"kernel": False})
+
 
 if __name__ == "__main__":
     unittest.main()

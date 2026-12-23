@@ -57,7 +57,7 @@ Below the cards, the board offers a way to clear an expected finding without a t
 
 Each command is an argument array, never a shell string, and the finding id is one argument. The board tracks the action it started and says in words what happened, from the scanner's exit code: "Pinning…", "Pinned. Rescanning…" until the new scan is read, "Dismissed as expected.", "Restored.", "It changed again since the board showed it. Look at the new change, then pin again." (exit 5), or "Could not pin:", "Could not dismiss:", "Could not restore:" followed by the scanner's error line. A result shows on the card it came from, and selecting another card clears it. A refused action is not shown as a failed scan.
 
-A dismissed finding has its own **Dismissed** filter and header tile, and does not count toward the bar or show on the peek card. Its row dot is a hollow ring rather than a filled dot, and its subtitle starts with "Dismissed", so the state never depends on color alone. The all-clear line on the peek card adds how many findings are dismissed as expected.
+A dismissed finding has its own **Dismissed** filter and header tile, and does not count toward the bar or show on the peek card. Its row shows the hollow ○ rather than its level's filled shape, and its subtitle starts with "Dismissed", so the state never depends on color alone. The all-clear line on the peek card adds how many findings are dismissed as expected.
 
 ## MCP servers view
 
@@ -97,9 +97,59 @@ The **?** button in the header opens a short Quick Start over everything below t
 - **Open full Help** passes the fixed address `Model.HELP_URL`, `https://github.com/il00k/omarchy-omakeel/wiki/Help`, to `Qt.openUrlExternally`. No shell runs, and no part of the address comes from `latest.json`.
 - It draws on the popup background and the same cards and buttons as the rest of the board, so it keeps the contrast checked below.
 
+## Display and accessibility
+
+The **Display** card at the end of the **Checks** tab sets how the board and the bar card look. Each choice is saved as soon as you click it, with no rescan. The chosen button is filled and starts with a check mark (✓), so you can read the choice as text. The defaults keep your theme's colours and the normal text and borders.
+
+| Row | Choices | What it does |
+| --- | --- | --- |
+| **Colors** | **Theme default**, **Colorblind-safe**, **High contrast** | **Theme default** keeps your theme's red, yellow and accent. **Colorblind-safe** uses an Okabe-Ito style set: blue for all clear, amber for warnings, and vermilion-magenta for urgent, with no green and no red-against-green pair. **High contrast** uses brighter versions of those colours, draws all text in pure white (dark themes) or pure black (light themes), and draws secondary text at full strength. Every palette shows the status shapes below. |
+| **Text size** | **Normal**, **Large** | **Large** draws the text on the board, its buttons, and the bar card 1.25 times as large. The board window keeps its size, but its smallest size grows to 800×525 so a whole finding row still fits. |
+| **Borders** | **Normal**, **Strong** | **Strong** draws solid 2 px borders around count tiles, cards, badges, OWASP chips and notices. With **Theme default** they use the text colour, since some theme colours are too faint for a border. |
+| **Bar icon** | **Always show**, **Hide when clear** | The same setting as **Always show icon in bar** (`alwaysShow`). **Hide when clear**, the default, keeps the shield off the bar until something is urgent or a warning. |
+
+### Status shapes
+
+In every palette, Theme default included, every status has its own shape beside its colour and its word, so you can tell states apart in grayscale or without telling red from green. In Theme default a shape takes your theme's own colour where that colour clears 3:1 on the background, on its own tint and on a selected row. A fainter theme colour, such as a muted gray, gives way to the text colour for the shape, and the tint keeps the theme's colour:
+
+| Status | Shape | Where |
+| --- | --- | --- |
+| Urgent | ▲ | Bar (with the count), card rows, board rows, the Urgent tile, posture, the level badge |
+| Warning | ◆ | Bar (with the count), card rows, board rows, the Warning tile, posture, the level badge |
+| Quiet | ● | Card and board rows, the Quiet tile, a posture check that is off |
+| Snoozed | ◔ | Board rows, the Snoozed tile |
+| All clear | ✓ | Bar (when **Always show** is on and nothing needs attention), the card's all-clear headline, a healthy posture item |
+| Dismissed | ○ | Board rows, the Dismissed tile |
+| Not checked | ? | Bar |
+| Scanning | … | Bar |
+
+The shapes replace the coloured dots rows used to have. The card's headline leads with the same shape as the bar. With **Colorblind-safe** or **High contrast**, the bar draws the shape in the palette's colour, for urgent and for warnings only, and keeps the shield and the count in its own text colour, which clears 4.5:1 where the palette's amber or magenta as text would not. Theme default keeps the bar's red label for urgent only. Status colour goes on shapes, tints and borders only. Words stay in the text colour.
+
+### Keyboard focus
+
+Press `Tab` or `Shift+Tab` to move through every button, link, OWASP chip, the fix command box, and the resize grip, which comes last. The focused item gets a 2 px ring just outside it, in the text colour, and a pane that scrolls moves it, ring and all, into view. `Enter` or `Space` presses it. A **Display** choice or a switch keeps the focus after you press it, so the next `Tab` goes on from there and `Esc` still closes the board. On the grip, that returns the board to its default size. A click with the pointer hides the ring until you press `Tab` again. A key press never hides it, even with the pointer resting on the button, so the board looks as it always did until you use the keyboard. Finding rows are not `Tab` stops, because `j`, `k` and the arrows already move through them. Nothing under the open Quick Start takes the focus.
+
+### Calm indicators
+
+Nothing on the bar or the board flashes, pulses or spins by itself. The only motion is the short fade when the board or card opens, and a scroll handle that widens under the pointer. Both follow `omarchy toggle animations`. A test fails if a looping animation is added.
+
+### From a terminal
+
+```bash
+omakeel-scan config --set palette=colorblind     # or contrast, or theme
+omakeel-scan config --set text_size=large        # or normal
+omakeel-scan config --set borders=strong         # or normal
+omakeel-scan config --set palette=default        # back to the default
+omarchy bar set io.github.il00k.omakeel alwaysShow true --json
+```
+
+The look is saved in `~/.config/omakeel/config.json` as `palette`, `text_size` and `borders`, only while it is not the default. A choice on the board is saved in a run of its own, so it never waits behind a scan, and a choice still being saved when you close the board is saved anyway. The same holds for the latest **Bar icon** choice. A value that is misspelled, of the wrong type, or too long counts as the default. The scanner copies these keys into `latest.json`, the same way it copies the board size, so the board and the bar change at once.
+
 ## Theme contrast
 
-The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the tests cover (two dark, two light). `tests/theme-contrast.test.js` checks every primary and secondary text pair the board draws: the card, tiles, badges, buttons, chips, and snippets. It uses palette fixtures copied from the stock `colors.toml` files. When `/usr/share/omarchy/themes` is installed, the test also checks that the fixtures still match it. Secondary text uses foreground at 0.9 alpha. The muted token is not used for readable text.
+The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the tests cover (two dark, two light). `tests/theme-contrast.test.js` checks every primary and secondary text pair the board draws: the card, tiles, badges, buttons, chips, and snippets. It uses palette fixtures from `tests/contrast.js`, copied from the stock `colors.toml` files. When `/usr/share/omarchy/themes` is installed, the test also checks that the fixtures still match it. Secondary text uses foreground at 0.9 alpha. The muted token is not used for readable text.
+
+`tests/accessibility.test.js` checks the two accessible palettes on those fixtures and on every installed theme. Each status colour clears 3:1 against the background, every text pair clears 4.5:1, and strong borders clear 3:1. Under protanopia, deuteranopia and tritanopia simulation, blue, amber and vermilion-magenta stay at least 20 ΔE apart, so no pair depends on red against green. It also checks that no status colour is green, that each state has its own shape and its own bar label in every palette, and that a bad setting falls back to the default.
 
 ## Preview
 
@@ -114,7 +164,7 @@ python3 tools/render-preview.py
 The board draws its own fullscreen overlay and sizes its own card, so it can change size while it is open.
 
 - **Expand** in the header, or `F11`, sets the card to the screen size less a margin, normally at least 24 px on each side. It never makes the card smaller than the default size, so on a screen with little room around that size the margin is smaller. The grip can drag the card closer to the screen edges than **Expand** does, so **Expand** can make such a card smaller. The button then reads **Restore**, which returns to the size you had before.
-- The grip in the bottom-right corner (bottom-left in a right-to-left language) drags the card to any size, from 640×420 up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
+- The grip in the bottom-right corner (bottom-left in a right-to-left language) drags the card to any size, from 640×420 (800×525 with **Large** text) up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
 - A card under 640 px high hides the change since the last scan, the five count tiles, and the **System posture** strip. The filter tabs still show the counts.
 - Notices, such as a failed scan or a snooze that ended, never take the last row of the findings list. When there are more than fit, they scroll in the space that is left. A failed scan is the first notice, and the notices scroll back to it when it happens.
 - The board remembers the size you drag it to, after you close it and after the shell restarts. It saves the size once, when the drag ends, and opens at it next time, fitted to the screen it opens on. Closing the board in the middle of a drag or a save still saves the size. Dragging the grip away and back to where it started changes nothing, so a saved size larger than this screen is kept. Dragging along one side saves only that side, so a size you set for the other one from a terminal stays. The open board shows that size the next time you open it. Dragging from the expanded board saves both sides.

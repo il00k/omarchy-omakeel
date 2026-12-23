@@ -274,10 +274,9 @@ function driftLine(drift, t) {
 
 // Whether the bar icon is shown. It shows while something is urgent or a
 // warning, and while its card is open. The alwaysShow setting keeps it up
-// while the scan is clean too. The setting arrives from shell.json: a JSON
-// true, or the string "true" when it was set without --json.
+// while the scan is clean too; alwaysShowOn reads it.
 function barShown(hasAlert, popupOpen, alwaysShow) {
-  return hasAlert === true || popupOpen === true || alwaysShow === true || alwaysShow === "true"
+  return hasAlert === true || popupOpen === true || alwaysShowOn(alwaysShow)
 }
 
 // Findings that mean a check could not run, so a quiet scan says nothing about
@@ -527,7 +526,7 @@ var HELP_URL = "https://github.com/il00k/omarchy-omakeel/wiki/Help"
 // The in-app Quick Start, as i18n keys: one card per topic, a heading and a
 // few short lines. The full Help page holds everything else.
 var QUICK_START = [
-  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.hidden", "quickstart.status.unknown", "quickstart.status.scanning"] },
+  { heading: "quickstart.status", lines: ["quickstart.status.urgent", "quickstart.status.warning", "quickstart.status.quiet", "quickstart.status.colors", "quickstart.status.hidden", "quickstart.status.unknown", "quickstart.status.scanning"] },
   { heading: "quickstart.board", lines: ["quickstart.board.move", "quickstart.board.grip", "quickstart.board.expand", "quickstart.board.remember"] },
   { heading: "quickstart.checks", lines: ["quickstart.checks.cves", "quickstart.checks.kernel", "quickstart.checks.ports", "quickstart.checks.agents", "quickstart.checks.optin"] },
   { heading: "quickstart.safe", lines: ["quickstart.safe.read", "quickstart.safe.agents", "quickstart.safe.fixes"] }
@@ -1557,4 +1556,331 @@ function prereqRows(doc, t) {
     })
   }
   return out
+}
+
+// ---- Display: palettes, status shapes, text size and borders
+
+// The look a colorblind or low-vision user can pick on the board, read from
+// document.config, where the scanner copies it from config.json. The default
+// is the theme's own colors with normal text and borders. Every status shows
+// its shape in every palette, so color is never the only cue.
+var DISPLAY_DEFAULT = { palette: "theme", textScale: 1, strongBorders: false }
+var PALETTE_CHOICES = ["theme", "colorblind", "contrast"]
+var TEXT_SCALES = { normal: 1, large: 1.25 }
+
+// One display key of config, if it is a string the scanner would write;
+// inherited and odd-typed values do not count.
+function displayValue(config, key) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return ""
+  if (!Object.prototype.hasOwnProperty.call(config, key)) return ""
+  var value = config[key]
+  return typeof value === "string" && value.length <= 16 ? value : ""
+}
+
+// Parsed once where the document comes in, so the QML trusts it: anything
+// missing, misspelled or of another type is the default.
+function displaySettings(config) {
+  var palette = displayValue(config, "palette")
+  if (PALETTE_CHOICES.indexOf(palette) < 0) palette = DISPLAY_DEFAULT.palette
+  return {
+    palette: palette,
+    textScale: displayValue(config, "text_size") === "large" ? TEXT_SCALES.large : TEXT_SCALES.normal,
+    strongBorders: displayValue(config, "borders") === "strong"
+  }
+}
+
+// Every state the bar and the board show, with its shape and the label that
+// names it. The one place a state maps to a glyph. Each glyph is its own shape,
+// or for dismissed the hollow form of quiet, and all are in JetBrainsMono Nerd Font.
+var STATUS = {
+  urgent: { glyph: "\u25B2", label: "section.urgent" },
+  warning: { glyph: "\u25C6", label: "section.warning" },
+  quiet: { glyph: "\u25CF", label: "section.quiet" },
+  ok: { glyph: "\u2713", label: "status.ok" },
+  dismissed: { glyph: "\u25CB", label: "section.dismissed" },
+  snoozed: { glyph: "\u25D4", label: "section.snoozed" },
+  unknown: { glyph: "?", label: "status.unknown" },
+  scanning: { glyph: "\u2026", label: "scanning" }
+}
+
+function statusGlyph(state) {
+  return Object.prototype.hasOwnProperty.call(STATUS, state) ? STATUS[state].glyph : ""
+}
+
+// The state a board row shows: dismissed and snoozed have shapes of their
+// own, and are drawn in the quiet color.
+function rowStatus(f) {
+  if (f && f.dismissed === true) return "dismissed"
+  if (f && f.snoozed === true) return "snoozed"
+  return shownLevel(f)
+}
+
+// A posture tone as a state: muted means the check is off or unknown.
+function toneStatus(tone) {
+  return tone === "ok" || tone === "warning" || tone === "urgent" ? tone : "quiet"
+}
+
+// Whether a surface is light, by its WCAG relative luminance, from sRGB
+// channels 0 to 1 as a Qt color gives them. A light surface takes the darker
+// colors of each palette.
+function isLight(r, g, b) {
+  return luminance(r, g, b) > 0.179
+}
+
+// WCAG relative luminance of sRGB channels 0 to 1.
+function luminance(r, g, b) {
+  var lin = function (c) { return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+// The WCAG contrast ratio of two colors given as { r, g, b }, 0 to 1.
+function contrastRatio(a, b) {
+  var la = luminance(a.r, a.g, a.b)
+  var lb = luminance(b.r, b.g, b.b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+// fg at alpha over bg, as Qt draws a tint.
+function blend(fg, bg, alpha) {
+  return { r: fg.r * alpha + bg.r * (1 - alpha), g: fg.g * alpha + bg.g * (1 - alpha), b: fg.b * alpha + bg.b * (1 - alpha) }
+}
+
+// The tints a shape sits on: its own status tint, at most 0.2, and a
+// selected row, the text color at 0.12.
+var SHAPE_TINT = 0.2
+var SHAPE_ROW = 0.12
+// 3:1 with a little room, since Qt draws the tints in 8-bit color, which can
+// round a pair that is just over 3:1 to just under it.
+var SHAPE_MIN = 3.1
+
+// Whether a theme's status color can draw a status shape: it must clear 3:1
+// (WCAG 1.4.11) on the background, on its own tint and on a selected row. A
+// faint theme color, such as a muted gray, cannot carry a status alone, so
+// the shape then takes the text color and the tint keeps the theme's color.
+function shapeReadable(color, background, text) {
+  var surfaces = [background, blend(color, background, SHAPE_TINT), blend(text, background, SHAPE_ROW)]
+  for (var i = 0; i < surfaces.length; i++) if (contrastRatio(color, surfaces[i]) < SHAPE_MIN) return false
+  return true
+}
+
+// The status colors of the accessible palettes, for dark and light surfaces.
+// Colorblind-safe keeps ok, warning and urgent apart under protan, deutan and
+// tritan vision, and none of them is green. High contrast also draws text in
+// pure white or black. tests/accessibility.test.js measures every value.
+var STATUS_PALETTES = {
+  colorblind: {
+    dark: { ok: "#56b4e9", warning: "#f0c400", urgent: "#ff4f6e", quiet: "#9a9a9a", text: "" },
+    light: { ok: "#005a9c", warning: "#a36a00", urgent: "#c63971", quiet: "#6e6e6e", text: "" }
+  },
+  contrast: {
+    dark: { ok: "#7cc8ff", warning: "#ffd34d", urgent: "#ff6b9a", quiet: "#c0c0c0", text: "#ffffff" },
+    light: { ok: "#00457a", warning: "#6b4500", urgent: "#a0003c", quiet: "#4a4a4a", text: "#000000" }
+  }
+}
+
+// The palette's colors for a surface, or null for the theme's own tokens.
+// text is "" where the theme's text color stays.
+function statusPalette(palette, light) {
+  if (!Object.prototype.hasOwnProperty.call(STATUS_PALETTES, palette)) return null
+  return STATUS_PALETTES[palette][light === true ? "light" : "dark"]
+}
+
+// Secondary text alpha: High contrast draws it at full strength.
+function secondaryAlpha(palette) {
+  return palette === "contrast" ? 1 : SECONDARY_ALPHA
+}
+
+// Borders on count tiles, cards, badges, OWASP chips and notices. Normal keeps
+// each item's own width and alpha. Strong is 2px and opaque, and keeps the
+// status color only in an accessible palette, whose colors are measured to
+// clear 3:1; with the theme's colors it draws in the text color instead.
+var BORDER_STYLES = {
+  normal: { width: 1, alpha: 0, tint: true },
+  strong: { width: 2, alpha: 1, tint: false }
+}
+
+function borderStyle(strong, palette) {
+  if (strong !== true) return BORDER_STYLES.normal
+  var style = BORDER_STYLES.strong
+  return { width: style.width, alpha: style.alpha, tint: statusPalette(palette, false) !== null }
+}
+
+// The bar's label: the shield, then the state's shape. An alert leads its
+// count with the shape of the worst level, so urgent and warnings-only differ
+// in more than color, and a clean scan shows a check mark. format writes the
+// number.
+function barText(surface, summary, icon, format) {
+  var parts = barTextParts(surface, summary, icon, format)
+  return parts.lead + parts.glyph + parts.tail
+}
+
+// The bar label in three parts: the shield, the state's shape, and the
+// count. The bar can color the shape alone, and keep the count in its own
+// text color, which is what clears 4.5:1 on the bar.
+function barTextParts(surface, summary, icon, format) {
+  var fmt = typeof format === "function" ? format : String
+  if (surface === "alert" && summary) {
+    var level = summary.urgent > 0 ? "urgent" : "warning"
+    return { lead: icon + " ", glyph: statusGlyph(level), tail: " " + fmt(summary.urgent + summary.warning), state: level }
+  }
+  var state = surface === "scanning" ? "scanning" : surfaceMarked(surface) ? "unknown" : surface === "clear" ? "ok" : ""
+  return state !== "" ? { lead: icon + " ", glyph: statusGlyph(state), tail: "", state: state } : { lead: icon, glyph: "", tail: "", state: "" }
+}
+
+// Which level colors the bar label: urgent, as always, and in an accessible
+// palette also warning, whose color there is told apart from urgent. "" for none.
+function barAlert(summary, palette) {
+  if (!summary) return ""
+  if (summary.urgent > 0) return "urgent"
+  if (palette !== "theme" && palette !== undefined && summary.warning > 0) return "warning"
+  return ""
+}
+
+// The alwaysShow bar setting: a JSON true, or the string "true" that
+// `omarchy bar set` writes without --json. Anything else, such as "yes", is off.
+function alwaysShowOn(value) {
+  return value === true || value === "true"
+}
+
+// What `omarchy-bar get <id> alwaysShow` says: on only for exit 0 and the
+// exact output true, with the newline jq ends it with. Exit 1 means it is
+// unset, which is off. Longer output is not read at all.
+function barSettingOn(exitCode, text) {
+  if (exitCode !== 0 || typeof text !== "string" || text.length > 8) return false
+  return text === "true" || text === "true\n"
+}
+
+// The argv that turns the bar icon's alwaysShow on or off through Omarchy's
+// own CLI, which writes shell.json through the shell. Never a shell line.
+// Each write holds lock, a file in the user's runtime folder, through flock.
+// Every process the write starts inherits the lock, so a later write waits
+// until all of an earlier one is done, even one the board's unload killed
+// while omarchy-shell, its child, still delivered the old value.
+function barIconArgs(pluginId, on, lock) {
+  return ["flock", String(lock), "omarchy-bar", "set", String(pluginId), "alwaysShow", on === true ? "true" : "false", "--json"]
+}
+
+// The lock the bar icon writes share, in the runtime folder, else the state folder.
+function barIconLock(runtimeDir, stateDir) {
+  return (runtimeDir ? String(runtimeDir) : String(stateDir)) + "/omakeel-bar-icon.lock"
+}
+
+function barIconReadArgs(pluginId) {
+  return ["omarchy-bar", "get", String(pluginId), "alwaysShow"]
+}
+
+// The bar icon switch, as a state machine, for the board and the bar card.
+// shown is what the switch says. A choice shows at once and is written by one
+// omarchy-bar set at a time: writing is the value being written, queued the
+// latest choice made meanwhile, which is written next, so no click is lost.
+// gen counts the choices and the writes that ended; a read reports the gen it
+// started at, and one that started before a later choice or write is stale and
+// changes nothing, so an old read never undoes a newer choice.
+var BAR_ICON_IDLE = { shown: false, writing: null, queued: null, failed: false, gen: 0 }
+
+function barIconReduce(state, event) {
+  var s = state || BAR_ICON_IDLE
+  if (!event) return s
+  if (event.type === "choose") {
+    var on = event.on === true
+    var idle = s.writing === null
+    return { shown: on, writing: idle ? on : s.writing, queued: idle ? null : on, failed: false, gen: s.gen + 1 }
+  }
+  if (event.type === "written") {
+    return { shown: s.shown, writing: s.queued, queued: null, failed: event.ok !== true, gen: s.gen + 1 }
+  }
+  if (event.type === "read") {
+    if (event.gen !== s.gen || s.writing !== null) return s
+    return { shown: event.on === true, writing: null, queued: null, failed: s.failed, gen: s.gen }
+  }
+  return s
+}
+
+// The rows of the board's Display section, each with its choices. bar_icon is
+// the bar's own setting, written through omarchy-bar; the rest are scanner
+// config keys.
+var DISPLAY_ROWS = [
+  { key: "palette", label: "board.display.palette", hint: "board.display.palette.hint", choices: [
+    { value: "theme", label: "board.display.palette.theme" },
+    { value: "colorblind", label: "board.display.palette.colorblind" },
+    { value: "contrast", label: "board.display.palette.contrast" }
+  ] },
+  { key: "text_size", label: "board.display.text", hint: "board.display.text.hint", choices: [
+    { value: "normal", label: "board.display.text.normal" },
+    { value: "large", label: "board.display.text.large" }
+  ] },
+  { key: "borders", label: "board.display.borders", hint: "board.display.borders.hint", choices: [
+    { value: "normal", label: "board.display.borders.normal" },
+    { value: "strong", label: "board.display.borders.strong" }
+  ] },
+  { key: "bar_icon", label: "board.display.bar", hint: "board.display.bar.hint", choices: [
+    { value: "always", label: "board.display.bar.always" },
+    { value: "clear", label: "board.display.bar.clear" }
+  ] }
+]
+
+// The value each Display row has now, from displaySettings and the bar setting.
+function displayChosen(key, display, alwaysShow) {
+  var d = display || DISPLAY_DEFAULT
+  if (key === "palette") return d.palette
+  if (key === "text_size") return d.textScale > 1 ? "large" : "normal"
+  if (key === "borders") return d.strongBorders ? "strong" : "normal"
+  return alwaysShow === true ? "always" : "clear"
+}
+
+function displayRows(display, alwaysShow, t) {
+  var tr = typeof t === "function" ? t : identity
+  return DISPLAY_ROWS.map(function (row) {
+    var chosen = displayChosen(row.key, display, alwaysShow)
+    return {
+      key: row.key,
+      label: tr(row.label),
+      hint: tr(row.hint),
+      choices: row.choices.map(function (c) { return { value: c.value, label: tr(c.label), selected: c.value === chosen } })
+    }
+  })
+}
+
+// The board's Display saves, as a state machine. pending holds the choices
+// not handed to a run yet, the latest per key; saving the ones a run is
+// saving now. Only one run saves at a time, outside the scan queue, so a save
+// never waits behind a scan. What is not saved when the board closes is
+// handed to a detached run, so a choice is never lost.
+var DISPLAY_SAVE_IDLE = { pending: {}, saving: null }
+
+function displaySaveReduce(state, event) {
+  var s = state || DISPLAY_SAVE_IDLE
+  if (!event) return s
+  if (event.type === "choose") {
+    var pending = {}
+    for (var k in s.pending) pending[k] = s.pending[k]
+    pending[String(event.key)] = String(event.value)
+    return { pending: pending, saving: s.saving }
+  }
+  if (event.type === "start") {
+    if (s.saving !== null || Object.keys(s.pending).length === 0) return s
+    return { pending: {}, saving: s.pending }
+  }
+  if (event.type === "saved") return { pending: s.pending, saving: null }
+  if (event.type === "handoff") return DISPLAY_SAVE_IDLE
+  return s
+}
+
+// Every choice not saved yet, the newest winning, or null for none.
+function displayUnsaved(state) {
+  var s = state || DISPLAY_SAVE_IDLE
+  var out = {}
+  var k
+  for (k in (s.saving || {})) out[k] = s.saving[k]
+  for (k in s.pending) out[k] = s.pending[k]
+  return Object.keys(out).length > 0 ? out : null
+}
+
+// One scanner run that saves these display choices, in a stable order. It
+// only writes config.json and copies the look into latest.json; it never rescans.
+function displaySaveArgs(values) {
+  var args = ["config"]
+  var keys = Object.keys(values || {}).sort()
+  for (var i = 0; i < keys.length; i++) args.push("--set", keys[i] + "=" + values[keys[i]])
+  return args
 }

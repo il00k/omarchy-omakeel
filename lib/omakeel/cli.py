@@ -1,4 +1,4 @@
-"""omakeel-scan: scan the machine, and manage snoozes, category switches and the board size.
+"""omakeel-scan: scan the machine, and manage snoozes, category switches, the board size and the display settings.
 
 Every command is stdlib only and read-only toward the system. The only files
 it writes are its own, under XDG state and config directories.
@@ -102,8 +102,8 @@ def _scan(paths, now, deps, if_missing=False, candidate=None):
         if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
             state.write_json(paths.agents_baseline, agent_facts["baseline_next"])
         with state.locked(paths.state_dir, state.PUBLISH_LOCK):
-            # The board size may have changed since the scan read the config.
-            document = _fit_board_size(model.with_board_size(document, state.read_config(paths.config)))
+            # The board size or a display setting may have changed since the scan read the config.
+            document = _fit_view(model.with_view_settings(document, state.read_config(paths.config)))
             state.write_json(paths.latest, document)
         notify.kev_alerts(document, os.path.join(paths.state_dir, notify.STATE_FILE), now, config, deps.which, deps.run)
     return document
@@ -208,7 +208,7 @@ def _change_snooze(paths, now, finding_id, mode):
             records[finding_id] = snooze.make(finding, mode, now)
         refreshed, kept = model.refresh(document, records, now)
         state.write_json(paths.snoozes, snooze.dump_store(kept))
-        state.write_json(paths.latest, _fit_board_size(refreshed))
+        state.write_json(paths.latest, _fit_view(refreshed))
     return refreshed, EXIT_OK, ""
 
 
@@ -221,6 +221,15 @@ def _parse_board_size(text):
     return int(text)
 
 
+def _parse_display(key, text):
+    """One of the key's DISPLAY_CHOICES, in any case, with default for the first; None for anything else."""
+    choices = model.DISPLAY_CHOICES[key]
+    value = text.lower()
+    if value == "default":
+        return choices[0]
+    return value if value in choices else None
+
+
 def _parse_assignments(assignments):
     """KEY=VALUE arguments as {key: value}. Returns (changes, error)."""
     changes = {}
@@ -231,6 +240,10 @@ def _parse_assignments(assignments):
             if changes[key] is None:
                 return None, (f"Value for {key} must be a whole number of pixels "
                               f"from 1 to {model.MAX_BOARD_SIZE}, or default.")
+        elif key in model.DISPLAY_CHOICES:
+            changes[key] = _parse_display(key, value)
+            if changes[key] is None:
+                return None, f"Value for {key} must be one of: {', '.join(model.DISPLAY_CHOICES[key])}, or default."
         elif key not in model.DEFAULT_CONFIG and key not in model.BOARD_KEYS:
             return None, f"Unknown switch {key!r}. Use one of: {', '.join(sorted(model.DEFAULT_CONFIG))}."
         elif value.lower() in ON_VALUES:
@@ -242,21 +255,21 @@ def _parse_assignments(assignments):
     return changes, None
 
 
-def _fit_board_size(document):
-    """The document, without its board size if only that puts it over what the board can read.
+def _fit_view(document):
+    """The document, without its view settings if only they put it over what the board can read.
 
-    The size stays in config.json, and the board opens at the default size.
+    They stay in config.json, and the board opens at the default size and look.
     """
     if len(state.encode_json(document)) <= state.MAX_LATEST_BYTES:
         return document
-    bare = model.with_board_size(document, {})
+    bare = model.with_view_settings(document, {})
     return bare if len(state.encode_json(bare)) <= state.MAX_LATEST_BYTES else document
 
 
-def _publish_board_size(paths, config):
-    """Copy the board size from config into latest.json, if there is a scan the board can read.
+def _publish_view(paths, config):
+    """Copy the view settings from config into latest.json, if there is a scan the board can read.
 
-    Only the size is copied: the switches in latest.json say what its scan
+    Only those are copied: the switches in latest.json say what its scan
     checked, so they change with the next scan.
     """
     status, data = state.read_latest_bounded(paths.latest)
@@ -268,35 +281,37 @@ def _publish_board_size(paths, config):
         return
     if not _valid_document(document):
         return
-    resized = _fit_board_size(model.with_board_size(document, config))
-    if resized != document:
-        state.write_json(paths.latest, resized, limit=state.MAX_LATEST_BYTES)
+    viewed = _fit_view(model.with_view_settings(document, config))
+    if viewed != document:
+        state.write_json(paths.latest, viewed, limit=state.MAX_LATEST_BYTES)
 
 
 def _config_set(paths, assignments):
-    """Change config.json, and copy the board size into latest.json. Returns (config, error).
+    """Change config.json, and copy the view settings into latest.json. Returns (config, error).
 
-    A size takes only the short lock, so it is saved at once during a scan. A
-    switch also waits for the scan lock: once it returns, no scan is still
-    running with the old switches, so an opt-out has really stopped the check.
+    A size or a display setting takes only the short lock, so it is saved at
+    once during a scan. A switch also waits for the scan lock: once it
+    returns, no scan is still running with the old switches, so an opt-out has
+    really stopped the check.
     """
     changes, error = _parse_assignments(assignments)
     if error is not None:
         return None, error
-    size_only = all(key in model.BOARD_KEYS for key in changes)
-    scan_lock = contextlib.nullcontext() if size_only else state.locked(paths.state_dir)
+    view_only = all(key in model.VIEW_KEYS for key in changes)
+    scan_lock = contextlib.nullcontext() if view_only else state.locked(paths.state_dir)
     with scan_lock, state.locked(paths.state_dir, state.PUBLISH_LOCK):
         raw = state.read_config(paths.config)
-        if raw is None and size_only:
-            # Dragging the board must never reset the switches in a broken file.
-            return None, f"{paths.config} is not valid JSON, so the board size was not saved. Fix or remove the file."
-        # A size leaves every other key as it was written.
-        merged = {**(raw if size_only else model.normalize_config(raw)), **changes}
-        current = {key: value for key, value in merged.items() if key not in model.BOARD_KEYS}
-        current.update(model.board_size(merged))
+        if raw is None and view_only:
+            # Dragging the board or picking a look must never reset the switches in a broken file.
+            what = "board size" if all(key in model.BOARD_KEYS for key in changes) else "display setting"
+            return None, f"{paths.config} is not valid JSON, so the {what} was not saved. Fix or remove the file."
+        # A view setting leaves every other key as it was written.
+        merged = {**(raw if view_only else model.normalize_config(raw)), **changes}
+        current = {key: value for key, value in merged.items() if key not in model.VIEW_KEYS}
+        current.update(model.view_settings(merged))
         state.write_json(paths.config, current)
         current = model.normalize_config(current)
-        _publish_board_size(paths, current)
+        _publish_view(paths, current)
     return current, None
 
 
@@ -327,11 +342,12 @@ def build_parser():
     dismiss_cmd.add_argument("--expect", metavar="FINGERPRINT",
                              help="dismiss only if the finding still has this fingerprint, as the board showed it")
 
-    config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
+    config_cmd = commands.add_parser("config", help="show or change the category switches, the board size and the display settings")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                             help="switches (on or off): " + ", ".join(sorted(model.DEFAULT_CONFIG))
                             + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS)
-                            + "; board_expanded (on or off)")
+                            + "; board_expanded (on or off); "
+                            + "; ".join(f"{key} ({', '.join(choices)}, or default)" for key, choices in model.DISPLAY_CHOICES.items()))
 
     pin_cmd = commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
     pin_cmd.add_argument("--finding", metavar="ID",
@@ -401,7 +417,8 @@ def main(argv=None, env=None, now=None, deps=None):
                 return EXIT_UNKNOWN_FINDING
         else:
             current = model.normalize_config(state.read_config(paths.config))
-        _say(json.dumps(current, sort_keys=True))
+        # The display settings are printed even at their defaults, so the choices show.
+        _say(json.dumps({**current, **model.display_settings(current)}, sort_keys=True))
         return EXIT_OK
 
     if args.command == "agents-pin" and args.finding is not None:

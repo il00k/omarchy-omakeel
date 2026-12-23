@@ -42,7 +42,9 @@ function withBoard(document, use) {
     fs.writeFileSync(at("state", "omakeel", "latest.json"), JSON.stringify(document))
     // Only the scan itself fails, so nothing on this machine is scanned.
     fs.writeFileSync(at("bin", "python3"),
-      '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\n'
+      // With scan-slow, the scan takes 3s before it fails, so a choice can be made while it runs.
+      '#!/bin/sh\n[ "$2" = scan ] && [ -f "$HOME/scan-slow" ] && sleep 3\n'
+      + '[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\n'
       // A pin rescans the whole machine, so here it answers as a drift that moved since the board showed it.
       // It answers that only when the board named the card's token, so the test also proves the board passes it.
       + '[ "$2" = agents-pin ] && [ "$5" = --expect ] && [ "$6" = card-token ] && { echo "the test drift moved" >&2; exit 5; }\n'
@@ -50,6 +52,24 @@ function withBoard(document, use) {
       // A dismiss also rescans the whole machine, so here a fixture judges and applies it with the scanner's own code.
       + `[ "$2" = dismiss ] && exec /usr/bin/python3 ${JSON.stringify(path.join(__dirname, "fixtures", "live-board", "fake-dismiss.py"))} "$1" "$3" "$4" "$5"\n`
       + 'exec /usr/bin/python3 "$@"\n', { mode: 0o755 })
+    // Omarchy's own omarchy-bar is never run here. This one logs each argv, one
+    // [arg] per argument, answers get from bar-always, and saves set there,
+    // unless bar-fail exists, when it fails the way the real one does. With
+    // bar-slow-get, the next get reads the value first and answers 2s later,
+    // as a read overtaken by a change would; with bar-slow-set, each set
+    // takes 1s, so a second choice comes while the first is still written.
+    fs.writeFileSync(at("bin", "omarchy-bar"),
+      '#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done >> "$HOME/omarchy-bar.log"; echo >> "$HOME/omarchy-bar.log"\n'
+      + '[ "$1" = get ] && [ -f "$HOME/bar-slow-get" ] && { rm -f "$HOME/bar-slow-get"; v=$(cat "$HOME/bar-always" 2>/dev/null); sleep 2; echo "[slow-get-answered]" >> "$HOME/omarchy-bar.log"; [ -n "$v" ] && { echo "$v"; exit 0; }; exit 1; }\n'
+      + '[ "$1" = get ] && { [ -f "$HOME/bar-always" ] && exec cat "$HOME/bar-always"; exit 1; }\n'
+      + '[ "$1" = set ] && [ -f "$HOME/bar-slow-set" ] && sleep 1\n'
+      // With bar-slow-orphan, the next set hands its value to a child that lands it 1.5s later, and
+      // waits for it, as omarchy-bar waits for omarchy-shell: killing the parent leaves the child
+      // running. Later sets are quick, so only an older write can be slow.
+      + '[ "$1" = set ] && [ -f "$HOME/bar-slow-orphan" ] && { rm -f "$HOME/bar-slow-orphan"; ( sleep 1.5; printf "%s\\n" "$4" > "$HOME/bar-always"; echo "[landed][$4]" >> "$HOME/omarchy-bar.log" ) & wait; exit 0; }\n'
+      + '[ "$1" = set ] && [ -f "$HOME/bar-fail" ] && { echo "<b>Error:</b> widget not on the bar" >&2; exit 1; }\n'
+      + '[ "$1" = set ] && { printf "%s\\n" "$4" > "$HOME/bar-always"; echo "[landed][$4]" >> "$HOME/omarchy-bar.log"; echo "Set $3 on $2"; exit 0; }\n'
+      + 'exit 2\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
         encoding: "utf8",
@@ -72,6 +92,8 @@ function withBoard(document, use) {
         },
       })
       const output = String(run.stdout) + String(run.stderr)
+      // Set OMAKEEL_DEBUG to see everything the shell logged.
+      if (process.env.OMAKEEL_DEBUG) console.log(output)
       const line = output.match(/RESULT (\{.*\})/)
       assert.ok(line, "the board reported nothing:\n" + output.slice(-3000))
       return JSON.parse(line[1])
@@ -79,7 +101,19 @@ function withBoard(document, use) {
     const config = () => {
       try { return JSON.parse(fs.readFileSync(at("config", "omakeel", "config.json"), "utf8")) } catch { return null }
     }
-    use({ play, config })
+    const barLog = () => {
+      try { return fs.readFileSync(at("omarchy-bar.log"), "utf8").split("\n").filter((line) => line !== "") } catch { return [] }
+    }
+    const barFails = () => fs.writeFileSync(at("bar-fail"), "")
+    const barSlow = (what) => fs.writeFileSync(at("bar-slow-" + what), "")
+    const barSaved = () => { try { return fs.readFileSync(at("bar-always"), "utf8").trim() } catch { return null } }
+    const scanSlow = () => fs.writeFileSync(at("scan-slow"), "")
+    // The shell reads the current theme's colors.toml from the home it runs in.
+    const theme = (name) => {
+      fs.mkdirSync(at(".local", "state", "omarchy", "current", "theme"), { recursive: true })
+      fs.copyFileSync(path.join("/usr/share/omarchy/themes", name, "colors.toml"), at(".local", "state", "omarchy", "current", "theme", "colors.toml"))
+    }
+    use({ play, config, barLog, barFails, barSlow, barSaved, scanSlow, theme })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -269,7 +303,7 @@ test("on a short laptop board the Checks and MCP tabs show a scroll bar and scro
       const tab = p[view]
       assert.equal(tab.view, view)
       assert.equal(tab.rest.contentY, 0, `${view} opens at its top`)
-      assert.equal(tab.rest.shown, true, `${view} shows its scroll bar`)
+      assert.equal(tab.rest.shown, true, `${view} shows its scroll bar: ${JSON.stringify(tab)}`)
       assertGutter(tab.rest, view, false)
       assert.equal(tab.jY, Math.min(line, tab.rest.maxY), `j scrolls ${view} a line`)
       assert.equal(tab.pageY, Math.min(tab.jY + tab.rest.height, tab.rest.maxY), `Page Down scrolls ${view} a page, never past the end`)
@@ -354,8 +388,8 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
     assert.ok(p.tiles[4].width >= 80, `the tiles stay readable: ${JSON.stringify(p.tiles)}`)
     assert.ok(p.tilesRight <= p.tilesRow, `the tiles fit the header: ${p.tilesRight} in ${p.tilesRow}`)
     assert.equal(p.tab, true, "the Dismissed tab shows its count")
-    assert.deepEqual(p.ring, { fill: 0, border: 2 }, "a dismissed row's dot is a hollow ring")
-    assert.equal(p.dot.border, 0, "other rows keep a filled dot")
+    assert.deepEqual(p.ring, { text: "\u25CB", visible: true }, "a dismissed row shows the hollow \u25CB")
+    assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25D4"].includes(p.dot), `other rows show their level's filled shape: ${p.dot}`)
 
     assert.deepEqual([p.drift.pin, p.drift.pinHint, p.drift.dismiss, p.drift.acknowledge], [true, true, false, true], "a drift offers Pin, not Dismiss")
     assert.deepEqual([p.secret.dismiss, p.secret.secretNote, p.secret.acknowledge, p.secret.pin], [false, true, true, false], "a key in a file says why it cannot be dismissed")
@@ -374,5 +408,271 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
     assert.equal(p.afterPin.status, "It changed again since the board showed it. Look at the new change, then pin again.")
     assert.equal(p.scanFailed, false, "a refused pin is not shown as a failed scan")
     assert.equal(p.otherCard, "", "the result stays on its own card")
+  })
+})
+
+// ---- the Display settings, keyboard focus and the bar icon
+
+test("with the default look the board draws every status's shape in the theme's own colors, with thin borders", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog }) => {
+    const { look } = play("display-look")
+    assert.ok(look.rows.length > 0 && look.rows.every((g) => ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"].includes(g)), JSON.stringify(look.rows))
+    assert.ok(look.rows.includes("\u25B2"), "an urgent row shows \u25B2 in Theme default too")
+    assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"], "each count tile leads with its level's shape")
+    assert.equal(look.posture.length, 3, "each posture item shows its shape")
+    // The theme's own urgent where it clears 3:1 for a shape, else the text color.
+    const M = require("./load-model").loadModel()
+    const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 })
+    const readable = M.shapeReadable(rgb(look.theme.urgent), rgb(look.background), rgb(look.foreground))
+    assert.equal(look.urgentGlyphColor, readable ? look.theme.urgent : look.foreground, `the urgent shape: ${JSON.stringify(look.theme)} on ${look.background}`)
+    assert.deepEqual(look.tints.slice(0, 3), [look.theme.urgent, look.theme.warning, look.theme.quiet], "the tiles keep the theme's colors")
+    assert.equal(look.foreground, look.themeForeground)
+    for (const width of look.tileBorders.concat(look.cardBorders)) assert.equal(width, 1)
+    assert.deepEqual(barLog(), ["[get][io.github.il00k.omakeel][alwaysShow]"], "the board reads the bar icon setting, and only through omarchy-bar")
+  })
+})
+
+// The tile shapes the board drew on an installed theme, by status, with what the theme gives them.
+function themedShapes(name) {
+  let out = null
+  withBoard(lastScan(), ({ play, theme }) => {
+    theme(name)
+    const { look } = play("display-look")
+    out = { look, byStatus: Object.fromEntries(look.tileShapes.map((s) => [s.status, s.color])) }
+  })
+  return out
+}
+
+const hasThemes = ["rose-pine", "catppuccin"].every((name) => fs.existsSync(`/usr/share/omarchy/themes/${name}/colors.toml`))
+
+test("on a real theme, Theme default draws faint status shapes in the text color and keeps the readable ones in the theme's", { skip: skip || (!hasThemes && "the stock themes are not installed") }, () => {
+  const M = require("./load-model").loadModel()
+  const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 })
+  // Rosé Pine Dawn's warning #ea9d34 and muted #cecacd are faint on #faf4ed.
+  // Catppuccin Mocha's urgent #f38ba8 is readable on #1e1e2e.
+  const dawn = themedShapes("rose-pine")
+  const mocha = themedShapes("catppuccin")
+  assert.equal(dawn.look.background, "#faf4ed", "the board ran on Rosé Pine Dawn")
+  assert.equal(mocha.look.background, "#1e1e2e", "the board ran on Catppuccin Mocha")
+  for (const { look, byStatus } of [dawn, mocha]) {
+    const token = { urgent: look.theme.urgent, warning: look.theme.warning, quiet: look.theme.quiet, snoozed: look.theme.quiet, dismissed: look.theme.quiet }
+    assert.deepEqual(Object.keys(byStatus).sort(), ["dismissed", "quiet", "snoozed", "urgent", "warning"])
+    for (const [status, color] of Object.entries(byStatus)) {
+      const readable = M.shapeReadable(rgb(token[status]), rgb(look.background), rgb(look.foreground))
+      assert.equal(color, readable ? token[status] : look.foreground, `${look.background} ${status}: drawn ${color}, theme ${token[status]}`)
+    }
+  }
+  // Both ways happen on screen: the fallback, and the theme's own color.
+  assert.equal(dawn.byStatus.warning, dawn.look.foreground, "Dawn's faint amber gives way to the text color")
+  assert.equal(dawn.byStatus.quiet, dawn.look.foreground, "Dawn's faint gray gives way to the text color")
+  assert.equal(mocha.byStatus.urgent, mocha.look.theme.urgent, "Mocha's readable red keeps the theme's color")
+})
+
+test("Colorblind-safe, Large text and Strong borders draw shapes on rows, tiles and posture, larger text and 2px borders", { skip }, () => {
+  const M = require("./load-model").loadModel()
+  const plain = withLook(null)
+  const document = lastScan()
+  document.config = { ...document.config, palette: "colorblind", text_size: "large", borders: "strong" }
+  const look = withLook(document)
+  assert.ok(look.rows.length > 0)
+  for (const glyph of look.rows) assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"].includes(glyph), glyph)
+  assert.ok(look.rows.includes("\u25B2"), "an urgent row shows ▲")
+  assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25D4", "\u25CB"], "each count tile leads with its level's shape")
+  assert.equal(look.posture.length, 3, "each posture item shows its shape")
+  assert.equal(look.titlePx, Math.round(plain.titlePx * 1.25))
+  assert.equal(look.captionPx, Math.round(plain.captionPx * 1.25))
+  for (const width of look.tileBorders.concat(look.cardBorders)) assert.ok(width >= 2, `a strong border is 2px: ${width}`)
+  const row = M.statusPalette("colorblind", look.light)
+  assert.deepEqual(look.tints.slice(0, 3).map((c) => c.toLowerCase()), [row.urgent, row.warning, row.quiet])
+})
+
+function withLook(document) {
+  let look = null
+  withBoard(document || lastScan(), ({ play }) => { look = play("display-look").look })
+  return look
+}
+
+test("Checks > Display > High contrast saves palette contrast through the real scanner, with no rescan", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const p = play("display-click")
+    assert.equal(p.found, true)
+    assert.deepEqual([p.before, p.after], ["theme", "contrast"])
+    assert.deepEqual([p.selected, p.themeSelected], [true, false], "the chosen button is selected")
+    assert.deepEqual(p.labels, ["\u2713 High contrast", "Theme default"], "the chosen button also says so in text, with a check mark")
+    assert.equal(p.foreground, p.light ? "#000000" : "#ffffff", "High contrast draws text in pure black or white")
+    assert.equal(p.scanFailed, false, "no scan ran: the fake scanner fails every scan")
+    assert.deepEqual(config(), { palette: "contrast" })
+  })
+})
+
+test("Tab reaches a button and draws a 2px ring outside it, Enter presses it, a click hides the ring, and Tab never reaches under the Quick Start", { skip }, () => {
+  withBoard(lastScan(), ({ play }) => {
+    const p = play("focus")
+    assert.equal(p.ringsBefore, 0, "no ring before Tab")
+    assert.equal(p.first.button, true, `Tab reaches a button: ${JSON.stringify(p.first)}`)
+    assert.equal(p.first.ring, true, "its ring shows")
+    assert.ok(p.first.ringWidth >= 2, `the ring is at least 2px: ${p.first.ringWidth}`)
+    assert.equal(p.first.outside, true, "the ring sits outside the button")
+    assert.equal(p.first.ringColor, p.first.foreground, "the ring is in the text color")
+    assert.equal(p.ringsAfterTab, 1, "one ring, on the focused button")
+    assert.deepEqual([p.second.text, p.second.ring], ["Expand", true], "Tab moves on to the next button")
+    assert.deepEqual([p.expandedByEnter, p.restoredByEnter], [true, true], "Enter and Space press the focused button")
+    assert.deepEqual([p.hotAtEnter, p.hotAtSpace], [true, true], "the pointer rested on the button at each key press")
+    assert.deepEqual(p.afterHoveredEnter, { keyboard: true, ring: true }, "Enter with the pointer over the button keeps the ring")
+    assert.deepEqual(p.afterHoveredSpace, { keyboard: true, ring: true }, "so does Space")
+    assert.equal(p.view, "checks", "a click still works")
+    assert.deepEqual([p.ringsAfterClick, p.afterClick], [0, false], "a click with the pointer hides the ring")
+    assert.equal(p.quickStart, true)
+    assert.equal(p.under.length, 8)
+    for (const f of p.under) {
+      assert.equal(f.covered, false, `Tab under the Quick Start reaches nothing it covers: ${JSON.stringify(f)}`)
+      assert.equal(f.clear, true, `Tab stays in the Quick Start and the header: ${JSON.stringify(f)}`)
+    }
+    assert.ok(p.under.some((f) => f.text === "Open full Help"), "Tab reaches the Quick Start's own buttons")
+    assert.deepEqual(p.boardAfter, p.board, "the board under the Quick Start is unchanged")
+  })
+})
+
+test("Bar icon > Always show runs omarchy-bar set with the exact argv, and Hide when clear turns it off", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog }) => {
+    const p = play("bar-icon")
+    assert.equal(p.before, false, "an unset alwaysShow reads as off")
+    assert.deepEqual(p.always, { on: true, alwaysSelected: true, hideSelected: false })
+    assert.deepEqual(p.hide, { on: false, alwaysSelected: false, hideSelected: true })
+    assert.equal(p.failed, false)
+    const sets = barLog().filter((line) => line.startsWith("[set]"))
+    assert.deepEqual(sets, [
+      "[set][io.github.il00k.omakeel][alwaysShow][true][--json]",
+      "[set][io.github.il00k.omakeel][alwaysShow][false][--json]",
+    ])
+    assert.ok(barLog().filter((line) => line === "[get][io.github.il00k.omakeel][alwaysShow]").length >= 3, "it reads the setting back after each set")
+  })
+})
+
+test("the smallest board grows with Large text, so both text sizes leave room for at least one whole finding row", { skip }, () => {
+  for (const [text_size, size] of [["normal", [640, 420]], ["large", [800, 525]]]) {
+    const document = lastScan()
+    document.config = { ...document.config, board_width: 1, board_height: 1, text_size }
+    withBoard(document, ({ play }) => {
+      const p = play("list-room")
+      assert.deepEqual([p.card.width, p.card.height], size, `the smallest board for ${text_size} text`)
+      assert.equal(p.textScale, text_size === "large" ? 1.25 : 1)
+      assert.ok(p.listHeight >= p.rowHeight, `${text_size}: the list shows ${p.listHeight}px for a ${p.rowHeight}px row`)
+    })
+  }
+})
+
+test("Tab through Checks scrolls each control into view, and Enter on a Display choice keeps the keys on it", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const p = play("checks-keys")
+    assert.equal(p.reached, true, `Tab reaches Display > High contrast: ${JSON.stringify(p.stops.slice(-3))}`)
+    const inPanes = p.stops.filter((s) => s.inPane !== null)
+    assert.ok(inPanes.length > 5, "several of the stops are in the Checks pane")
+    for (const stop of inPanes) assert.equal(stop.inPane, true, `the focused control and its ring show in the pane: ${JSON.stringify(stop)}`)
+    assert.ok(p.paneYBefore > 0, "the pane scrolled down to reach the Display card")
+    assert.deepEqual(p.afterEnter, { text: "\u2713 High contrast", inPane: true, keyboard: true, ring: true },
+      "after Enter the keys and the ring stay on the chosen button")
+    assert.deepEqual(config(), { palette: "contrast" })
+    assert.match(p.afterTab.text, /Normal$/, `the next Tab goes on to the Text size row: ${p.afterTab.text}`)
+    assert.equal(p.closedByEscape, true, "Escape still closes the board")
+  })
+})
+
+test("the pointer on a board button shows its hover fill and its tooltip, and both go when it leaves", { skip }, () => {
+  withBoard(lastScan(), ({ play }) => {
+    const p = play("hover")
+    for (const name of ["?", "Expand", "Open full Help"]) {
+      const b = p[name]
+      assert.ok(b, `${name} was hovered: ${JSON.stringify(p)}`)
+      assert.notEqual(b.tooltipText, "", `${name} has a tooltip`)
+      assert.equal(b.hot, true, `${name} sees the pointer`)
+      assert.notEqual(b.hoverColor, b.restColor, `${name} shows its hover fill`)
+      assert.equal(b.tooltip, true, `${name} shows its tooltip`)
+      assert.equal(b.keyboard, false, "hovering never puts the board in keyboard mode")
+      assert.deepEqual(b.left, { hot: false, color: b.restColor, tooltip: false }, `${name} drops the hover and the tooltip once the pointer leaves`)
+    }
+  })
+})
+
+test("a read of the bar icon that a change overtook does not undo the change", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    // The board's first read answers "off" two seconds late, after Always show was pressed and saved.
+    barSlow("get")
+    const p = play("bar-icon-stale")
+    const log = barLog()
+    const set = log.indexOf("[set][io.github.il00k.omakeel][alwaysShow][true][--json]")
+    assert.ok(set >= 0 && set < log.indexOf("[slow-get-answered]"), `Always show was saved while the first read still ran: ${JSON.stringify(log)}`)
+    assert.equal(barSaved(), "true")
+    assert.deepEqual(p.settled, { on: true, alwaysSelected: true, hideSelected: false, failed: false },
+      "the switch still says Always show once the old read has answered")
+    assert.ok(barLog().filter((line) => line.startsWith("[get]")).length >= 2, "it reads the setting again after the old read")
+  })
+})
+
+test("a second Bar icon choice made while the first is still saved is saved after it, not dropped", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    barSlow("set")
+    const p = play("bar-icon-queue")
+    assert.deepEqual(p.during, { on: false, alwaysSelected: false, hideSelected: true }, "the second choice shows at once")
+    assert.deepEqual(barLog().filter((line) => line.startsWith("[set]")), [
+      "[set][io.github.il00k.omakeel][alwaysShow][true][--json]",
+      "[set][io.github.il00k.omakeel][alwaysShow][false][--json]",
+    ], "both choices are written, in order")
+    assert.equal(barSaved(), "false")
+    assert.deepEqual(p.settled, { on: false, alwaysSelected: false, hideSelected: true, failed: false })
+  })
+})
+
+// Polls until ready() holds: a run handed off at close outlives the board.
+function eventually(ready, tries = 80) {
+  for (let i = 0; i < tries && !ready(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+  return ready()
+}
+
+test("closing the board while a Bar icon choice is still written saves the latest choice", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    barSlow("set")
+    const p = play("close-bar")
+    assert.deepEqual(p.atClose, { writing: false, queued: null, shown: false }, "the board closed while Hide when clear was written")
+    assert.equal(p.closed, true)
+    assert.ok(eventually(() => barSaved() === "false"), `the latest choice, Hide when clear, is saved: ${barSaved()} ${JSON.stringify(barLog())}`)
+    assert.equal(barLog().filter((line) => line.startsWith("[set]")).pop(), "[set][io.github.il00k.omakeel][alwaysShow][false][--json]")
+  })
+})
+
+test("closing the board while an older Bar icon write is still landing never lets it land after the latest choice", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    barSlow("orphan")
+    const p = play("close-bar-old")
+    assert.deepEqual(p.atClose, { writing: true, queued: false, shown: false }, "the board closed while Always show was still written and Hide when clear waited")
+    assert.equal(p.closed, true)
+    // Both values land; the latest, Hide when clear, must land last.
+    assert.ok(eventually(() => barLog().filter((line) => line.startsWith("[landed]")).length >= 2, 60), `both writes landed: ${JSON.stringify(barLog())}`)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000)
+    const landed = barLog().filter((line) => line.startsWith("[landed]"))
+    assert.equal(landed[landed.length - 1], "[landed][false]", `the latest choice lands last: ${JSON.stringify(barLog())}`)
+    assert.equal(barSaved(), "false")
+  })
+})
+
+test("closing the board during a scan still saves a Display choice made in it", { skip }, () => {
+  withBoard(lastScan(), ({ play, config, scanSlow }) => {
+    scanSlow()
+    const p = play("close-display")
+    assert.equal(p.scanning, true, "a scan was running when High contrast was chosen")
+    assert.equal(p.closed, true, "Escape closed the board")
+    assert.ok(eventually(() => (config() || {}).palette === "contrast"), `High contrast is saved: ${JSON.stringify(config())}`)
+  })
+})
+
+test("a failed omarchy-bar set shows a short plain note and leaves the setting off", { skip }, () => {
+  withBoard(lastScan(), ({ play, barFails }) => {
+    barFails()
+    const p = play("bar-icon-fail")
+    assert.equal(p.failed, true)
+    assert.equal(p.always.on, false)
+    assert.ok(p.note, "the note shows")
+    assert.equal(p.note.plain, true, "as plain text")
+    assert.doesNotMatch(p.note.text, /<|Error:/, "never the raw error output")
   })
 })

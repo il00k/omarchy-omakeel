@@ -28,6 +28,7 @@ Item {
   readonly property string pluginId: (root.manifest && root.manifest.id)
     ? String(root.manifest.id) : "io.github.il00k.omakeel"
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omakeel"
+  readonly property string barLock: Model.barIconLock(Quickshell.env("XDG_RUNTIME_DIR"), root.stateDir)
   readonly property string scannerPath: String(Qt.resolvedUrl("bin/omakeel-scan")).replace(/^file:\/\//, "")
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
@@ -92,6 +93,7 @@ Item {
     ? strings.t("board.detail.line").arg(selected.params.line) : ""
   readonly property var mcp: Model.mcpView(doc)
   readonly property var switches: Model.switchRows(root.config, strings.t)
+  readonly property var displayRows: Model.displayRows(root.look, root.barAlwaysShow, strings.t)
   readonly property var prereqs: Model.prereqRows(doc, strings.t)
   readonly property string sendStatus: {
     if (root.sendState === "reading") return strings.t("send.reading")
@@ -104,12 +106,42 @@ Item {
     return ""
   }
 
+  // The look picked under Checks > Display, parsed once from the document.
+  // The default is the theme's own colors with normal text and borders; every
+  // status shows its shape in every palette.
+  readonly property var look: Model.displaySettings(root.config)
+  readonly property real textScale: root.look.textScale
+  // Light or dark, from the popup background, picks each palette's colors.
+  readonly property bool lightSurface: Model.isLight(Commons.Color.popups.background.r,
+    Commons.Color.popups.background.g, Commons.Color.popups.background.b)
+  // null for Theme default, which keeps the theme's own tokens below.
+  readonly property var statusColors: Model.statusPalette(root.look.palette, root.lightSurface)
+  readonly property var themeStatus: ({ urgent: Commons.Color.urgent, warning: Commons.Color.warning, ok: Commons.Color.accent, quiet: Commons.Color.muted })
+  readonly property bool contrastText: root.statusColors !== null && root.statusColors.text !== ""
+  readonly property var borderLook: Model.borderStyle(root.look.strongBorders, root.look.palette)
+  readonly property int edgeWidth: Math.max(root.borderLook.width, Style.space(root.borderLook.width))
+  // Tab puts the board in keyboard mode: buttons, links and chips then take
+  // the focus and draw a ring. A click with the pointer leaves it, so the board
+  // looks as it always did until someone presses Tab.
+  property bool keyboardFocus: false
+  // The bar icon's alwaysShow, as the Model.barIconReduce state machine: what
+  // the switch shows, the write running and the one queued behind it, and
+  // whether the last write failed. barReadGen is the gen the running read
+  // started at, so a read that a later choice or write overtook is dropped.
+  property var barIcon: Model.BAR_ICON_IDLE
+  property int barReadGen: 0
+  readonly property bool barAlwaysShow: root.barIcon.shown
+  readonly property bool barIconFailed: root.barIcon.failed
+
   property color background: Commons.Color.popups.background
-  property color foreground: Commons.Color.popups.text
+  property color foreground: root.contrastText ? root.statusColors.text : Commons.Color.popups.text
   property color border: Commons.Color.popups.border
   property color scrim: Commons.Color.menu.scrim
-  // Secondary text: the foreground at SECONDARY_ALPHA, readable on every theme.
-  readonly property color secondaryText: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, Model.SECONDARY_ALPHA)
+  // Buttons draw their label in the theme's foreground, or the High contrast text.
+  readonly property color buttonText: root.contrastText ? root.foreground : Commons.Color.foreground
+  // Secondary text: the foreground at SECONDARY_ALPHA, readable on every
+  // theme, or at full strength with High contrast.
+  readonly property color secondaryText: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, Model.secondaryAlpha(root.look.palette))
   readonly property int cornerRadius: Style.cornerRadius
   // Board size. The board draws its own fullscreen overlay, so it sizes its
   // own card: the default compact card, an expanded card that fills the
@@ -121,8 +153,11 @@ Item {
   readonly property int sizeMargin: Math.max(Style.space(24), Style.gapsOut * 2)
   readonly property int maxCardWidth: Math.max(1, overlay.width - Style.gapsOut * 2)
   readonly property int maxCardHeight: Math.max(1, overlay.height - Style.gapsOut * 2)
-  readonly property int minCardWidth: Math.min(Style.space(640), maxCardWidth)
-  readonly property int minCardHeight: Math.min(Style.space(420), maxCardHeight)
+  // The smallest board grows with the text size, so Large text still leaves
+  // the findings list room for a whole row: the filter tabs and the header
+  // grow with the text, and at the normal minimum they would take it all.
+  readonly property int minCardWidth: Math.min(Math.round(Style.space(640) * root.textScale), maxCardWidth)
+  readonly property int minCardHeight: Math.min(Math.round(Style.space(420) * root.textScale), maxCardHeight)
   readonly property int compactWidth: Math.min(Style.space(980), maxCardWidth)
   readonly property int compactHeight: Math.min(Style.space(680), maxCardHeight)
   readonly property bool expanded: boardSize.expanded
@@ -162,7 +197,8 @@ Item {
   // the list.
   readonly property bool shortCard: cardHeight < Style.space(640)
 
-  readonly property int findingRowHeight: Style.space(54)
+  // A row holds a title and a subtitle, so it grows with the text.
+  readonly property int findingRowHeight: Math.round(Style.space(54) * root.textScale)
 
   // The reader's exit normally shows the card. This is for a reader that never
   // exits, so it waits longer than a read takes on a busy machine.
@@ -207,7 +243,7 @@ Item {
   }
 
   // For an unload that did not go through close().
-  Component.onDestruction: root.handOffSize()
+  Component.onDestruction: { root.handOffSize(); root.handOffSaves() }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -221,13 +257,16 @@ Item {
     searchField.text = ""
     root.selectedIndex = 0
     root.selectedId = ""
+    root.keyboardFocus = false
     root.readLatest()
+    root.readBarIcon()
     root.rebuildRows()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
   function close() {
     root.handOffSize()
+    root.handOffSaves()
     root.opened = false
     root.sendEvent({ type: "reset" })
     if (root.hiding) return
@@ -297,6 +336,38 @@ Item {
   }
 
   readonly property var scrollPanes: ({ quickstart: quickStartFlick, detail: detailFlick, other: otherFlick })
+
+  // The item with the keys. Tab can move it below a pane's fold, so in
+  // keyboard mode the pane scrolls it, ring and all, into view. If the item
+  // with the keys goes away, as a button the list rebuilds or disables, the
+  // keys would fall to the window and Escape would no longer close the board,
+  // so they go back to the board.
+  readonly property Item focusedItem: card.Window.activeFocusItem
+  onFocusedItemChanged: {
+    if (!root.opened) return
+    var item = root.focusedItem
+    if (item === null || item === card.Window.contentItem) Qt.callLater(root.reclaimKeys)
+    else if (root.keyboardFocus) root.revealInPane(item)
+  }
+
+  function reclaimKeys() {
+    var item = root.focusedItem
+    if (root.opened && (item === null || item === card.Window.contentItem)) keyCatcher.forceActiveFocus()
+  }
+
+  // Scrolls the nearest pane around item so all of it shows, with room for
+  // the focus ring outside it.
+  function revealInPane(item) {
+    var pane = item.parent
+    while (pane && (pane.contentY === undefined || pane.contentItem === undefined)) pane = pane.parent
+    if (!pane) return
+    var room = Style.space(8)
+    var top = item.mapToItem(pane.contentItem, 0, 0).y - room
+    var bottom = top + item.height + room * 2
+    var maxY = Math.max(0, pane.contentHeight - pane.height)
+    if (top < pane.contentY) pane.contentY = Math.max(0, top)
+    else if (bottom > pane.contentY + pane.height) pane.contentY = Math.min(maxY, bottom - pane.height)
+  }
 
   function selectDelta(delta) {
     if (root.rows.length === 0) return
@@ -433,6 +504,104 @@ Item {
   function setSwitch(key, on) {
     runScanner(["config", "--set", key + "=" + (on ? "on" : "off")])
     runScanner(["scan"])
+  }
+
+  // A Display choice. The look is the scanner's config and saves without a
+  // rescan; the bar icon is the bar's own setting.
+  function chooseDisplay(key, value) {
+    if (key === "bar_icon") root.setBarIcon(value === "always")
+    else root.displaySaveEvent({ type: "choose", key: key, value: value })
+  }
+
+  // Display saves, as the Model.displaySaveReduce state machine, in a process
+  // of their own: like the board size they only write the config and copy it
+  // into latest.json, so they never wait behind a scan or start one.
+  property var displaySave: Model.DISPLAY_SAVE_IDLE
+
+  function displaySaveEvent(event) {
+    root.displaySave = Model.displaySaveReduce(root.displaySave, event)
+    if (displaySaver.running) return
+    root.displaySave = Model.displaySaveReduce(root.displaySave, { type: "start" })
+    if (root.displaySave.saving === null) return
+    displaySaver.command = ["python3", root.scannerPath].concat(Model.displaySaveArgs(root.displaySave.saving))
+    displaySaver.running = true
+  }
+
+  Process {
+    id: displaySaver
+    stderr: StdioCollector { id: displaySaverError; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.displaySave.saving !== null) console.warn("omakeel: the display choice was not saved:", Model.errorLine(displaySaverError.text))
+      root.displaySaveEvent({ type: "saved" })
+    }
+  }
+
+  // Closing the board unloads it, which kills a run still saving. What is not
+  // saved, a Display choice or the latest Bar icon choice, goes to a detached
+  // run instead. A running Display save is stopped first: it is one process,
+  // so a killed one writes nothing. A Bar icon write may live on in a child
+  // process, so the hand-off waits for the write lock instead.
+  function handOffSaves() {
+    var look = Model.displayUnsaved(root.displaySave)
+    if (look) {
+      if (displaySaver.running) displaySaver.signal(9)
+      Quickshell.execDetached(["python3", root.scannerPath].concat(Model.displaySaveArgs(look)))
+      root.displaySave = Model.displaySaveReduce(root.displaySave, { type: "handoff" })
+    }
+    if (root.barIcon.writing !== null || root.barIcon.queued !== null) {
+      // The running write is left to finish, or to the unload; the hand-off
+      // waits for its lock, so the latest choice always lands last.
+      Quickshell.execDetached(Model.barIconArgs(root.pluginId, root.barIcon.shown, root.barLock))
+      root.barIcon = Model.BAR_ICON_IDLE
+    }
+  }
+
+  // The bar icon's alwaysShow lives in the shell's settings, so the board reads
+  // and writes it only through Omarchy's own CLI, which goes through the
+  // shell's IPC and its config writer. Both are argv runs, never a shell line.
+  Process {
+    id: barReader
+    command: Model.barIconReadArgs(root.pluginId)
+    stdout: StdioCollector { id: barReaderText; waitForEnd: true }
+    // The exit comes after stdout has ended, so the text is complete.
+    // A read that a choice or a write overtook is dropped and read again.
+    onExited: function(exitCode) {
+      var started = root.barReadGen
+      root.barIconEvent({ type: "read", gen: started, on: Model.barSettingOn(exitCode, barReaderText.text) })
+      if (started !== root.barIcon.gen && root.barIcon.writing === null) root.readBarIcon()
+    }
+  }
+
+  Process {
+    id: barSetter
+    // A failure, such as an icon that is not on the bar, gets a short note of
+    // its own. The next queued choice is written, else the result is read back.
+    onExited: function(exitCode) {
+      // A write that close() stopped and handed off has nothing left to settle.
+      if (root.barIcon.writing === null) return
+      root.barIconEvent({ type: "written", ok: exitCode === 0 })
+      if (root.barIcon.writing === null) root.readBarIcon()
+    }
+  }
+
+  function barIconEvent(event) {
+    root.barIcon = Model.barIconReduce(root.barIcon, event)
+    if (root.barIcon.writing !== null && !barSetter.running) {
+      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing, root.barLock)
+      barSetter.running = true
+    }
+  }
+
+  // A read already running started before now, so it will be dropped and
+  // this one runs once it ends.
+  function readBarIcon() {
+    if (barReader.running) return
+    root.barReadGen = root.barIcon.gen
+    barReader.running = true
+  }
+
+  function setBarIcon(on) {
+    root.barIconEvent({ type: "choose", on: on })
   }
 
   Timer {
@@ -576,17 +745,56 @@ Item {
     return Qt.rgba(color.r, color.g, color.b, alpha)
   }
 
+  // The status colors as Qt colors: the palette's, or the theme's tokens.
+  QtObject {
+    id: statusPaint
+    readonly property color urgent: root.statusColors ? root.statusColors.urgent : root.themeStatus.urgent
+    readonly property color warning: root.statusColors ? root.statusColors.warning : root.themeStatus.warning
+    readonly property color ok: root.statusColors ? root.statusColors.ok : root.themeStatus.ok
+    readonly property color quiet: root.statusColors ? root.statusColors.quiet : root.themeStatus.quiet
+  }
+
+  // A state's color. Dismissed, unknown and the rest draw as quiet.
+  function statusColor(state) {
+    if (state === "urgent") return statusPaint.urgent
+    if (state === "warning") return statusPaint.warning
+    if (state === "ok") return statusPaint.ok
+    return statusPaint.quiet
+  }
+
   function levelColor(level) {
-    if (level === "urgent") return Commons.Color.urgent
-    if (level === "warning") return Commons.Color.warning
-    return Commons.Color.muted
+    return root.statusColor(level === "urgent" || level === "warning" ? level : "quiet")
+  }
+
+  // A state's shape color: the palette's, measured to clear 3:1, or the
+  // theme's where it clears 3:1 here, else the text color.
+  function shapeColor(state) {
+    var color = root.statusColor(state)
+    return root.statusColors !== null || Model.shapeReadable(color, root.background, root.foreground) ? color : root.foreground
   }
 
   function toneColor(tone) {
-    if (tone === "urgent") return Commons.Color.urgent
-    if (tone === "warning") return Commons.Color.warning
-    if (tone === "ok") return Commons.Color.accent
-    return Commons.Color.muted
+    return root.statusColor(Model.toneStatus(tone))
+  }
+
+  // A pixel size at the picked text size.
+  function px(size) {
+    return Math.round(size * root.textScale)
+  }
+
+  // A border color. Normal keeps each item's own alpha; Strong is opaque, in
+  // the status color where the palette measured it, else in the text color.
+  function edge(tint, alpha) {
+    if (!root.look.strongBorders) return root.tinted(tint, alpha)
+    return root.borderLook.tint ? root.tinted(tint, 1) : root.foreground
+  }
+
+  // A click with the pointer ends keyboard mode and gives the keys back to
+  // the board, so no ring or focus fill stays behind.
+  function pointerUsed() {
+    if (!root.keyboardFocus) return
+    root.keyboardFocus = false
+    keyCatcher.forceActiveFocus()
   }
 
   function scannedText(stamp) {
@@ -599,14 +807,85 @@ Item {
     textFormat: Text.PlainText
     color: root.foreground
     font.family: Style.font.family
-    font.pixelSize: Style.font.body
+    font.pixelSize: root.px(Style.font.body)
     wrapMode: Text.Wrap
   }
 
   // Secondary text: 11px, at SECONDARY_ALPHA contrast.
   component Caption: Label {
     color: root.secondaryText
-    font.pixelSize: Style.font.bodySmall
+    font.pixelSize: root.px(Style.font.bodySmall)
+  }
+
+  // A state's shape, in its status color, in every palette. The words beside
+  // it stay in the text color.
+  component StatusGlyph: Text {
+    property string status: ""
+    visible: text !== ""
+    textFormat: Text.PlainText
+    text: Model.statusGlyph(status)
+    color: root.shapeColor(status)
+    font.family: Style.font.family
+    font.pixelSize: root.px(Style.font.body)
+    font.bold: true
+  }
+
+  // The keyboard focus ring: a 2px outline just outside its item, in the text
+  // color, shown only while Tab has put the focus there.
+  component FocusRing: Rectangle {
+    required property Item target
+    anchors.fill: parent
+    anchors.margins: -Style.space(3)
+    radius: root.cornerRadius + Style.space(3)
+    color: "transparent"
+    border.color: root.foreground
+    border.width: Math.max(2, Style.space(2))
+    visible: root.keyboardFocus && target.activeFocus
+    z: 10
+  }
+
+  // Every board button. In keyboard mode Tab reaches it, Enter or Space
+  // presses it, and it draws the ring; until then it is the plain Omarchy
+  // button, which a click never focuses. Only a tap with the pointer ends
+  // keyboard mode: the button's hover says where the pointer rests, not what
+  // pressed it, so Enter with the pointer over the button keeps the ring. The
+  // press is seen above the button's own mouse area and passed on to it
+  // unaccepted, so the button's click is untouched. It takes no hover and sets
+  // no cursor, so the button's hover fill, tooltip and cursor stay its own.
+  component KeyButton: Button {
+    id: keyButton
+    focusable: root.keyboardFocus
+    fontSize: root.px(Style.font.body)
+    foreground: root.buttonText
+
+    MouseArea {
+      anchors.fill: parent
+      z: 20
+      acceptedButtons: Qt.AllButtons
+      onPressed: function(mouse) {
+        root.pointerUsed()
+        mouse.accepted = false
+      }
+    }
+    FocusRing { target: keyButton }
+  }
+
+  // An underlined link: click it, or Tab to it and press Enter or Space.
+  component LinkLabel: Label {
+    id: link
+    signal activated()
+    font.underline: true
+    activeFocusOnTab: root.keyboardFocus
+    Keys.onReturnPressed: link.activated()
+    Keys.onEnterPressed: link.activated()
+    Keys.onSpacePressed: link.activated()
+
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: { root.pointerUsed(); link.activated() }
+    }
+    FocusRing { target: link }
   }
 
   // The scroll bar on every pane that scrolls. It is always on while there is
@@ -647,15 +926,17 @@ Item {
     }
   }
 
-  // A count tile for the header: a bold number over its label, tinted by level.
+  // A count tile for the header: a bold number over its label, tinted by level,
+  // and led by the level's shape.
   component CountTile: BorderSurface {
     id: tile
     property string label: ""
     property int tally: 0
-    property color tint: Commons.Color.muted
+    property string status: "quiet"
+    readonly property color tint: root.statusColor(tile.status)
 
     color: root.tinted(tile.tint, 0.12)
-    borderSpec: Border.flat(root.tinted(tile.tint, 0.45), Math.max(1, Style.space(1)))
+    borderSpec: Border.flat(root.edge(tile.tint, 0.45), root.edgeWidth)
     radius: root.cornerRadius
     padding: Style.space(8)
     height: tileColumn.implicitHeight + tile.contentTopInset + tile.contentBottomInset
@@ -667,11 +948,22 @@ Item {
       width: tile.width - tile.contentLeftInset - tile.contentRightInset
       spacing: Style.space(2)
 
-      Label {
+      Row {
         width: parent.width
-        text: Commons.I18n.formatNumber(tile.tally)
-        font.pixelSize: Style.font.heading
-        font.bold: true
+        spacing: Style.space(6)
+
+        StatusGlyph {
+          id: tileGlyph
+          status: tile.status
+          anchors.verticalCenter: parent.verticalCenter
+          font.pixelSize: root.px(Style.font.heading)
+        }
+        Label {
+          width: parent.width - (tileGlyph.visible ? tileGlyph.width + parent.spacing : 0)
+          text: Commons.I18n.formatNumber(tile.tally)
+          font.pixelSize: root.px(Style.font.heading)
+          font.bold: true
+        }
       }
       Caption {
         width: parent.width
@@ -690,7 +982,7 @@ Item {
     width: parent ? parent.width : 0
     radius: root.cornerRadius
     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
-    borderSpec: Border.flat(Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.14), Math.max(1, Style.space(1)))
+    borderSpec: Border.flat(root.edge(root.foreground, 0.14), root.edgeWidth)
     padding: Style.space(10)
     height: cardColumn.implicitHeight + card.contentTopInset + card.contentBottomInset
 
@@ -712,24 +1004,36 @@ Item {
   }
 
   // A small tag: foreground text on a tint of its color, never colored text.
+  // A badge for a state leads with its shape.
   component Badge: Rectangle {
     id: badge
     property string text: ""
-    property color tint: Commons.Color.muted
+    property color tint: statusPaint.quiet
+    property string status: ""
 
-    width: badgeText.implicitWidth + Style.space(12)
-    height: badgeText.implicitHeight + Style.space(6)
+    width: badgeRow.implicitWidth + Style.space(12)
+    height: badgeRow.implicitHeight + Style.space(6)
     radius: root.cornerRadius
     color: root.tinted(badge.tint, 0.18)
-    border.color: root.tinted(badge.tint, 0.6)
-    border.width: Math.max(1, Style.space(1))
+    border.color: root.edge(badge.tint, 0.6)
+    border.width: root.edgeWidth
 
-    Label {
-      id: badgeText
+    Row {
+      id: badgeRow
       anchors.centerIn: parent
-      text: badge.text
-      font.pixelSize: Style.font.bodySmall
-      font.bold: true
+      spacing: Style.space(4)
+
+      StatusGlyph {
+        status: badge.status
+        font.pixelSize: root.px(Style.font.bodySmall)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+      Label {
+        text: badge.text
+        font.pixelSize: root.px(Style.font.bodySmall)
+        font.bold: true
+        anchors.verticalCenter: parent.verticalCenter
+      }
     }
   }
 
@@ -744,8 +1048,13 @@ Item {
     height: chipText.implicitHeight + Style.space(6)
     radius: root.cornerRadius
     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
-    border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.3)
-    border.width: Math.max(1, Style.space(1))
+    border.color: root.edge(root.foreground, 0.3)
+    border.width: root.edgeWidth
+    // A chip with a page is a link, so the keyboard reaches it too.
+    activeFocusOnTab: root.keyboardFocus && chip.url !== ""
+    Keys.onReturnPressed: root.openCve(chip.url)
+    Keys.onEnterPressed: root.openCve(chip.url)
+    Keys.onSpacePressed: root.openCve(chip.url)
 
     Label {
       id: chipText
@@ -753,14 +1062,15 @@ Item {
       text: chip.tag
       font.bold: true
       font.underline: chip.url !== ""
-      font.pixelSize: Style.font.bodySmall
+      font.pixelSize: root.px(Style.font.bodySmall)
     }
     MouseArea {
       anchors.fill: parent
       enabled: chip.url !== ""
       cursorShape: chip.url !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: root.openCve(chip.url)
+      onClicked: { root.pointerUsed(); root.openCve(chip.url) }
     }
+    FocusRing { target: chip }
   }
 
   // A tinted block for proof text and copyable commands.
@@ -833,113 +1143,15 @@ Item {
         onWheel: function(wheel) { wheel.accepted = true }
       }
 
-      // Bottom-right grip, or bottom-left in a right-to-left language: drag to draw the board out to any size that fits
-      // the screen. The card is centered, so each pixel dragged moves the
-      // edge by one pixel when the size grows by two.
-      Item {
-        id: resizeGrip
-        width: Style.space(22)
-        height: Style.space(22)
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.rightMargin: Style.space(4)
-        anchors.bottomMargin: Style.space(4)
-        z: 2
-        readonly property bool hovered: gripMouse.containsMouse
-        readonly property bool held: gripMouse.pressed
-        // The anchors mirror by themselves; the strokes are placed by x.
-        readonly property bool mirrored: resizeGrip.LayoutMirroring.enabled
-        transform: Scale { origin.x: resizeGrip.width / 2; xScale: resizeGrip.mirrored ? -1 : 1 }
-
-        // Three short diagonal strokes, drawn as rotated thin rectangles in
-        // the popup foreground so the grip follows every theme.
-        Rectangle {
-          id: gripStroke0
-          readonly property real len: Style.space(6)
-          width: gripStroke0.len
-          height: Math.max(1, Style.space(1))
-          radius: height / 2
-          color: root.foreground
-          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
-          rotation: -45
-          x: parent.width - Style.space(4) - gripStroke0.len * 0.85
-          y: parent.height - Style.space(4) - gripStroke0.len * 0.15 - 0 * Style.space(4)
-        }
-
-        Rectangle {
-          id: gripStroke1
-          readonly property real len: Style.space(11)
-          width: gripStroke1.len
-          height: Math.max(1, Style.space(1))
-          radius: height / 2
-          color: root.foreground
-          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
-          rotation: -45
-          x: parent.width - Style.space(4) - gripStroke1.len * 0.85
-          y: parent.height - Style.space(4) - gripStroke1.len * 0.15 - 1 * Style.space(4)
-        }
-
-        Rectangle {
-          id: gripStroke2
-          readonly property real len: Style.space(16)
-          width: gripStroke2.len
-          height: Math.max(1, Style.space(1))
-          radius: height / 2
-          color: root.foreground
-          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
-          rotation: -45
-          x: parent.width - Style.space(4) - gripStroke2.len * 0.85
-          y: parent.height - Style.space(4) - gripStroke2.len * 0.15 - 2 * Style.space(4)
-        }
-
-        MouseArea {
-          id: gripMouse
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: resizeGrip.mirrored ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
-          preventStealing: true
-          property real startX: 0
-          property real startY: 0
-          property real startWidth: 0
-          property real startHeight: 0
-          // Map to the overlay's content item: the overlay is a window, which
-          // mapToItem rejects, and the grip itself moves as the card grows.
-          onPressed: function(mouse) {
-            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
-            startX = p.x
-            startY = p.y
-            startWidth = card.width
-            startHeight = card.height
-            root.sizeEvent({ type: "press", width: card.width, height: card.height })
-          }
-          onPositionChanged: function(mouse) {
-            if (!pressed || !root.boardSize.pressed) return
-            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
-            var outward = resizeGrip.mirrored ? startX - p.x : p.x - startX
-            var nextWidth = root.clampWidth(startWidth + 2 * outward)
-            var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
-            // A press that never moves must not pin the default or expanded size.
-            if (nextWidth === card.width && nextHeight === card.height) return
-            root.sizeEvent({ type: "move", width: nextWidth, height: nextHeight })
-          }
-          // Any of these ends the drag, whichever comes first. The rest find it
-          // ended and do nothing, so a drag is saved once.
-          onReleased: root.sizeEvent({ type: "release" })
-          onCanceled: root.sizeEvent({ type: "release" })
-          onPressedChanged: if (!pressed) root.sizeEvent({ type: "release" })
-          onDoubleClicked: {
-            // Double-click the grip to go back to the default size.
-            root.sizeEvent({ type: "reset" })
-          }
-        }
-      }
-
       Item {
         id: keyCatcher
         anchors.fill: parent
         focus: true
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
+          // Tab and Shift+Tab put the board in keyboard mode before Qt moves
+          // the focus, so the first press already reaches a button.
+          if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) root.keyboardFocus = true
           // List keys move the findings list only, so the search box keeps j
           // and k. Scroll keys scroll the pane scrollPane names.
           var key = root.keyName(event.key, event.modifiers)
@@ -985,7 +1197,7 @@ Item {
               Label {
                 width: parent.width
                 text: strings.t("title")
-                font.pixelSize: Style.font.heading
+                font.pixelSize: root.px(Style.font.heading)
                 font.bold: true
               }
               Caption {
@@ -1005,7 +1217,7 @@ Item {
               spacing: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
 
-              Button {
+              KeyButton {
                 id: quickStartButton
                 text: strings.t("board.quickstart")
                 tooltipText: strings.t("board.quickstart.tip")
@@ -1016,7 +1228,7 @@ Item {
                 onClicked: root.toggleQuickStart()
               }
 
-              Button {
+              KeyButton {
                 id: expandButton
                 text: root.expanded ? strings.t("board.restore") : strings.t("board.expand")
                 tooltipText: (root.expanded ? strings.t("board.restore.tip") : strings.t("board.expand.tip"))
@@ -1026,7 +1238,7 @@ Item {
                 onClicked: root.toggleExpanded()
               }
 
-              Button {
+              KeyButton {
                 id: closeButton
                 text: strings.t("board.close")
                 bordered: true
@@ -1046,31 +1258,31 @@ Item {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.urgent")
               tally: root.summary ? root.summary.urgent : 0
-              tint: Commons.Color.urgent
+              status: "urgent"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.warning")
               tally: root.summary ? root.summary.warning : 0
-              tint: Commons.Color.warning
+              status: "warning"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.quiet")
               tally: root.summary ? root.summary.quiet : 0
-              tint: Commons.Color.muted
+              status: "quiet"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.snoozed")
               tally: root.summary ? root.summary.snoozed : 0
-              tint: Commons.Color.muted
+              status: "snoozed"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.dismissed")
               tally: root.summary ? root.summary.dismissed : 0
-              tint: Commons.Color.muted
+              status: "dismissed"
             }
           }
 
@@ -1102,7 +1314,7 @@ Item {
                   radius: root.cornerRadius
                   padding: Style.space(8)
                   color: root.tinted(root.toneColor(postureItem.modelData.tone), 0.10)
-                  borderSpec: Border.flat(root.tinted(root.toneColor(postureItem.modelData.tone), 0.40), Math.max(1, Style.space(1)))
+                  borderSpec: Border.flat(root.edge(root.toneColor(postureItem.modelData.tone), 0.40), root.edgeWidth)
 
                   Column {
                     id: postureColumn
@@ -1111,10 +1323,20 @@ Item {
                     width: postureItem.width - postureItem.contentLeftInset - postureItem.contentRightInset
                     spacing: Style.space(2)
 
-                    Caption {
+                    Row {
                       width: parent.width
-                      text: postureItem.modelData.label
-                      font.bold: true
+                      spacing: Style.space(4)
+
+                      StatusGlyph {
+                        id: postureGlyph
+                        status: Model.toneStatus(postureItem.modelData.tone)
+                        font.pixelSize: root.px(Style.font.bodySmall)
+                      }
+                      Caption {
+                        width: parent.width - (postureGlyph.visible ? postureGlyph.width + parent.spacing : 0)
+                        text: postureItem.modelData.label
+                        font.bold: true
+                      }
                     }
                     Label {
                       width: parent.width
@@ -1134,27 +1356,27 @@ Item {
             width: parent.width
             spacing: Style.space(8)
 
-            Button {
+            KeyButton {
               text: root.busy ? strings.t("scanning") : strings.t("rescan")
               bordered: true
               enabled: !root.busy
               onClicked: root.rescan()
             }
-            Button {
+            KeyButton {
               text: strings.t("check.host-cves")
               bordered: true
               selected: root.config.host_cves !== false
               enabled: !root.busy
               onClicked: root.setSwitch("host_cves", root.config.host_cves === false)
             }
-            Button {
+            KeyButton {
               text: strings.t("check.kernel")
               bordered: true
               selected: root.config.kernel !== false
               enabled: !root.busy
               onClicked: root.setSwitch("kernel", root.config.kernel === false)
             }
-            Button {
+            KeyButton {
               text: strings.t("check.exposure")
               bordered: true
               selected: root.config.exposure !== false
@@ -1170,9 +1392,9 @@ Item {
             visible: Model.loadNotice(root.load) !== ""
             height: loadFailedText.implicitHeight + Style.space(12)
             radius: root.cornerRadius
-            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-            border.color: Commons.Color.urgent
-            border.width: Math.max(1, Style.space(1))
+            color: root.tinted(statusPaint.urgent, Model.BADGE_TINT)
+            border.color: root.edge(statusPaint.urgent, 1)
+            border.width: root.edgeWidth
 
             Label {
               id: loadFailedText
@@ -1223,9 +1445,9 @@ Item {
                 visible: root.scanFailed
                 height: scanFailedText.implicitHeight + Style.space(12)
                 radius: root.cornerRadius
-                color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-                border.color: Commons.Color.urgent
-                border.width: Math.max(1, Style.space(1))
+                color: root.tinted(statusPaint.urgent, Model.BADGE_TINT)
+                border.color: root.edge(statusPaint.urgent, 1)
+                border.width: root.edgeWidth
 
                 Label {
                   id: scanFailedText
@@ -1267,20 +1489,20 @@ Item {
             width: parent.width
             spacing: Style.space(6)
 
-            Button {
+            KeyButton {
               text: strings.t("board.view.findings")
               bordered: true
               selected: root.view === "findings"
               onClicked: root.setView("findings")
             }
-            Button {
+            KeyButton {
               visible: root.mcp !== null
               text: strings.t("board.view.mcp")
               bordered: true
               selected: root.view === "mcp"
               onClicked: root.setView("mcp")
             }
-            Button {
+            KeyButton {
               text: strings.t("board.view.checks")
               bordered: true
               selected: root.view === "checks"
@@ -1316,7 +1538,7 @@ Item {
                     { key: "snoozed", label: "section.snoozed" },
                     { key: "dismissed", label: "section.dismissed" }
                   ]
-                  delegate: Button {
+                  delegate: KeyButton {
                     required property var modelData
                     text: strings.t("filter.tab")
                       .arg(strings.t(modelData.label))
@@ -1333,7 +1555,12 @@ Item {
                 width: parent.width
                 placeholderText: strings.t("board.search")
                 foreground: root.foreground
+                font.pixelSize: root.px(Style.font.body)
                 onTextChanged: if (text !== root.query) root.setQuery(text)
+                // Tab from the search box moves on to the buttons, in keyboard mode.
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) root.keyboardFocus = true
+                }
               }
 
               ListView {
@@ -1368,23 +1595,20 @@ Item {
                       ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
                       : "transparent"
 
-                    Rectangle {
-                      id: rowDot
+                    // The row's state as its shape, in its level's color: a dismissed
+                    // row is the hollow ○, so its state is a shape and not only a color.
+                    StatusGlyph {
+                      id: rowGlyph
+                      status: Model.rowStatus(row.modelData)
                       anchors.left: parent.left
-                      anchors.leftMargin: Style.space(10)
+                      anchors.leftMargin: Style.space(8)
                       anchors.top: parent.top
-                      anchors.topMargin: Style.space(12)
-                      width: Style.space(8)
-                      height: Style.space(8)
-                      radius: width / 2
-                      // A dismissed row is a hollow ring, so its state is a shape and not only a color.
-                      readonly property bool hollow: row.modelData.dismissed === true
-                      color: hollow ? "transparent" : root.levelColor(Model.shownLevel(row.modelData))
-                      border.color: root.levelColor(Model.shownLevel(row.modelData))
-                      border.width: hollow ? Math.max(1, Style.space(2)) : 0
+                      anchors.topMargin: Style.space(6)
+                      width: Math.max(implicitWidth, Style.space(12))
+                      horizontalAlignment: Text.AlignHCenter
                     }
                     Column {
-                      anchors.left: rowDot.right
+                      anchors.left: rowGlyph.right
                       anchors.leftMargin: Style.space(8)
                       anchors.right: parent.right
                       anchors.rightMargin: Style.space(8)
@@ -1411,6 +1635,7 @@ Item {
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
                       onClicked: {
+                        root.pointerUsed()
                         root.selectIndex(row.index)
                         keyCatcher.forceActiveFocus()
                       }
@@ -1451,7 +1676,7 @@ Item {
                   width: parent.width
                   visible: root.selected !== null
                   text: root.selectedDescribed ? root.selectedDescribed.title : ""
-                  font.pixelSize: Style.font.subtitle
+                  font.pixelSize: root.px(Style.font.subtitle)
                   font.bold: true
                 }
 
@@ -1463,10 +1688,22 @@ Item {
                     height: levelBadge.implicitHeight + Style.space(6)
                     radius: root.cornerRadius
                     color: root.tinted(root.levelColor(root.selectedLevel), 0.18)
-                    Label {
+                    // Strong borders outline the level too; it has none otherwise.
+                    border.color: root.edge(root.levelColor(root.selectedLevel), 1)
+                    border.width: root.look.strongBorders ? root.edgeWidth : 0
+                    Row {
                       id: levelBadge
                       anchors.centerIn: parent
-                      text: root.selected ? strings.t("section." + Model.findingStatus(root.selected)) : ""
+                      spacing: Style.space(4)
+
+                      StatusGlyph {
+                        status: Model.rowStatus(root.selected)
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+                      Label {
+                        text: root.selected ? strings.t("section." + Model.findingStatus(root.selected)) : ""
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
                     }
                   }
                 }
@@ -1533,18 +1770,13 @@ Item {
                   }
                   Repeater {
                     model: root.selectedDocs
-                    delegate: Label {
+                    delegate: LinkLabel {
                       required property var modelData
                       width: parent.width
                       text: modelData
-                      font.pixelSize: Style.font.bodySmall
-                      font.underline: true
+                      font.pixelSize: root.px(Style.font.bodySmall)
                       wrapMode: Text.WrapAnywhere
-                      MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openCve(modelData)
-                      }
+                      onActivated: root.openCve(modelData)
                     }
                   }
                 }
@@ -1571,7 +1803,7 @@ Item {
                       required property var modelData
                       width: parent.width
                       text: modelData
-                      font.pixelSize: Style.font.bodySmall
+                      font.pixelSize: root.px(Style.font.bodySmall)
                       wrapMode: Text.WrapAnywhere
                     }
                   }
@@ -1584,7 +1816,7 @@ Item {
                         required property var modelData
                         width: parent.width
                         text: modelData
-                        font.pixelSize: Style.font.bodySmall
+                        font.pixelSize: root.px(Style.font.bodySmall)
                         wrapMode: Text.WrapAnywhere
                       }
                     }
@@ -1600,20 +1832,20 @@ Item {
                     width: parent.width
                     spacing: Style.space(8)
 
-                    Button {
+                    KeyButton {
                       visible: root.selectedProof.length > 0
                       text: root.copiedKey === "proof:" + (root.selected ? root.selected.id : "") ? strings.t("path.copied") : strings.t("card.proof.copy")
                       bordered: true
                       onClicked: root.copyText("proof:" + root.selected.id, root.selectedProof.join("\n"))
                     }
-                    Button {
+                    KeyButton {
                       visible: root.selectedTarget !== null
                       text: root.selectedTarget && root.selectedTarget.kind === "folder"
                         ? strings.t("path.open-folder") : strings.t("path.open-file")
                       bordered: true
                       onClicked: root.openSelectedTarget()
                     }
-                    Button {
+                    KeyButton {
                       visible: root.selectedCopyPath !== ""
                       text: root.copiedKey === "path:" + (root.selected ? root.selected.id : "") ? strings.t("path.copied") : strings.t("path.copy")
                       bordered: true
@@ -1644,18 +1876,13 @@ Item {
                         width: parent.width
                         height: Math.max(cveId.implicitHeight, cveDesc.implicitHeight)
 
-                        Label {
+                        LinkLabel {
                           id: cveId
                           anchors.left: parent.left
                           anchors.top: parent.top
                           text: cveRow.modelData.id
                           font.bold: true
-                          font.underline: true
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openCve(cveRow.modelData.arch)
-                          }
+                          onActivated: root.openCve(cveRow.modelData.arch)
                         }
                         Rectangle {
                           id: kevBadge
@@ -1668,15 +1895,15 @@ Item {
                           radius: root.cornerRadius
                           // Red text on a red tint fails 4.5:1 on most themes, so the
                           // badge keeps red in its fill and outline and the text stays foreground.
-                          color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-                          border.color: Commons.Color.urgent
-                          border.width: Math.max(1, Style.space(1))
+                          color: root.tinted(statusPaint.urgent, Model.BADGE_TINT)
+                          border.color: root.edge(statusPaint.urgent, 1)
+                          border.width: root.edgeWidth
                           Label {
                             id: kevText
                             anchors.centerIn: parent
                             text: strings.t("detail.kev")
                             font.bold: true
-                            font.pixelSize: Style.font.bodySmall
+                            font.pixelSize: root.px(Style.font.bodySmall)
                           }
                         }
                         Caption {
@@ -1710,23 +1937,13 @@ Item {
                       Flow {
                         width: parent.width
                         spacing: Style.space(12)
-                        Label {
+                        LinkLabel {
                           text: strings.t("detail.arch")
-                          font.underline: true
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openCve(cveRow.modelData.arch)
-                          }
+                          onActivated: root.openCve(cveRow.modelData.arch)
                         }
-                        Label {
+                        LinkLabel {
                           text: strings.t("detail.nvd")
-                          font.underline: true
-                          MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openCve(cveRow.modelData.nvd)
-                          }
+                          onActivated: root.openCve(cveRow.modelData.nvd)
                         }
                       }
                     }
@@ -1746,6 +1963,15 @@ Item {
                     height: fixColumn.implicitHeight + Style.space(12)
                     radius: root.cornerRadius
                     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
+                    // The box copies on a click, so the keyboard reaches it too.
+                    activeFocusOnTab: root.keyboardFocus && fixBox.visible
+                    Keys.onReturnPressed: fixBox.copy()
+                    Keys.onEnterPressed: fixBox.copy()
+                    Keys.onSpacePressed: fixBox.copy()
+
+                    function copy() {
+                      if (root.selected && root.selectedFix) root.copyText("fix:" + root.selected.id, root.selectedFix.command)
+                    }
 
                     Column {
                       id: fixColumn
@@ -1758,7 +1984,7 @@ Item {
                         width: parent.width
                         text: root.selectedFix ? root.selectedFix.command : ""
                         font.family: Style.font.family
-                        font.pixelSize: Style.font.bodySmall
+                        font.pixelSize: root.px(Style.font.bodySmall)
                         wrapMode: Text.WrapAnywhere
                       }
                       Caption {
@@ -1770,8 +1996,9 @@ Item {
                     MouseArea {
                       anchors.fill: parent
                       cursorShape: Qt.PointingHandCursor
-                      onClicked: if (root.selected && root.selectedFix) root.copyText("fix:" + root.selected.id, root.selectedFix.command)
+                      onClicked: { root.pointerUsed(); fixBox.copy() }
                     }
+                    FocusRing { target: fixBox }
                   }
 
                   Label {
@@ -1779,7 +2006,7 @@ Item {
                     visible: root.selectedFix !== null
                     text: root.selectedFix ? root.selectedFix.guidance : ""
                   }
-                  Button {
+                  KeyButton {
                     visible: root.selectedFix !== null && root.selectedFix.command !== ""
                     text: root.selected !== null && root.copiedKey === "fix:" + root.selected.id ? strings.t("copy.done") : strings.t("copy.fix")
                     bordered: true
@@ -1801,7 +2028,7 @@ Item {
 
                     Repeater {
                       model: Model.TARGETS
-                      delegate: Button {
+                      delegate: KeyButton {
                         required property var modelData
                         text: modelData.label
                         bordered: true
@@ -1810,7 +2037,7 @@ Item {
                       }
                     }
                   }
-                  Button {
+                  KeyButton {
                     visible: root.selected !== null
                     text: root.selected !== null && root.copiedKey === "prompt:" + root.selected.id
                       ? strings.t("copy.prompt.done") : strings.t("copy.prompt")
@@ -1825,7 +2052,7 @@ Item {
                     visible: root.selected !== null
                     text: strings.t("send.hint")
                   }
-                  Button {
+                  KeyButton {
                     visible: root.selected !== null && root.sendState !== "confirm"
                     text: strings.t("send.button")
                     bordered: true
@@ -1842,12 +2069,12 @@ Item {
                     width: parent.width
                     visible: root.selected !== null && root.sendState === "confirm"
                     spacing: Style.space(8)
-                    Button {
+                    KeyButton {
                       text: strings.t("send.confirm.launch").arg(root.sendAgent)
                       bordered: true
                       onClicked: root.confirmSend()
                     }
-                    Button {
+                    KeyButton {
                       text: strings.t("send.cancel")
                       bordered: true
                       onClicked: root.cancelSend()
@@ -1872,7 +2099,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: strings.t("pin.hint")
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("pin.button")
                     bordered: true
                     // Off while the scanner runs, so no click queues behind another run.
@@ -1890,7 +2117,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: strings.t("dismiss.hint")
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("dismiss.button")
                     bordered: true
                     enabled: !root.busy && root.action.phase !== "running"
@@ -1909,13 +2136,13 @@ Item {
                   width: parent.width
                   visible: root.selectedActions.acknowledge
                   spacing: Style.space(8)
-                  Button {
+                  KeyButton {
                     text: strings.t("ack.7")
                     bordered: true
                     enabled: !root.busy
                     onClicked: if (root.selected) root.snooze(root.selected.id, 7)
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("ack.30")
                     bordered: true
                     enabled: !root.busy
@@ -1931,7 +2158,7 @@ Item {
                     width: parent.width
                     text: root.selected ? strings.t("snoozed.until").arg(root.scannedText(root.selected.snoozeUntil)) : ""
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("unsnooze")
                     bordered: true
                     enabled: !root.busy
@@ -1949,7 +2176,7 @@ Item {
                     text: root.selected && root.selected.dismissed === true
                       ? strings.t("dismissed.on").arg(root.scannedText(root.selected.dismissedAt)) : ""
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("restore")
                     bordered: true
                     enabled: !root.busy && root.action.phase !== "running"
@@ -2026,12 +2253,13 @@ Item {
                     Badge {
                       visible: serverCard.modelData.shared
                       text: strings.t("board.mcp.shared")
-                      tint: Commons.Color.accent
+                      tint: statusPaint.ok
                     }
                     Badge {
                       visible: serverCard.modelData.drift
                       text: strings.t("board.mcp.drift")
-                      tint: Commons.Color.warning
+                      tint: statusPaint.warning
+                      status: "warning"
                     }
                   }
                   Caption {
@@ -2050,10 +2278,13 @@ Item {
                   text: strings.t("board.checks.intro")
                 }
                 Repeater {
-                  model: root.view === "checks" ? root.switches : []
+                  // A count, not the rows: a scan replaces root.switches, and a
+                  // new model would rebuild the buttons and drop the keys.
+                  model: root.view === "checks" ? root.switches.length : 0
                   delegate: Row {
                     id: switchRow
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: root.switches[switchRow.index]
                     width: parent.width
                     spacing: Style.space(10)
 
@@ -2071,7 +2302,7 @@ Item {
                         text: switchRow.modelData.hint
                       }
                     }
-                    Button {
+                    KeyButton {
                       id: switchToggle
                       text: switchRow.modelData.on ? strings.t("board.check.on") : strings.t("board.check.off")
                       bordered: true
@@ -2080,6 +2311,66 @@ Item {
                       onClicked: root.setSwitch(switchRow.modelData.key, !switchRow.modelData.on)
                     }
                   }
+                }
+              }
+
+              // How the board and the bar card are drawn, for colorblind and
+              // low-vision use. Each choice is a button that says what it is,
+              // with the current one selected, so the state reads as words.
+              Card {
+                visible: root.view === "checks"
+                heading: strings.t("board.display")
+
+                Caption {
+                  width: parent.width
+                  text: strings.t("board.display.intro")
+                }
+                Repeater {
+                  // Counts, not the rows: a choice replaces root.displayRows, and a
+                  // new model would rebuild the buttons and drop the keys from the
+                  // one just pressed.
+                  model: root.view === "checks" ? root.displayRows.length : 0
+                  delegate: Column {
+                    id: displayRow
+                    required property int index
+                    readonly property var modelData: root.displayRows[displayRow.index]
+                    width: parent.width
+                    spacing: Style.space(4)
+
+                    Label {
+                      width: parent.width
+                      text: displayRow.modelData.label
+                      font.bold: true
+                    }
+                    Caption {
+                      width: parent.width
+                      text: displayRow.modelData.hint
+                    }
+                    Flow {
+                      width: parent.width
+                      spacing: Style.space(6)
+
+                      Repeater {
+                        model: displayRow.modelData.choices.length
+                        delegate: KeyButton {
+                          id: choiceButton
+                          required property int index
+                          readonly property var modelData: displayRow.modelData.choices[choiceButton.index]
+                          // The chosen one also leads with a check mark, so it reads as text, not only as a fill.
+                          text: (modelData.selected ? Model.statusGlyph("ok") + " " : "") + modelData.label
+                          bordered: true
+                          selected: modelData.selected
+                          Accessible.name: displayRow.modelData.label + ": " + modelData.label
+                          onClicked: root.chooseDisplay(displayRow.modelData.key, modelData.value)
+                        }
+                      }
+                    }
+                  }
+                }
+                Label {
+                  width: parent.width
+                  visible: root.barIconFailed
+                  text: strings.t("board.display.bar.failed")
                 }
               }
 
@@ -2113,11 +2404,11 @@ Item {
                         width: parent.width
                         text: prereqItem.modelData.command
                         font.family: Style.font.family
-                        font.pixelSize: Style.font.bodySmall
+                        font.pixelSize: root.px(Style.font.bodySmall)
                         wrapMode: Text.WrapAnywhere
                       }
                     }
-                    Button {
+                    KeyButton {
                       visible: prereqItem.modelData.command !== ""
                       text: root.copiedKey === "command:" + prereqItem.modelData.tool ? strings.t("copy.done") : strings.t("copy.command")
                       bordered: true
@@ -2186,7 +2477,7 @@ Item {
               Label {
                 width: parent.width
                 text: strings.t("quickstart.title")
-                font.pixelSize: Style.font.subtitle
+                font.pixelSize: root.px(Style.font.subtitle)
                 font.bold: true
               }
               Caption {
@@ -2196,7 +2487,7 @@ Item {
               Row {
                 spacing: Style.space(8)
 
-                Button {
+                KeyButton {
                   id: helpButton
                   text: strings.t("quickstart.help")
                   tooltipText: strings.t("quickstart.help.tip")
@@ -2204,7 +2495,7 @@ Item {
                   Accessible.name: text
                   onClicked: root.openHelp()
                 }
-                Button {
+                KeyButton {
                   text: strings.t("quickstart.close")
                   bordered: true
                   Accessible.name: text
@@ -2232,6 +2523,118 @@ Item {
             }
           }
         }
+      }
+
+      // Bottom-right grip, or bottom-left in a right-to-left language: drag to draw the board out to any size that fits
+      // the screen. The card is centered, so each pixel dragged moves the
+      // edge by one pixel when the size grows by two.
+      Item {
+        id: resizeGrip
+        width: Style.space(22)
+        height: Style.space(22)
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: Style.space(4)
+        anchors.bottomMargin: Style.space(4)
+        z: 2
+        readonly property bool hovered: gripMouse.containsMouse
+        readonly property bool held: gripMouse.pressed
+        // The anchors mirror by themselves; the strokes are placed by x.
+        readonly property bool mirrored: resizeGrip.LayoutMirroring.enabled
+        transform: Scale { origin.x: resizeGrip.width / 2; xScale: resizeGrip.mirrored ? -1 : 1 }
+
+        // Three short diagonal strokes, drawn as rotated thin rectangles in
+        // the popup foreground so the grip follows every theme.
+        Rectangle {
+          id: gripStroke0
+          readonly property real len: Style.space(6)
+          width: gripStroke0.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke0.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke0.len * 0.15 - 0 * Style.space(4)
+        }
+
+        Rectangle {
+          id: gripStroke1
+          readonly property real len: Style.space(11)
+          width: gripStroke1.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke1.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke1.len * 0.15 - 1 * Style.space(4)
+        }
+
+        Rectangle {
+          id: gripStroke2
+          readonly property real len: Style.space(16)
+          width: gripStroke2.len
+          height: Math.max(1, Style.space(1))
+          radius: height / 2
+          color: root.foreground
+          opacity: resizeGrip.hovered || resizeGrip.held ? 0.9 : 0.5
+          rotation: -45
+          x: parent.width - Style.space(4) - gripStroke2.len * 0.85
+          y: parent.height - Style.space(4) - gripStroke2.len * 0.15 - 2 * Style.space(4)
+        }
+
+        MouseArea {
+          id: gripMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: resizeGrip.mirrored ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
+          preventStealing: true
+          property real startX: 0
+          property real startY: 0
+          property real startWidth: 0
+          property real startHeight: 0
+          // Map to the overlay's content item: the overlay is a window, which
+          // mapToItem rejects, and the grip itself moves as the card grows.
+          onPressed: function(mouse) {
+            root.pointerUsed()
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
+            startX = p.x
+            startY = p.y
+            startWidth = card.width
+            startHeight = card.height
+            root.sizeEvent({ type: "press", width: card.width, height: card.height })
+          }
+          onPositionChanged: function(mouse) {
+            if (!pressed || !root.boardSize.pressed) return
+            var p = gripMouse.mapToItem(overlay.contentItem, mouse.x, mouse.y)
+            var outward = resizeGrip.mirrored ? startX - p.x : p.x - startX
+            var nextWidth = root.clampWidth(startWidth + 2 * outward)
+            var nextHeight = root.clampHeight(startHeight + 2 * (p.y - startY))
+            // A press that never moves must not pin the default or expanded size.
+            if (nextWidth === card.width && nextHeight === card.height) return
+            root.sizeEvent({ type: "move", width: nextWidth, height: nextHeight })
+          }
+          // Any of these ends the drag, whichever comes first. The rest find it
+          // ended and do nothing, so a drag is saved once.
+          onReleased: root.sizeEvent({ type: "release" })
+          onCanceled: root.sizeEvent({ type: "release" })
+          onPressedChanged: if (!pressed) root.sizeEvent({ type: "release" })
+          onDoubleClicked: {
+            // Double-click the grip to go back to the default size.
+            root.sizeEvent({ type: "reset" })
+          }
+        }
+
+        // In keyboard mode Tab reaches the grip too, and Enter or Space does
+        // what a double-click does. Every other key still goes to the board.
+        activeFocusOnTab: root.keyboardFocus
+        Keys.forwardTo: [keyCatcher]
+        Keys.onReturnPressed: root.sizeEvent({ type: "reset" })
+        Keys.onEnterPressed: root.sizeEvent({ type: "reset" })
+        Keys.onSpacePressed: root.sizeEvent({ type: "reset" })
+
+        FocusRing { target: resizeGrip }
       }
     }
   }

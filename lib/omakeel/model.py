@@ -44,6 +44,16 @@ DEFAULT_CONFIG = {
 BOARD_SIZE_KEYS = ("board_width", "board_height")
 BOARD_KEYS = BOARD_SIZE_KEYS + ("board_expanded",)
 MAX_BOARD_SIZE = 16384
+# How the user wants the board and the bar drawn, for colorblind and low-vision
+# use. The first choice of each is the default, today's look; like the board
+# keys, a key is stored only while it holds another choice.
+DISPLAY_CHOICES = {
+    "palette": ("theme", "colorblind", "contrast"),
+    "text_size": ("normal", "large"),
+    "borders": ("normal", "strong"),
+}
+# Every key that says how the user left the view, not what a scan checks.
+VIEW_KEYS = BOARD_KEYS + tuple(DISPLAY_CHOICES)
 SCHEMA = 1
 
 # The one command OmaKeel suggests for a package fix: a full system upgrade,
@@ -64,32 +74,44 @@ TEXT_SUFFIXES = (
 CLOSED_TREES = ("/proc", "/sys", "/dev")
 
 
-def board_size(raw):
-    """The saved BOARD_KEYS in raw.
+def view_settings(raw):
+    """The saved VIEW_KEYS in raw.
 
     A side that is not a whole number from 1 to MAX_BOARD_SIZE is dropped, and
-    so is board_expanded unless it is true.
+    so is board_expanded unless it is true. A display key is kept only when it
+    is one of its other choices, written exactly; anything else, of any type or
+    size, is the default.
     """
-    size = {}
+    view = {}
     if isinstance(raw, dict):
         for key in BOARD_SIZE_KEYS:
             value = raw.get(key)
             if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_BOARD_SIZE:
-                size[key] = value
+                view[key] = value
         if raw.get("board_expanded") is True:
-            size["board_expanded"] = True
-    return size
+            view["board_expanded"] = True
+        for key, choices in DISPLAY_CHOICES.items():
+            value = raw.get(key)
+            if isinstance(value, str) and value in choices[1:]:
+                view[key] = value
+    return view
 
 
-def with_board_size(document, config):
-    """The document with the board size from config. Its switches still describe the scan that wrote it."""
+def display_settings(config):
+    """Every display key of config, with the default for each one not set."""
+    view = view_settings(config)
+    return {key: view.get(key, choices[0]) for key, choices in DISPLAY_CHOICES.items()}
+
+
+def with_view_settings(document, config):
+    """The document with the view settings from config. Its switches still describe the scan that wrote it."""
     current = document.get("config")
-    kept = {k: v for k, v in current.items() if k not in BOARD_KEYS} if isinstance(current, dict) else {}
-    return dict(document, config={**kept, **board_size(config)})
+    kept = {k: v for k, v in current.items() if k not in VIEW_KEYS} if isinstance(current, dict) else {}
+    return dict(document, config={**kept, **view_settings(config)})
 
 
 def normalize_config(raw):
-    """The switches in DEFAULT_CONFIG, plus the saved board size if there is one.
+    """The switches in DEFAULT_CONFIG, plus the saved view settings if there are any.
 
     Anything but a real boolean keeps that switch's default.
     """
@@ -98,7 +120,7 @@ def normalize_config(raw):
         for key in DEFAULT_CONFIG:
             if isinstance(raw.get(key), bool):
                 config[key] = raw[key]
-    config.update(board_size(raw))
+    config.update(view_settings(raw))
     return config
 
 

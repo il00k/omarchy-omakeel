@@ -163,14 +163,14 @@ test("the Quick Start never changes the board size or saves anything", () => {
   }
 })
 
-test("the pane draws only on surfaces theme-contrast.test.js measures", () => {
+test("the pane draws only on surfaces tests/contrast.js measures", () => {
   // The popup background, Card, Label, Caption and Button, and the board's
   // scroll bar, whose colors board-nav.test.js pins. Any other color would go unchecked.
   const colors = paneSource().match(/\bcolor: [^\n]*/g) || []
   assert.deepEqual(colors, ["color: root.background"])
   assert.match(paneSource(), /Controls\.ScrollBar\.vertical: PaneBar \{ id: quickStartBar; pane: quickStartFlick \}/)
   assert.doesNotMatch(paneSource(), /Commons\.Color|#[0-9a-fA-F]{6}|Qt\.rgba/)
-  assert.match(read("tests/theme-contrast.test.js"), /"popup background"[\s\S]*"card \(fg 0\.04\)"/)
+  assert.match(read("tests/contrast.js"), /"popup background"[\s\S]*"card \(fg 0\.04\)"/)
 })
 
 test("the Quick Start leaves the version at 1.4.2", () => {

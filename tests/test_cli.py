@@ -912,6 +912,119 @@ class BoardSizeTests(CliTestCase):
         self.assertEqual(os.stat(path).st_ino, before)
 
 
+class DisplaySettingTests(CliTestCase):
+    """The look the user picked for colorblind or low-vision use: saved in config.json, read from latest.json."""
+
+    def set(self, *assignments):
+        return self.machine.invoke("config", *(part for item in assignments for part in ("--set", item)))
+
+    def stored(self):
+        with open(state.Paths(self.machine.env).config, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def config_text(self, text):
+        path = state.Paths(self.machine.env).config
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.machine.write(path, text)
+        return path
+
+    def test_a_palette_reaches_the_board_and_the_bar_without_a_scan(self):
+        self.machine.invoke("scan", now=NOW)
+        before = self.machine.document()
+        code, out, _ = self.set("palette=colorblind")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["palette"], "colorblind")
+        self.assertEqual(self.stored(), {"palette": "colorblind"})
+        self.assertEqual(self.machine.document(), {**before, "config": {**before["config"], "palette": "colorblind"}})
+        self.assertEqual(self.machine.last_run.calls, [])
+
+    def test_every_choice_is_saved_in_any_case_and_default_removes_it_from_both_files(self):
+        self.machine.invoke("scan", now=NOW)
+        for key, choices in model.DISPLAY_CHOICES.items():
+            for choice in choices[1:]:
+                with self.subTest(key=key, value=choice):
+                    self.assertEqual(self.set(f"{key}={choice.upper()}")[0], 0)
+                    self.assertEqual(self.stored()[key], choice)
+                    self.assertEqual(self.machine.document()["config"][key], choice)
+                    for reset in ("default", "DEFAULT", choices[0]):
+                        self.set(f"{key}={choice}")
+                        self.assertEqual(self.set(f"{key}={reset}")[0], 0)
+                        self.assertNotIn(key, self.stored())
+                        self.assertNotIn(key, self.machine.document()["config"])
+
+    def test_config_prints_every_display_setting_with_its_default(self):
+        _, out, _ = self.machine.invoke("config")
+        self.assertEqual({key: json.loads(out)[key] for key in model.DISPLAY_CHOICES},
+                         {"palette": "theme", "text_size": "normal", "borders": "normal"})
+        self.set("text_size=large", "borders=strong")
+        _, out, _ = self.machine.invoke("config")
+        self.assertEqual({key: json.loads(out)[key] for key in model.DISPLAY_CHOICES},
+                         {"palette": "theme", "text_size": "large", "borders": "strong"})
+
+    def test_a_bad_value_is_refused_with_the_choices_and_nothing_is_written(self):
+        self.machine.invoke("scan", now=NOW)
+        self.set("palette=contrast", "board_width=1200")
+        before = self.stored(), self.machine.document()
+        for key, value in (("palette", "rainbow"), ("palette", ""), ("palette", "colour-blind"), ("text_size", "huge"),
+                           ("text_size", "1.25"), ("borders", "on"), ("palette", "x" * 5000), ("palette", "contrast\n")):
+            with self.subTest(key=key, value=value[:12]):
+                code, _, err = self.set("board_width=900", f"{key}={value}")
+                self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING)
+                self.assertIn(f"{key} must be one of: " + ", ".join(model.DISPLAY_CHOICES[key]), err)
+                self.assertEqual((self.stored(), self.machine.document()), before)
+
+    def test_hostile_stored_values_are_dropped_and_read_as_the_default(self):
+        hostile = {"palette": 42, "text_size": "x" * 100_000, "borders": {"strong": True}}
+        self.config_text(json.dumps({**hostile, "agents": False, "later": [1]}))
+        _, out, _ = self.machine.invoke("config")
+        printed = json.loads(out)
+        self.assertEqual({key: printed[key] for key in model.DISPLAY_CHOICES},
+                         {"palette": "theme", "text_size": "normal", "borders": "normal"})
+        self.machine.invoke("scan", now=NOW)
+        self.assertFalse(set(model.DISPLAY_CHOICES) & set(self.machine.document()["config"]))
+        # A view setting keeps the other keys as written and drops only the bad display values.
+        self.set("palette=COLORBLIND")
+        self.assertEqual(self.stored(), {"agents": False, "later": [1], "palette": "colorblind"})
+
+    def test_a_later_scan_and_a_snooze_keep_the_display_settings(self):
+        self.machine.write(self.machine.ufw_conf, FIREWALL_DOWN)
+        self.machine.invoke("scan", now=NOW)
+        self.set("palette=contrast", "text_size=large", "borders=strong")
+        wanted = {"palette": "contrast", "text_size": "large", "borders": "strong"}
+        self.machine.invoke("snooze", "firewall:ufw", "--days", "7", now=NOW + 1)
+        self.assertEqual({k: self.machine.document()["config"].get(k) for k in wanted}, wanted)
+        self.machine.invoke("scan", now=NOW + 2)
+        self.assertEqual({k: self.machine.document()["config"].get(k) for k in wanted}, wanted)
+
+    def test_a_display_setting_saved_while_a_scan_runs_does_not_wait_for_the_scan_lock(self):
+        self.machine.invoke("scan", now=NOW)
+        saved = []
+
+        def during(_config, now, paths, deps, collect_facts=collect.collect_facts):
+            facts = collect_facts(_config, now, paths, deps)
+            worker = threading.Thread(target=cli._config_set, args=(paths, ["palette=colorblind"]), daemon=True)
+            worker.start()
+            worker.join(10)
+            saved.append((worker.is_alive(), self.machine.document()["config"].get("palette")))
+            return facts
+
+        with unittest.mock.patch.object(collect, "collect_facts", during):
+            self.machine.invoke("scan", now=NOW + 60)
+        self.assertEqual(saved, [(False, "colorblind")])
+        self.assertEqual(self.machine.document()["scannedAt"], NOW + 60)
+        self.assertEqual(self.machine.document()["config"]["palette"], "colorblind")
+
+    def test_a_display_setting_is_not_saved_over_a_config_that_cannot_be_read(self):
+        for text in ("", '{"agents": false, ', "[]"):
+            with self.subTest(text=text[:20]):
+                path = self.config_text(text)
+                code, _, err = self.set("palette=contrast")
+                self.assertNotEqual(code, 0)
+                self.assertIn("display setting was not saved", err)
+                with open(path, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), text)
+
+
 class StatusTests(CliTestCase):
     def test_status_before_any_scan_says_so(self):
         code, _, err = self.machine.invoke("status")

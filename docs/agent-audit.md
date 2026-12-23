@@ -151,14 +151,21 @@ nothing. It stays a drift. Remove or rename the copy you do not use, then pin
 the one you keep. `agents-pin` without `--finding` still accepts everything,
 and the copy it did not keep shows as drift again on the next scan.
 
-Neither ever writes an agent file, and both write only in the OmaKeel state
-folder. `agents-pin` without `--finding` writes only `agents-baseline.json`,
-does not rescan, and does not change `latest.json`. It prints one line per
-server or skill it accepted, and one per config with risky settings.
-`agents-pin --finding` writes `agents-baseline.json` only when it pins (exit
-0). After exit 0 or 5 it rescans, and that scan writes `latest.json` and
-`previous.json`, and `snoozes.json` when the snoozes it keeps change. When it
-refuses with exit 2, 3 or 4, it writes nothing and does not rescan.
+Neither ever writes an agent file. `agents-pin` without `--finding` writes
+only `agents-baseline.json` in the OmaKeel state folder, does not rescan, and
+does not change `latest.json`. It prints one line per server or skill it
+accepted, and one per config with risky settings. `agents-pin --finding`
+pins by writing `agents-baseline.json` only on exit 0. After exit 0 or 5 it
+rescans, and that rescan is a full scan. It writes `latest.json` and
+`previous.json`, and `snoozes.json` when the snoozes it keeps change. It can
+also write `agents-baseline.json` again when it finds a server or skill the
+baseline does not know yet, or records the settings of a pending config, and
+this holds after exit 5 too, where nothing was pinned. Like any scan, it can
+refresh `~/.cache/omakeel/kev.json` when the cache is over 24 hours old and
+the package check is on. With the opt-in checks on, it can also refresh
+`osv.json` and `circl.json` in `~/.cache/omakeel/` and write `notified.json`
+for KEV alerts. When it refuses with exit 2, 3 or 4, it writes nothing and
+does not rescan.
 
 A drift cannot be dismissed as expected: pinning is the way to trust a change.
 A key in a file (`agent-plaintext-secret`, `agent-credential-perms`) cannot be

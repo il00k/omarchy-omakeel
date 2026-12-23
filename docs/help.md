@@ -6,7 +6,7 @@ This page lists every view, control, key, and command in OmaKeel 1.4.2. If you h
 
 OmaKeel never changes anything on its own. It looks, tells you what it found, and hands you the fix to run yourself. A normal check-in takes a few minutes:
 
-1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with a number shows how many urgent and warning findings there are. A shield with **?** means OmaKeel cannot say the machine is clear, for example because a check could not run, the last scan could not be read, or the first scan failed. A shield with **…** means the first scan is running.
+1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with ▲ and a number, such as `▲ 3`, means something is urgent, and the number counts urgent and warning findings together. A shield with ◆ and a number, such as `◆ 2`, means warnings and nothing urgent. A shield with ✓ means all is clear, and shows only while **Always show icon in bar** is on. A shield with **?** means OmaKeel cannot say the machine is clear, for example because a check could not run, the last scan could not be read, or the first scan failed. A shield with **…** means the first scan is running.
 2. **Open the board.** Click the shield to open the peek card, then press **Open board**.
 3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** numbers at the top only count the findings. They are not buttons. The **System posture** strip shows the running kernel, whether a reboot is needed, and whether the firewall (ufw) is on. Below the title, a line such as "Since the last scan: 1 new, 0 resolved." tells you what changed. On a short board these are hidden to leave room for the list.
 4. **Narrow the list.** Press a filter button above the search box, such as **Urgent (3)** or **Warning (1)**, to see only those findings. The filters always show the counts, also on a short board. You can also type in the search box, for example a package name, a port number, or `drift`.
@@ -166,7 +166,7 @@ On the board, the finding's **Recommended fix** says to press **Pin this change*
 
 1. Select the finding.
 2. Read the caption above **Dismiss as expected**, then press it. The board says "Dismissed as expected."
-3. The finding moves to the **Dismissed** filter. It stops counting toward the bar, and its dot in the list becomes a hollow ring.
+3. The finding moves to the **Dismissed** filter. It stops counting toward the bar, and its row shows the hollow ○.
 
 A dismissed finding comes back by itself, with a note on the board, when:
 
@@ -221,7 +221,7 @@ The board has three tabs: **Findings**, **MCP servers**, and **Checks**. Snoozed
 
 ### Findings
 
-The list is on the left, and the selected finding is on the right. Host, AI agent, and opt-in findings share the one list. The colored dot on a row shows its level: urgent, warning, or quiet. A hollow ring means the finding is dismissed, and its subtitle starts with "Dismissed". [Scoring rules](scoring.md) explains the levels.
+The list is on the left, and the selected finding is on the right. Host, AI agent, and opt-in findings share the one list. The shape on a row shows its level: ▲ urgent, ◆ warning, or ● quiet. ◔ means the finding is snoozed, and the hollow ○ means it is dismissed, and its subtitle starts with "Dismissed". [Scoring rules](scoring.md) explains the levels.
 
 ### MCP servers
 
@@ -245,6 +245,19 @@ Each check has an **On** or **Off** switch and a hint that says what it reads or
 
 When a switched-on check needs a tool that is not installed, the tab also shows **Install a tool to enable a check**. **Copy command** copies the install command. OmaKeel never runs it. See [Opt-in intelligence](intel.md) for what each opt-in check sends.
 
+### Display
+
+The last card on **Checks** sets how OmaKeel looks. A click saves the choice at once and does not rescan. The chosen button starts with ✓.
+
+| Row | Choices | Key for `omakeel-scan config` |
+| --- | --- | --- |
+| **Colors** | **Theme default**, **Colorblind-safe**, **High contrast** | `palette`: `theme`, `colorblind`, `contrast` |
+| **Text size** | **Normal**, **Large** | `text_size`: `normal`, `large` |
+| **Borders** | **Normal**, **Strong** | `borders`: `normal`, `strong` |
+| **Bar icon** | **Always show**, **Hide when clear** | Omarchy's `alwaysShow` bar setting |
+
+**Colorblind-safe** shows status in blue (all clear), amber (warning) and vermilion-magenta (urgent), never red against green. **High contrast** uses brighter colours and pure black or white text. Every palette, Theme default included, shows a shape for every status: ▲ urgent, ◆ warning, ● quiet, ◔ snoozed, ✓ all clear, ○ dismissed. The bar shows the shape before the count, such as `▲ 3`, and `?` or `…` when it cannot say or is scanning. See [Display and accessibility](board.md#display-and-accessibility).
+
 ### Snoozed
 
 Press the **Snoozed** filter on the **Findings** tab to list the findings you acknowledged. They do not count toward the bar. The **All** filter lists them too. See [Snoozes](snoozes.md).
@@ -255,7 +268,7 @@ Press the **Dismissed** filter on the **Findings** tab to list the findings you 
 
 ## Quick Start on the board
 
-Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
+Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent (▲), Warning (◆), and Quiet (●) mean, where to pick **Colorblind-safe** colours, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
 
 **Open full Help** opens this page on the [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. The address is fixed in the plugin. To close the Quick Start, press **?** again, press **Back to the board**, or press `Esc`.
 
@@ -328,8 +341,10 @@ If you select another finding or close the board before you confirm, the confirm
 | `Page Down`, `Page Up` | Quick Start open | Scroll the Quick Start by a page |
 | `Esc` | Quick Start open | Closes the Quick Start and leaves the board open |
 | `Esc` | Anywhere else on the board, also in the search box | Closes the board |
+| `Tab`, `Shift+Tab` | Anywhere on the board | Moves to the next or previous button, link, OWASP chip, fix command box, or the grip, and draws a ring around it |
+| `Enter`, `Space` | On the focused item | Presses it. On the grip, returns the board to the default size |
 
-On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. They scroll the tab or the Quick Start instead, and while the Quick Start is open `Tab` does not reach the search box under it.
+The focus ring shows only after you press `Tab`. A click with the pointer hides it again, while `Enter` or `Space` keeps it, even with the pointer resting on the button. On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. They scroll the tab or the Quick Start instead, and while the Quick Start is open `Tab` does not reach the search box under it.
 
 ### Mouse
 
@@ -374,7 +389,7 @@ python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  #
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded
 python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers, skills and risky settings
-python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan (not if refused: exit 2 or 4)
+python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan (not if refused: exit 2, 3 or 4)
 python3 bin/omakeel-scan read-latest                       # print latest.json, for the bar and the board
 python3 bin/omakeel-scan open-check -- /etc/pacman.conf    # print the folder or text file that is safe to open
 python3 bin/omakeel-scan --help                            # list the commands
@@ -383,7 +398,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 - `exposure:tcp:9000` is an example. Take a real finding id from `status`.
 - `--days` accepts only `7` or `30`.
 - `unsnooze` does not check that the finding id exists. An unknown id also exits with `0`.
-- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself after it pins (exit `0`) or finds the drift changed (exit `5`), but not when it refuses with exit `2` (not a drift) or `4` (a server set up more than once). `dismiss` rescans by itself whenever it gets past its first checks.
+- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself after it pins (exit `0`) or finds the drift changed (exit `5`), but not when it refuses with exit `2` (not a drift), `3` (no scan yet) or `4` (a server set up more than once). That rescan is a full scan: it can also rewrite `agents-baseline.json` for a server or skill the baseline does not know yet, or the settings of a pending config, also after exit `5`, and refresh the KEV and opt-in caches. See [AI agent and MCP audit](agent-audit.md#drift-and-the-pin-workflow). `dismiss` rescans by itself whenever it gets past its first checks.
 - `open-check` only prints the answer. It opens nothing.
 - Add `--help` after a command to see its options, for example `python3 bin/omakeel-scan snooze --help`.
 
@@ -401,7 +416,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | --- | --- |
 | `~/.local/state/omakeel/latest.json` | The last scan |
 | `~/.local/state/omakeel/snoozes.json` | Your snoozes and dismissals |
-| `~/.config/omakeel/config.json` | The check switches |
+| `~/.config/omakeel/config.json` | The check switches, the board size, and the Display choices |
 
 If you set `XDG_STATE_HOME` or `XDG_CONFIG_HOME`, OmaKeel uses those folders instead.
 

@@ -12,17 +12,17 @@ It also audits the AI agent setup in your home folder (Claude Code, Codex, Gemin
 
 | Level | Bar | Examples |
 | --- | --- | --- |
-| **Urgent** (red) | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block, an AI agent base URL that sends requests to an unknown host |
-| **Warning** (amber) | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks, a plaintext key or risky flag in an agent setting, a hidden or injected instruction in an agent file |
-| **Quiet** | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed, symlinks that leave your home folder |
+| **Urgent** ▲ | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block, an AI agent base URL that sends requests to an unknown host |
+| **Warning** ◆ | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks, a plaintext key or risky flag in an agent setting, a hidden or injected instruction in an agent file |
+| **Quiet** ● | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed, symlinks that leave your home folder |
 
-The full rules, with the reasons for each decision, are in [docs/scoring.md](docs/scoring.md).
+Each level has its own shape on the bar, the card and the board, so it never depends on telling red from green. For colours made for colorblind eyes, choose **Checks** > **Display** > **Colors** > **Colorblind-safe** on the board; see [Accessibility](#accessibility). The full rules, with the reasons for each decision, are in [docs/scoring.md](docs/scoring.md).
 
 ## Features
 
-- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those.
+- **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those, after the shape of the worst one: `▲ 3` when something is urgent, `◆ 2` for warnings only.
 - **Never a false all-clear.** When a check could not run (arch-audit is missing or failed, or CISA's exploited list is not available), the bar shows a neutral **?** and the card names what was not checked. Switch the category off to opt out. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
-- **Compact bar peek.** A click opens a short card with one headline (the alert count, what could not be checked, or the all-clear), the last scan, up to three urgent or warning titles, and **Open board**. Quiet findings stay off this card. The count tiles and tab counts live on the board.
+- **Compact bar peek.** A click opens a short card with one headline, led by its state's shape (the alert count, what could not be checked, or the ✓ all-clear), the last scan, up to three urgent or warning titles, an **Always show icon in bar** button that reads **On** or **Off**, **Rescan**, and **Open board**. Quiet findings stay off this card. The count tiles and tab counts live on the board.
 - **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with count tiles, a **System posture** strip (kernel, reboot, firewall), live counts on every filter tab, search, snoozes, detail cards, and one-click **Pin this change** for a reviewed AI agent drift and **Dismiss as expected** for an expected warning or quiet finding.
 - **Quick Start on the board.** Press **?** in the board header for a short tour: what each level means, how to move around and resize the board, what OmaKeel checks, and what it never does. **Open full Help** opens the [Help page](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. `Esc` closes the tour first, then the board.
 - **Detail cards.** Each finding's detail pane is split into **Overview**, **Proof & location**, **CVEs**, and **Recommended fix**. AI agent and MCP findings also get an **OWASP tags and references** card, with chips such as `MCP01` that link to the matching OWASP page.
@@ -47,11 +47,14 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. |
+| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield and a check mark (✓), with no count and no alert color. A click still opens the card. Turn it on or off from the bar card, or from **Checks** > **Display** > **Bar icon** on the board. |
+| **Colors** (`palette`) | Theme default | **Colorblind-safe** or **High contrast** recolour every status with blue, amber and vermilion-magenta, never red against green. Every status has its own shape in every palette. |
+| **Text size** (`text_size`) | Normal | **Large** draws the board's and the card's text 1.25 times as large. The board's smallest size grows to 800×525 so a finding row still fits. |
+| **Borders** (`borders`) | Normal | **Strong** draws solid 2 px borders around tiles, cards, badges and notices. |
 
 The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. The size you drag the board to is saved in the same file, as `board_width` and `board_height`, and `board_expanded` while it is expanded. `host_cves`, `kernel`, `exposure` and `agents` are on by default. `osv`, `circl`, `kev_notify`, `firmware` and `stale_apps` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
 
-With the default (off), OmaKeel stays hidden while the machine is clean. To look at the icon on a clean machine, turn the setting on, then off again when you are done:
+With the default (off), OmaKeel stays hidden while the machine is clean. To keep the icon on the bar, use the **Always show icon in bar** row on the bar card, just above **Rescan**, whose button reads **On** or **Off**, or **Checks** > **Display** > **Bar icon** on the board. Both change only OmaKeel's own `alwaysShow` key, through Omarchy's `omarchy bar set`, and never edit `shell.json` themselves. From a terminal:
 
 ```bash
 omarchy bar set io.github.il00k.omakeel alwaysShow true --json    # show the icon while clean
@@ -65,6 +68,18 @@ Keep `--json`, so the value is saved as a boolean. The change applies to the run
 ```
 
 If the bar does not update after an edit, run `omarchy-shell shell reloadPlugins`.
+
+## Accessibility
+
+On the board, open **Checks** and scroll to **Display**. Each choice applies to the board and the bar card at once, and the defaults keep the usual colours.
+
+- **Colors**: **Colorblind-safe** uses blue for all clear, amber for warnings, and vermilion-magenta for urgent, with no green. **High contrast** uses brighter colours and pure black or white text. Both are measured against WCAG on dark and light Omarchy themes.
+- **Shapes**: every status has its own shape, in every palette, Theme default included. ▲ urgent, ◆ warning, ● quiet, ◔ snoozed, ○ dismissed, ✓ all clear, ? not checked, … scanning. The bar shows it beside the count, for example `▲ 3`, so urgent and warnings-only never differ by colour alone.
+- **Text size** and **Borders**: **Large** text and **Strong** 2 px borders.
+- **Keyboard**: `Tab` reaches every button, link and chip on the board and draws a clear ring around it. `Enter` or `Space` presses it.
+- **Calm**: nothing flashes or pulses.
+
+See [docs/board.md](docs/board.md#display-and-accessibility) for the details and the terminal commands.
 
 ## Open the board
 
@@ -80,7 +95,7 @@ Because the plugin declares both `bar-widget` and `panel`, those shell commands 
 
 ### Board size
 
-The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill most of the screen, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom corner (right, or left in a right-to-left language) to draw the board out to any size that fits your screen, between 640×420 and the screen edges. The board remembers the size you drag it to and whether it was expanded, also after the shell restarts. Double-click the grip to return to the default size and forget the saved one.
+The board opens as a compact card (up to 980×680). Press **Expand** in the header, or `F11`, to fill most of the screen, and press **Restore** or `F11` again to go back. You can also drag the grip in the bottom corner (right, or left in a right-to-left language) to draw the board out to any size that fits your screen, between 640×420 (800×525 with **Large** text) and the screen edges. The board remembers the size you drag it to and whether it was expanded, also after the shell restarts. Double-click the grip to return to the default size and forget the saved one.
 
 ## Requirements
 

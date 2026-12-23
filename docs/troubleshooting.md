@@ -15,7 +15,7 @@ The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 
 - A scan has run. The card says "No scan yet" otherwise. Press **Rescan**. While the first scan runs, the icon shows "…" and the card says "Scanning this machine".
 - `status` shows `urgent 0 warning 0`. Quiet findings alone never show the icon. Open the board to see them.
-- **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
+- **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine: on the board, **Checks** > **Display** > **Bar icon** > **Always show**, or see [Settings](../README.md#settings).
 - The finding is not snoozed or dismissed. Snoozed and dismissed findings never count. The **Snoozed** and **Dismissed** tabs on the board list them.
 
 ## The icon shows "?"
@@ -170,6 +170,20 @@ The scanner pins each server and skill the first time it sees it. A change after
 ## A config "gained a riskier setting"
 
 The first scan records which risky settings each agent and MCP config has. A file that later adds one, such as `bypassPermissions`, an `npx -y` package without a version, or a new remote MCP host, is flagged until you accept it. Formatting, renames and removed risks are never flagged. If you added the setting, press **Pin this change**, or run `omakeel-scan agents-pin`. Otherwise remove it. OmaKeel never edits the file.
+
+## "The bar icon setting was not changed"
+
+The card's **Always show icon in bar** button and the board's **Bar icon** row ask Omarchy to change the setting with `omarchy bar set`. That fails while OmaKeel is not on the bar yet. Add OmaKeel to the bar first, then try again. From a terminal:
+
+```bash
+omarchy bar put io.github.il00k.omakeel
+```
+
+Run `omarchy bar get io.github.il00k.omakeel alwaysShow` to see the value Omarchy has saved. It prints nothing and exits 1 while the setting is unset, which means off.
+
+## The colours did not change
+
+The **Display** choices reach the board and the card through `latest.json`, so they need a scan to have run once. Run `omakeel-scan config` to see what is saved. A value in `~/.config/omakeel/config.json` that is misspelled, has the wrong type, or is too long counts as the default, so fix it with `omakeel-scan config --set palette=colorblind` rather than by hand. The shapes show in every palette. In **Theme default** a shape keeps your theme's own colour only where that colour clears 3:1 on the background, on its own tint and on a selected row. A fainter theme colour, such as a muted gray, gives way to the text colour for the shape, and the tint keeps the theme's colour.
 
 ## Reset everything
 
