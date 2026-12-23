@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import tempfile
 import unittest
@@ -571,6 +572,80 @@ class RuntimeDiscoveryTests(BoxTestCase):
         calls = [(c, o) for c, o in zip(self.box.last_run.calls, self.box.last_run.options) if c[0] == self.box.mise_path]
         self.assertEqual([c for c, _ in calls], [[self.box.mise_path, "ls", "--json"]])
         self.assertEqual(calls[0][1]["cwd"], "/")
+
+    def test_mise_gets_private_state_cache_and_tmp_folders_inside_omakeels_cache(self):
+        self.box.mise()
+        old = dict(os.environ)
+        os.environ.update({"XDG_STATE_HOME": "/home/me/.local/state", "XDG_CACHE_HOME": "/home/me/.cache",
+                           "MISE_CACHE_DIR": "/home/me/.cache/mise", "MISE_STATE_DIR": "/home/me/.local/state/mise"})
+        try:
+            self.box.scan()
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        env = next(o["env"] for c, o in zip(self.box.last_run.calls, self.box.last_run.options) if c[0] == self.box.mise_path)
+        cache = os.path.join(self.box.env["XDG_CACHE_HOME"], "omakeel")
+        for name in ("MISE_STATE_DIR", "MISE_CACHE_DIR", "MISE_TMP_DIR"):
+            self.assertTrue(env[name].startswith(cache + os.sep), f"{name} is {env[name]}")
+        self.assertNotIn("XDG_STATE_HOME", env)
+        self.assertNotIn("XDG_CACHE_HOME", env)
+        self.assertEqual((env["MISE_OFFLINE"], env["MISE_AUTO_INSTALL"], env["MISE_NOT_FOUND_AUTO_INSTALL"]), ("1", "0", "0"))
+        self.assertEqual([n for n in os.listdir(cache) if n.startswith("mise-")], [], "the private folder is removed after the run")
+
+    def test_a_mise_that_writes_its_state_never_writes_into_home(self):
+        self.box.mise()
+        listing = machine_fixture("mise-ls.json").replace("@HOME@", self.box.home)
+        seen = []
+
+        def mise_like(argv):
+            env = self.box.last_run.options[-1]["env"]
+            # Like real mise: state goes to MISE_STATE_DIR, else XDG_STATE_HOME/mise, else ~/.local/state/mise.
+            state_dir = env.get("MISE_STATE_DIR") or os.path.join(env.get("XDG_STATE_HOME") or os.path.join(env["HOME"], ".local", "state"), "mise")
+            cache_dir = env.get("MISE_CACHE_DIR") or os.path.join(env.get("XDG_CACHE_HOME") or os.path.join(env["HOME"], ".cache"), "mise")
+            for folder in (os.path.join(state_dir, "tracked-configs"), os.path.join(state_dir, "incomplete-installs"), cache_dir):
+                # Never write outside this test's folder, whatever the code under test passes.
+                if not os.path.realpath(folder).startswith(os.path.realpath(self.tmp.name) + os.sep):
+                    seen.append(folder)
+                    return 0, listing, ""
+                os.makedirs(folder, exist_ok=True)
+                seen.append(folder)
+            write(os.path.join(state_dir, "tracked-configs", "abc"), "x")
+            return 0, listing, ""
+        self.box.routes[f"{self.box.mise_path} ls"] = mise_like
+        doc = self.box.scan()
+        self.assertTrue(seen)
+        for folder in seen:
+            self.assertTrue(os.path.realpath(folder).startswith(os.path.realpath(self.tmp.name) + os.sep),
+                            f"mise was pointed outside OmaKeel's folders: {folder}")
+        self.assertFalse(os.path.exists(os.path.join(self.box.home, ".local", "state", "mise")))
+        self.assertFalse(os.path.exists(os.path.join(self.box.home, ".cache", "mise")))
+        for folder in seen:
+            self.assertFalse(os.path.exists(folder), f"{folder} is cleaned up")
+        self.assertIn("runtime:node:26.13.1", self.ids(doc, "runtime:"), "the inventory is still read")
+
+    @unittest.skipUnless(shutil.which("mise"), "needs mise installed")
+    def test_the_real_mise_writes_nothing_outside_the_private_folder(self):
+        home = os.path.join(self.tmp.name, "realhome")
+        install = os.path.join(home, ".local", "share", "mise", "installs", "node", "26.13.1", "bin")
+        write(os.path.join(install, "node"), "", 0o755)
+        write(os.path.join(home, ".config", "mise", "config.toml"), '[tools]\nnode = "26.13.1"\n')
+        cache = os.path.join(self.tmp.name, "omakeel-cache")
+        before = ReadOnlyTests.snapshot(home)
+        old = dict(os.environ)
+        for name in ("MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_GLOBAL_CONFIG_FILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+            os.environ.pop(name, None)
+        try:
+            with runtimes.private_dirs(cache) as private:
+                state_name, out = runtimes.run_tool(collect.run_command, home, os.path.realpath(shutil.which("mise")),
+                                                    "ls", "--json", private=private)
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertEqual(state_name, "ok", out[:200])
+        self.assertEqual(ReadOnlyTests.snapshot(home), before, "real mise wrote into HOME")
+        listed, _ = runtimes.parse_mise(out)
+        self.assertEqual([(i["tool"], i["version"], i["active"]) for i in listed], [("node", "26.13.1", True)])
+        self.assertEqual(os.listdir(cache), [], "the private folder is removed")
 
     def test_shims_are_never_run_and_mise_install_folders_are_read_by_name(self):
         self.box.mise()

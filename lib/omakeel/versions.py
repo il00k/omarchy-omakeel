@@ -284,7 +284,7 @@ def _range_state(version_key, events):
     """(affected, fixed text or None) for one OSV range. Raises RangeError on an unreadable event."""
     if not isinstance(events, list) or not events or len(events) > MAX_EVENTS:
         raise RangeError("no events")
-    ordered = []
+    ordered, limits = [], []
     for event in events:
         if not isinstance(event, dict) or len(event) != 1:
             raise RangeError("an event OmaKeel cannot read")
@@ -292,9 +292,14 @@ def _range_state(version_key, events):
         if kind not in ("introduced", "fixed", "last_affected", "limit"):
             raise RangeError("an event OmaKeel cannot read")
         if kind == "limit":
+            # The OSV schema: no version at or past a limit is affected, and "*" means no limit at all.
+            if value != "*":
+                limits.append(_event_key(value))
             continue
         ordered.append((_event_key(value), {"introduced": 0, "last_affected": 1, "fixed": 2}[kind], kind, value))
     ordered.sort()
+    if any(limit <= version_key for limit in limits):
+        return False, None
     affected = False
     for event_key, _, kind, _ in ordered:
         if kind == "introduced" and event_key <= version_key:

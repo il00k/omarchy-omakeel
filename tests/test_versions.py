@@ -133,6 +133,19 @@ class OsvAffectedTests(unittest.TestCase):
         self.assertEqual(versions.osv_affected("2.0.0", last, "Linux", "Kernel"), (True, None))
         self.assertEqual(versions.osv_affected("2.0.1", last, "Linux", "Kernel"), (False, None))
 
+    def test_a_limit_ends_a_range_like_the_osv_schema_says(self):
+        limited = self.affected([{"introduced": "0"}, {"limit": "6.0.0"}])
+        self.assertEqual(versions.osv_affected("7.3.10", limited, "Linux", "Kernel"), (False, None))
+        self.assertEqual(versions.osv_affected("6.0.0", limited, "Linux", "Kernel"), (False, None))
+        self.assertEqual(versions.osv_affected("5.15.0", limited, "Linux", "Kernel"), (True, None))
+        unlimited = self.affected([{"introduced": "5.0.0"}, {"fixed": "7.3.11"}, {"limit": "*"}])
+        self.assertEqual(versions.osv_affected("7.3.10", unlimited, "Linux", "Kernel"), (True, "7.3.11"))
+        both = self.affected([{"introduced": "6.0.0"}, {"fixed": "7.4.0"}, {"limit": "7.0.0"}])
+        self.assertEqual(versions.osv_affected("7.3.10", both, "Linux", "Kernel"), (False, None))
+        self.assertEqual(versions.osv_affected("6.5.0", both, "Linux", "Kernel"), (True, "7.4.0"))
+        odd = self.affected([{"introduced": "0"}, {"limit": "seven"}])
+        self.assertEqual(versions.osv_affected("7.3.10", odd, "Linux", "Kernel"), (None, None))
+
     def test_an_exact_version_list_counts(self):
         data = self.affected(versions_list=["26.13.1"])
         self.assertEqual(versions.osv_affected("26.13.1", data, "Linux", "Kernel"), (True, None))

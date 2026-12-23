@@ -512,7 +512,7 @@ def machine_scan(config, paths, now, deps, facts, running):
     kev_cves = facts["kev"]["cves"] if facts["kev"]["status"] != "off" else kev.load(paths.kev_cache, now, deps.fetch).as_facts()["cves"]
     out["machine_kev"] = kev_cves
     if runtimes_on:
-        out["runtimes"] = runtimes.gather(deps.run, paths.home, deps.which, feeds, arch_cves)
+        out["runtimes"] = runtimes.gather(deps.run, paths.home, deps.which, feeds, arch_cves, paths.cache_dir)
     if kernel_on:
         sources = deps.sources
         release = kernel.running_release(sources.proc_dir, running)

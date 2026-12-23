@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import subprocess
+import tempfile
 from dataclasses import dataclass
 
 from . import agents, osv, parse, upstream, versions
@@ -45,8 +47,11 @@ KERNEL_PACKAGES = ("linux", "linux-lts", "linux-zen", "linux-hardened", "linux-o
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._+@%,:=~/-]{0,4095}", re.ASCII)
 MISE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9:/_.@-]{0,80}", re.ASCII)
 OWNED = re.compile(r"(/\S{1,4095}) is owned by ([A-Za-z0-9@._+][A-Za-z0-9@._+-]{0,127}) (\S{1,128})", re.ASCII)
-ENV_KEEP = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-            "MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_CACHE_DIR", "MISE_GLOBAL_CONFIG_FILE")
+# Where mise reads its settings and installs from. Its state, cache and temporary folders are never passed
+# through: mise writes there even for `mise ls` (tracked-configs, incomplete-installs), so they point at a
+# private folder in OmaKeel's own cache instead (see private_dirs).
+ENV_KEEP = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_GLOBAL_CONFIG_FILE")
+MISE_PRIVATE = ("MISE_STATE_DIR", "MISE_CACHE_DIR", "MISE_TMP_DIR")
 TOOL_ID = "tool:mise"
 PREFIX = "runtime:"
 
@@ -120,19 +125,45 @@ def command(*words):
     raise Refused(f"{name} {' '.join(words[1:2])} is not a read-only command OmaKeel runs")
 
 
-def scrubbed_env(home, environ=None):
-    """The environment every machine scan command gets: nothing from the user's shell but mise's folders."""
+def scrubbed_env(home, environ=None, private=None):
+    """The environment every machine scan command gets: nothing from the user's shell but mise's read folders.
+
+    private, when given, is a folder inside OmaKeel's cache: mise's state,
+    cache and temporary folders go there, so mise writes nothing of the
+    user's. mise's auto-install switches are off as well.
+    """
     source = os.environ if environ is None else environ
     env = {"PATH": "/usr/bin:/bin", "HOME": home, "LC_ALL": "C", "LANG": "C", "NO_COLOR": "1",
-           "COREPACK_ENABLE_NETWORK": "0", "MISE_OFFLINE": "1"}
+           "COREPACK_ENABLE_NETWORK": "0", "MISE_OFFLINE": "1", "MISE_AUTO_INSTALL": "0",
+           "MISE_NOT_FOUND_AUTO_INSTALL": "0", "MISE_EXEC_AUTO_INSTALL": "0", "MISE_TASK_RUN_AUTO_INSTALL": "0"}
     for name in ENV_KEEP:
         value = source.get(name)
         if isinstance(value, str) and value.startswith("/") and len(value) <= 4096 and not any(ord(c) < 32 for c in value):
             env[name] = value
+    if private:
+        for name, sub in zip(MISE_PRIVATE, ("state", "cache", "tmp")):
+            env[name] = os.path.join(private, sub)
     return env
 
 
-def run_tool(run, home, *words):
+class private_dirs:
+    """A fresh folder inside OmaKeel's cache for one mise run, removed afterwards (a context manager)."""
+
+    def __init__(self, cache_dir):
+        self.cache_dir = cache_dir
+        self.path = None
+
+    def __enter__(self):
+        os.makedirs(self.cache_dir, mode=0o700, exist_ok=True)
+        self.path = tempfile.mkdtemp(prefix="mise-", dir=self.cache_dir)
+        return self.path
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.path, ignore_errors=True)
+        return False
+
+
+def run_tool(run, home, *words, private=None):
     """(state, stdout) for one allowed command, run from "/" with the scrubbed environment.
 
     state is ok, missing (no such program), failed (a timeout, an error, or
@@ -141,7 +172,7 @@ def run_tool(run, home, *words):
     """
     argv = command(*words)
     try:
-        code, out, _ = run(argv, TIMEOUT, cwd="/", env=scrubbed_env(home))
+        code, out, _ = run(argv, TIMEOUT, cwd="/", env=scrubbed_env(home, private=private))
     except FileNotFoundError:
         return "missing", ""
     except (OSError, subprocess.TimeoutExpired):
@@ -495,7 +526,7 @@ def path_installs(run, home, which, realpath=os.path.realpath):
     return found
 
 
-def discover(run, home, which, realpath=os.path.realpath):
+def discover(run, home, which, cache_dir, realpath=os.path.realpath):
     """{state, installs, dropped}: every install found, before any upstream lookup. state is ok or mise-failed.
 
     mise is run only when its real file is named mise and passes the same
@@ -506,7 +537,14 @@ def discover(run, home, which, realpath=os.path.realpath):
     if isinstance(mise, str) and os.path.isabs(mise) and SAFE_PATH.fullmatch(mise):
         real = realpath(mise)
         safe = SAFE_PATH.fullmatch(real) and os.path.basename(real) == "mise" and _safe_to_run(real)
-        status, out = run_tool(run, home, real, "ls", "--json") if safe else ("failed", "")
+        status, out = "failed", ""
+        if safe:
+            try:
+                with private_dirs(cache_dir) as private:
+                    status, out = run_tool(run, home, real, "ls", "--json", private=private)
+            except OSError:
+                # No private folder for mise's state means mise does not run: it would write into the user's.
+                status, out = "failed", ""
         if status == "ok":
             try:
                 listed, dropped = parse_mise(out)
@@ -663,9 +701,12 @@ def check(discovered, feeds, arch_cves):
             "complete": complete and feeds.complete()}
 
 
-def gather(run, home, which, feeds, arch_cves):
-    """The runtimes fact for this scan. Never raises for a failed command or lookup."""
-    return dict(check(discover(run, home, which), feeds, arch_cves), home=home)
+def gather(run, home, which, feeds, arch_cves, cache_dir):
+    """The runtimes fact for this scan. Never raises for a failed command or lookup.
+
+    cache_dir is OmaKeel's cache folder; mise's private folders live there for the length of one run.
+    """
+    return dict(check(discover(run, home, which, cache_dir), feeds, arch_cves), home=home)
 
 
 def off():
