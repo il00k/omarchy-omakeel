@@ -26,6 +26,10 @@ IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 IMAGE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}(?:@sha256:[0-9a-f]{64})?")
 COMPOSE_PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+# A Compose folder is shown, copied, and opened in a terminal, so it may hold
+# only letters, digits, spaces and . / _ + @ % , : = ~ -, never a character a
+# shell acts on ($ ` ; | & < > ( ) { } * ? ! # quotes or a backslash).
+COMPOSE_FOLDER = re.compile(r"/[\w ./+@%,:=~-]{0,4095}")
 DOCKER_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{1,9})?(Z|[+-]\d\d:\d\d)")
 
 
@@ -199,8 +203,7 @@ def parse_docker_containers(text):
             "reference": reference if IMAGE_REFERENCE.fullmatch(reference) else None,
             "running": running == "true",
             "project": project if COMPOSE_PROJECT.fullmatch(project) else None,
-            # A folder is only a hint for the board: it must be an absolute path with no control characters.
-            "folder": folder if folder.startswith("/") and folder.isprintable() and len(folder) <= 4096 else None,
+            "folder": folder if COMPOSE_FOLDER.fullmatch(folder) else None,
         })
     return containers
 
