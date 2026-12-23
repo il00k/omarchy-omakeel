@@ -1034,6 +1034,32 @@ class ReviewTests(DeepCase):
         self.assertEqual((notice["kind"], notice["level"], notice["params"]), ("tool-docker-scan-over", "quiet", {"count": 1, "max": 2}))
         self.assertEqual(notice["dismissBlock"], "coverage")
 
+    def test_the_cap_and_exploited_list_notices_are_resolved_only_with_proof(self):
+        for n in (1, 2, 3):
+            self.shop(n, running=False)
+        self.turn_on()
+        self.machine.invoke("config", "--set", "host_cves=off")
+        with mock.patch.object(dockerscan, "MAX_IMAGES", 2):
+            first = self.deep(self.scan())
+        self.assertTrue({dockerscan.OVER_ID, dockerscan.KEV_ID} <= set(first))
+        # Docker stops answering: the deep scan cannot run, so neither gap is proven closed.
+        self.docker.fail = (1, "", "Cannot connect to the Docker daemon. Is the docker daemon running?\n")
+        doc = self.scan(now=NOW + 60)
+        self.assertNotIn(dockerscan.OVER_ID, doc["drift"]["resolvedIds"])
+        self.assertNotIn(dockerscan.KEV_ID, doc["drift"]["resolvedIds"])
+
+    def test_the_cap_and_exploited_list_notices_are_resolved_once_checked_again(self):
+        for n in (1, 2, 3):
+            self.shop(n, running=False)
+        self.turn_on()
+        self.machine.invoke("config", "--set", "host_cves=off")
+        with mock.patch.object(dockerscan, "MAX_IMAGES", 2):
+            self.scan()
+        self.write_kev("CVE-2026-1111")
+        doc = self.scan(now=NOW + 60)
+        self.assertIn(dockerscan.OVER_ID, doc["drift"]["resolvedIds"])
+        self.assertIn(dockerscan.KEV_ID, doc["drift"]["resolvedIds"])
+
     def test_a_missing_exploited_list_is_a_notice_only_when_host_cves_is_off(self):
         self.shop()
         self.turn_on()

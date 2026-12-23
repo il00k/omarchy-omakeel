@@ -808,6 +808,9 @@ def unproven(finding_id, settled):
         return not proven(VULN_PREFIX + finding_id[len(SCAN_FAILED_PREFIX):])
     if finding_id in (HOST_FAILED_ID, HOST_PARTIAL_ID):
         return not proven(PRIVILEGED_PREFIX)
+    # Every other notice is proven gone only when this scan settled its own id (see settled_prefixes).
+    if finding_id.startswith((TRIVY_ID, PENDING_ID, OVER_ID, KEV_ID)):
+        return not proven(finding_id)
     return False
 
 
@@ -815,7 +818,12 @@ def settled_prefixes(facts):
     """Finding-id prefixes whose absence this scan proves. An image not read this scan proves nothing."""
     if facts["state"] != "ok":
         return []
-    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID, OVER_ID, KEV_ID]
+    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID]
+    # Nothing past the cap only when the image list was whole; the exploited list only when it was read.
+    if facts["complete"]:
+        out.append(OVER_ID)
+    if facts.get("kevStatus") in ("fresh", "stale"):
+        out.append(KEV_ID)
     if facts["host"]["state"] == "ok" and facts["host"]["complete"]:
         out += list(HOST_PREFIXES)
     read = [image for image in facts["images"] if image["state"] == "ok"]
