@@ -207,7 +207,8 @@ def _container_fact(container, images, by_tag, now):
             digests.append(digest)
     return {
         "name": container["name"],
-        "image": container["reference"],
+        # A container started from an image id has no name to download again.
+        "image": container["reference"] if split else None,
         "imageId": container["imageId"],
         "ageDays": age,
         "built": _built(image.get("created"), age),
@@ -323,7 +324,9 @@ def _spec(finding_id, kind, params=None, fix=None, reach="none", candidates=(), 
 
 def _fix(container, kind):
     if container["compose"]:
-        return "docker compose up -d" if kind == "docker-image-replaced" else "docker compose pull && docker compose up -d"
+        # The project name, so a stack started with `-p` is the one started again, not a new one named after the folder.
+        project = f"docker compose -p {container['compose']}"
+        return f"{project} up -d" if kind == "docker-image-replaced" else f"{project} pull && {project} up -d"
     if kind == "docker-image-replaced" or container["pinned"] or not container["image"]:
         return None
     return f"docker pull {container['image']}"

@@ -46,7 +46,7 @@ test("the fix is a command to copy, and Compose, a pinned image and a replaced c
   assert.equal(plain.command, "docker pull postgres:16")
   assert.match(plain.guidance, /never runs/)
   const compose = M.fixPlan(sample("docker-image-old", "db-compose"), t)
-  assert.equal(compose.command, "docker compose pull && docker compose up -d")
+  assert.equal(compose.command, "docker compose -p site pull && docker compose -p site up -d")
   assert.match(compose.guidance, /folder shown under Proof & location/)
   const pinned = M.fixPlan(sample("docker-image-old", "pinned"), t)
   assert.equal(pinned.command, "")

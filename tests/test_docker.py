@@ -477,12 +477,24 @@ class FindingTests(DockerCase):
         self.assertTrue(finding["params"]["pinned"])
         self.assertIsNone(finding["fix"])
 
+    def test_a_container_started_from_an_image_id_offers_no_pull_of_that_id(self):
+        for reference in ("0123456789ab", image_id(1)):
+            with self.subTest(reference):
+                self.docker = FakeDocker()
+                self.machine.routes["docker container"] = self.machine.routes["docker image"] = self.docker
+                old = self.docker.image(1, ["nginx:latest"], age_days=400)
+                self.docker.container(1, "web", old, reference)
+                finding = self.docker_findings(self.scan())["docker:image:web"]
+                self.assertIsNone(finding["fix"])
+                self.assertEqual(finding["params"]["image"], "image " + image_id(1)[7:19])
+
     def test_a_compose_container_gets_the_compose_command_and_its_folder_as_evidence(self):
         folder = os.path.join(self.machine.home, "site")
         os.makedirs(folder)
-        self.web_container(age_days=400, project="site", folder=folder)
+        # A project started with `docker compose -p custom-name`: the folder alone would name another project.
+        self.web_container(age_days=400, project="custom-name", folder=folder)
         finding = self.docker_findings(self.scan())["docker:image:web"]
-        self.assertEqual(finding["fix"], "docker compose pull && docker compose up -d")
+        self.assertEqual(finding["fix"], "docker compose -p custom-name pull && docker compose -p custom-name up -d")
         self.assertTrue(finding["params"]["compose"])
         self.assertEqual(finding["evidence"]["openPath"], folder)
         self.assertEqual(finding["evidence"]["openKind"], "folder")
