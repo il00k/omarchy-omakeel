@@ -41,7 +41,7 @@ PAL = {
     "ok": "#a6e3a1", "muted": "#6c7086", "quiet": "#9399b2",
 }
 TONE = {"ok": "ok", "urgent": "urgent", "warning": "warning", "muted": "muted"}
-STATUS = {"urgent": "urgent", "warning": "warning", "quiet": "quiet", "snoozed": "muted"}
+STATUS = {"urgent": "urgent", "warning": "warning", "quiet": "quiet", "snoozed": "muted", "dismissed": "muted"}
 
 FONT = "'Noto Sans', sans-serif"
 MONO = "'Noto Sans Mono', 'DejaVu Sans Mono', monospace"
@@ -51,7 +51,7 @@ MONO = "'Noto Sans Mono', 'DejaVu Sans Mono', monospace"
 UI_KEYS = [
     "title", "scanned", "rescan", "board.close", "board.search", "board.select",
     "board.view.findings", "board.view.mcp", "board.view.checks",
-    "section.urgent", "section.warning", "section.quiet", "section.snoozed",
+    "section.urgent", "section.warning", "section.quiet", "section.snoozed", "section.dismissed",
     "posture.title", "card.overview", "card.cves", "card.paths", "card.proof", "card.fix",
     "board.owasp.title", "path.open-file", "path.open-folder", "path.copy", "proof.none",
     "fix.copy", "copy.fix", "copy.prompt", "copy.prompt.target", "send.button",
@@ -77,14 +77,14 @@ if (!sel) { process.stderr.write("no finding " + selectId + "\n"); process.exit(
 const ui = {}
 for (const key of JSON.parse(keysJson)) ui[key] = t(key)
 const counts = M.filterCounts(doc.findings)
-const tabText = { all: "filter.all", urgent: "section.urgent", warning: "section.warning", quiet: "section.quiet", snoozed: "section.snoozed" }
+const tabText = { all: "filter.all", urgent: "section.urgent", warning: "section.warning", quiet: "section.quiet", snoozed: "section.snoozed", dismissed: "section.dismissed" }
 const p = sel.params || {}
 const target = M.openTarget(sel.evidence)
 const out = {
   ui,
   scanned: M.fill(t("scanned"), [new Date(doc.scannedAt * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC"]),
   headline: M.barHeadline(doc.summary, doc.findings, t),
-  summary: { urgent: counts.urgent, warning: counts.warning, quiet: counts.quiet, snoozed: counts.snoozed },
+  summary: { urgent: counts.urgent, warning: counts.warning, quiet: counts.quiet, snoozed: counts.snoozed, dismissed: counts.dismissed },
   tabs: M.BOARD_FILTERS.map((f) => ({ filter: f, text: M.fill(t("filter.tab"), [t(tabText[f]), counts[f]]), active: f === "all" })),
   rows: M.boardFindings(doc.findings, "all", "").map((f) => ({
     id: f.id, title: M.describe(f, t).title, subtitle: M.rowSubtitle(f, t),
@@ -284,8 +284,9 @@ def draw(v):
         ("section.warning", counts["warning"], "warning"),
         ("section.quiet", counts["quiet"], None),
         ("section.snoozed", counts["snoozed"], None),
+        ("section.dismissed", counts["dismissed"], None),
     ]
-    tw = (cwidth - 3 * 10) / 4.0
+    tw = (cwidth - (len(tiles) - 1) * 10) / float(len(tiles))
     for i, (key, n, tone) in enumerate(tiles):
         tx = x0 + i * (tw + 10)
         if tone:
@@ -348,7 +349,11 @@ def draw(v):
             break
         if row["selected"]:
             c.rect(left_x, row_y, left_w, 48, fill="accent", alpha=0.14, rx=8)
-        c.rect(left_x + 12, row_y + 14, 8, 8, fill=STATUS[row["status"]], rx=4)
+        if row["status"] == "dismissed":
+            # A dismissed row is a hollow ring, as on the board.
+            c.rect(left_x + 13, row_y + 15, 6, 6, rx=3, stroke=STATUS["dismissed"], stroke_w=2)
+        else:
+            c.rect(left_x + 12, row_y + 14, 8, 8, fill=STATUS[row["status"]], rx=4)
         c.text(left_x + 28, row_y + 22, fit(row["title"], left_w - 44, 13, bold=True), 13, bold=True)
         c.text(left_x + 28, row_y + 38, fit(row["subtitle"], left_w - 44, 11), 11, alpha=0.9)
         row_y += 52

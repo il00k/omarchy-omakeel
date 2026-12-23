@@ -9,7 +9,7 @@ var MAX_INPUT = 16 * 1024 * 1024
 // The bar popover shows this many urgent/warning titles, then a count of the rest.
 var BAR_PREVIEW = 3
 var LEVELS = ["urgent", "warning", "quiet"]
-var BOARD_FILTERS = ["all", "urgent", "warning", "quiet", "snoozed"]
+var BOARD_FILTERS = ["all", "urgent", "warning", "quiet", "snoozed", "dismissed"]
 var CVE_ID = /^CVE-\d{4}-\d{4,}$/
 var ARCH_CVE = "https://security.archlinux.org/"
 var NVD_CVE = "https://nvd.nist.gov/vuln/detail/"
@@ -30,7 +30,7 @@ var KINDS = [
   "exposure-listener", "tool-arch-audit-missing", "tool-arch-audit-failed",
   "tool-kev-unavailable", "tool-kev-stale", "tool-firewall-unknown", "tool-ss-unavailable"
 ].concat(AGENT_KINDS, INTEL_KINDS)
-var WAKE_REASONS = ["fix-available", "severity-changed", "changed", "expired"]
+var WAKE_REASONS = ["fix-available", "severity-changed", "changed", "expired", "urgent", "cannot-dismiss"]
 
 // The latest.json document, or null when the text is missing, too large, or
 // not the schema this plugin reads. Findings with unknown levels or kinds are
@@ -51,7 +51,7 @@ function parseDocument(text) {
   return doc
 }
 
-var SUMMARY_COUNTS = ["urgent", "warning", "quiet", "snoozed"]
+var SUMMARY_COUNTS = ["urgent", "warning", "quiet", "snoozed", "dismissed"]
 
 // The summary with every count a whole number from 0 up, so the bar's count
 // and tooltip never show NaN, a negative, or a string from a corrupt file.
@@ -456,9 +456,17 @@ function cveLinks(finding, t) {
 
 function identity(key) { return key }
 
+// A finding's board tab. A dismissed finding is never also snoozed; an older
+// document without the field is read as not dismissed.
 function findingStatus(finding) {
   if (!finding) return ""
+  if (finding.dismissed === true) return "dismissed"
   return finding.snoozed === true ? "snoozed" : String(finding.level || "")
+}
+
+// Whether a finding is hidden from the bar: snoozed or dismissed.
+function isHidden(finding) {
+  return !!finding && (finding.snoozed === true || finding.dismissed === true)
 }
 
 function haystack(finding) {
@@ -569,7 +577,7 @@ function scrollTo(contentY, key, height, contentHeight, line) {
   return Math.max(0, Math.min(contentY + step, Math.max(0, contentHeight - height)))
 }
 
-// Urgent and warning titles for the bar popover. Quiet and snoozed findings
+// Urgent and warning titles for the bar popover. Quiet, snoozed and dismissed findings
 // stay off this list so the card never grows into a long scroll. Urgent
 // titles come first: the scanner lists packages by name, so a warning can
 // otherwise fill the peek while a later urgent finding is only counted.
@@ -580,7 +588,7 @@ function barPreview(findings, limit) {
   var list = Array.isArray(findings) ? findings : []
   for (var i = 0; i < list.length; i++) {
     var f = list[i]
-    if (!f || f.snoozed) continue
+    if (!f || isHidden(f)) continue
     if (f.level === "urgent") urgent.push(f)
     else if (f.level === "warning") warning.push(f)
   }
@@ -602,7 +610,15 @@ function indexOfFinding(rows, findingId) {
   return -1
 }
 
+// The all-clear line, with what is still on the board: quiet, snoozed, and
+// dismissed as expected.
 function quietSummary(summary, t) {
+  var line = clearLine(summary, t)
+  var dismissed = summary && summary.dismissed ? summary.dismissed : 0
+  return dismissed === 0 ? line : line + " " + fill(t("bar.dismissed"), [dismissed])
+}
+
+function clearLine(summary, t) {
   var quiet = summary && summary.quiet ? summary.quiet : 0
   var snoozed = summary && summary.snoozed ? summary.snoozed : 0
   if (quiet === 0 && snoozed === 0) return t("clear")
@@ -655,10 +671,10 @@ var SECONDARY_ALPHA = 0.9
 // BADGE_TINT is the red fill behind the KEV badge.
 var BADGE_TINT = 0.2
 
-// Live counts for every board tab. All includes snoozed findings; each status
-// tab counts the same rows boardFindings() lists for it.
+// Live counts for every board tab. All includes snoozed and dismissed
+// findings; each status tab counts the same rows boardFindings() lists for it.
 function filterCounts(findings) {
-  var out = { all: 0, urgent: 0, warning: 0, quiet: 0, snoozed: 0 }
+  var out = { all: 0, urgent: 0, warning: 0, quiet: 0, snoozed: 0, dismissed: 0 }
   var list = Array.isArray(findings) ? findings : []
   for (var i = 0; i < list.length; i++) {
     var f = list[i]
@@ -943,12 +959,107 @@ function isText(value) { return typeof value === "string" && value !== "" }
 // A line number from the scanner: a whole number from 1 up.
 function isLine(value) { return typeof value === "number" && value >= 1 && Math.floor(value) === value }
 
-// The subtitle under a board row: its context line, after "Snoozed" when the
-// finding is snoozed. The separator appears only between two parts.
+// The subtitle under a board row: its context line, after "Snoozed" or
+// "Dismissed" when the finding is hidden. The separator appears only between
+// two parts.
 function rowSubtitle(f, t) {
   var context = rowContext(f, t)
-  if (!f || f.snoozed !== true) return context
-  return context === "" ? t("section.snoozed") : t("section.snoozed") + " · " + context
+  var status = findingStatus(f)
+  if (status !== "snoozed" && status !== "dismissed") return context
+  var label = t("section." + status)
+  return context === "" ? label : label + " · " + context
+}
+
+// The board's level badge and dot level for a finding: hidden ones read as quiet.
+function shownLevel(f) {
+  if (!f) return "quiet"
+  return isHidden(f) ? "quiet" : String(f.level || "quiet")
+}
+
+// Why Dismiss is missing, for a key or password in a file and for urgent
+// findings. A drift has Pin instead, so it needs no note.
+var DISMISS_BLOCKS = { secret: "dismiss.block.secret", urgent: "dismiss.block.urgent", coverage: "dismiss.block.coverage" }
+
+// Which actions the detail pane offers for a finding. The scanner decides
+// canPin, canDismiss and dismissBlock (snooze.dismiss_refusal); the board
+// never keeps its own list of kinds. An older document without those fields,
+// or a drift without the pinToken of the change it shows, offers neither.
+function findingActions(f) {
+  var open = !!f && !isHidden(f)
+  var block = open && typeof f.dismissBlock === "string" ? f.dismissBlock : ""
+  return {
+    acknowledge: open,
+    pin: open && f.canPin === true && isText(f.pinToken),
+    dismiss: open && f.canDismiss === true && isText(f.fingerprint),
+    blocked: DISMISS_BLOCKS.hasOwnProperty(block) ? DISMISS_BLOCKS[block] : "",
+    restore: !!f && f.dismissed === true,
+    unsnooze: !!f && f.snoozed === true && f.dismissed !== true
+  }
+}
+
+// Pin, Dismiss and Restore from the board, as a small state machine. Each
+// action keeps the finding it was started on and a serial, so a result never
+// lands on a later action. phase: running while the scanner runs, rescanning
+// after a pin until the board has read the new scan, then done, changed
+// (the drift moved since the board showed it) or failed.
+var ACTION_IDLE = { kind: "", finding: "", phase: "", error: "", serial: 0 }
+var ACTION_TEXT = {
+  pin: { running: "action.pin.running", rescanning: "action.pin.rescanning", changed: "action.pin.changed", failed: "action.pin.failed" },
+  dismiss: { running: "action.dismiss.running", done: "action.dismiss.done", failed: "action.dismiss.failed" },
+  restore: { running: "action.restore.running", done: "action.restore.done", failed: "action.restore.failed" }
+}
+var ACTION_EXIT_CHANGED = 5
+
+// A pin names the card's pinToken, and a dismiss the card's fingerprint, so
+// the scanner acts only on what this card showed, even when a scan rewrote
+// latest.json in between.
+function actionArgs(kind, findingId, expect) {
+  if (typeof findingId !== "string" || findingId === "") return null
+  if (kind === "pin") return isText(expect) ? ["agents-pin", "--finding", findingId, "--expect", expect] : null
+  if (kind === "dismiss") return isText(expect) ? ["dismiss", findingId, "--expect", expect] : null
+  if (kind === "restore") return ["unsnooze", findingId]
+  return null
+}
+
+function actionWith(action, changes) {
+  var out = {}
+  for (var key in ACTION_IDLE) out[key] = changes.hasOwnProperty(key) ? changes[key] : action[key]
+  return out
+}
+
+function actionReduce(action, event) {
+  var current = action || ACTION_IDLE
+  if (!event) return current
+  if (event.type === "start") {
+    if (actionArgs(event.kind, event.finding, event.expect) === null || current.phase === "running") return current
+    return actionWith(current, { kind: event.kind, finding: event.finding, phase: "running", error: "", serial: current.serial + 1 })
+  }
+  if (event.type === "exited") {
+    if (event.serial !== current.serial || current.phase !== "running") return current
+    if (event.exitCode === 0) return actionWith(current, { phase: current.kind === "pin" ? "rescanning" : "done" })
+    if (current.kind === "pin" && event.exitCode === ACTION_EXIT_CHANGED) return actionWith(current, { phase: "changed" })
+    return actionWith(current, { phase: "failed", error: typeof event.error === "string" ? event.error : "" })
+  }
+  // The board has read the scan the pin started, so the card is gone.
+  if (event.type === "read") return current.phase === "rescanning" ? actionWith(ACTION_IDLE, { serial: current.serial }) : current
+  // A result belongs to the card it came from; picking another clears it.
+  if (event.type === "select") {
+    if (current.phase === "running" || current.phase === "rescanning" || event.finding === current.finding) return current
+    return actionWith(ACTION_IDLE, { serial: current.serial })
+  }
+  return current
+}
+
+// The action's progress or result in words, or "" when there is none to show
+// on this card. Running and rescanning show on any card, as the board is busy.
+function actionText(action, selectedId, t) {
+  if (!action || action.phase === "") return ""
+  var busy = action.phase === "running" || action.phase === "rescanning"
+  if (!busy && action.finding !== selectedId) return ""
+  var keys = ACTION_TEXT.hasOwnProperty(action.kind) ? ACTION_TEXT[action.kind] : null
+  if (!keys || !keys.hasOwnProperty(action.phase)) return ""
+  if (action.phase !== "failed") return t(keys[action.phase])
+  return fill(t(keys.failed), [action.error !== "" ? action.error : t("action.failed.unknown")])
 }
 
 // The version line for the detail pane. It names the installed version, the

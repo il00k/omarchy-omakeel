@@ -16,7 +16,7 @@ The icon is hidden on purpose while nothing is urgent or a warning. Check that:
 - A scan has run. The card says "No scan yet" otherwise. Press **Rescan**. While the first scan runs, the icon shows "…" and the card says "Scanning this machine".
 - `status` shows `urgent 0 warning 0`. Quiet findings alone never show the icon. Open the board to see them.
 - **Always show icon in bar** is off, which is the default. Turn it on to keep the icon visible on a clean machine; see [Settings](../README.md#settings).
-- The finding is not snoozed. Snoozed findings never count. The **Snoozed** tab on the board lists them.
+- The finding is not snoozed or dismissed. Snoozed and dismissed findings never count. The **Snoozed** and **Dismissed** tabs on the board list them.
 
 ## The icon shows "?"
 
@@ -90,7 +90,7 @@ The Docker check runs `docker ps`. It needs your user to reach the Docker daemon
 
 ## A snooze did not hold
 
-A snooze ends early when the finding changes. The board says why on the snoozed finding or on the scan where it woke. See [snoozes](snoozes.md#when-a-snooze-ends-early).
+A snooze or a dismissal ends early when the finding changes, and a dismissal also ends when the finding becomes urgent. The board says why on the scan where it woke. See [snoozes](snoozes.md#when-a-snooze-ends-early).
 
 ## The kernel reboot finding stays after I rebooted
 
@@ -165,11 +165,11 @@ OmaKeel reports the setting name and the line number, never the value. Move the 
 
 ## An MCP server or skill is marked as changed
 
-The scanner pins each server and skill the first time it sees it. A change after that is drift. If you made the change on purpose, run `omakeel-scan agents-pin` to accept the current state. Otherwise restore the previous version.
+The scanner pins each server and skill the first time it sees it. A change after that is drift. If you made the change on purpose, press **Pin this change** on the finding, or run `omakeel-scan agents-pin` to accept the whole current state. If one file sets up the same MCP server more than once, for example under both `mcpServers` and `mcp`, its card has no **Pin this change**, and `agents-pin --finding` refuses it with exit code 4: remove or rename the copy you do not use, then pin the one you keep. Otherwise restore the previous version. If the board says "It changed again since the board showed it", the file changed after the scan it showed: look at the new change, then pin again.
 
 ## A config "gained a riskier setting"
 
-The first scan records which risky settings each agent and MCP config has. A file that later adds one, such as `bypassPermissions`, an `npx -y` package without a version, or a new remote MCP host, is flagged until you accept it. Formatting, renames and removed risks are never flagged. If you added the setting, run `omakeel-scan agents-pin`. Otherwise remove it. OmaKeel never edits the file.
+The first scan records which risky settings each agent and MCP config has. A file that later adds one, such as `bypassPermissions`, an `npx -y` package without a version, or a new remote MCP host, is flagged until you accept it. Formatting, renames and removed risks are never flagged. If you added the setting, press **Pin this change**, or run `omakeel-scan agents-pin`. Otherwise remove it. OmaKeel never edits the file.
 
 ## Reset everything
 

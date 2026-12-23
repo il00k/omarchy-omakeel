@@ -20,6 +20,24 @@ EXIT_OK = 0
 EXIT_UNKNOWN_FINDING = 2
 EXIT_NO_SCAN = 3
 EXIT_REFUSED = 4
+EXIT_CHANGED = 5
+
+# The plain-words reason a finding cannot be dismissed for good, by snooze.dismiss_refusal.
+DISMISS_REFUSED = {
+    "secret": ("A key or password in a file can't be dismissed for good. Move it out of the file, "
+               "or snooze it for 7 or 30 days while you do."),
+    "drift": ("A changed AI agent setup can't be dismissed. If you trust the change, pin it: "
+              "omakeel-scan agents-pin --finding {id}"),
+    "urgent": "Urgent findings can't be dismissed for good. Fix it, or snooze it for 7 or 30 days.",
+    "coverage": ("A check that can't run can't be dismissed for good, or that part of this computer would go "
+                 "unchecked without a word. Fix the cause, switch the check off, or snooze it for 7 or 30 days."),
+}
+PIN_CHANGED = "It changed again since the board showed it. Look at the new change, then pin again."
+DISMISS_CHANGED = ("It changed since the last scan, so it was not dismissed. "
+                   "Look at it again; the board shows why it came back.")
+PIN_DUPLICATE = ("This file sets up the same MCP server more than once, so it cannot be pinned on its own. "
+                 "Remove or rename the copy you do not use, then pin the one you keep.")
+DISMISS_MOVED = "It changed since the board showed it, so it was not dismissed. Look at it again, then dismiss it."
 
 ON_VALUES = {"on", "true", "yes", "1"}
 OFF_VALUES = {"off", "false", "no", "0"}
@@ -48,31 +66,37 @@ def _report(document):
     summary = document["summary"]
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(document["scannedAt"]))
     _say(f"OmaKeel, last scan {stamp}")
-    _say(f"  urgent {summary['urgent']}  warning {summary['warning']}  quiet {summary['quiet']}  snoozed {summary['snoozed']}")
+    _say(f"  urgent {summary['urgent']}  warning {summary['warning']}  quiet {summary['quiet']}  "
+         f"snoozed {summary['snoozed']}  dismissed {summary.get('dismissed', 0)}")
     if summary["drift"] is not None:
         drift = summary["drift"]
         _say(f"  since the previous scan: +{drift['newCount']} new, -{drift['resolvedCount']} resolved")
     for finding in document["findings"]:
-        marker = "snoozed" if finding["snoozed"] else finding["level"]
+        marker = "dismissed" if finding.get("dismissed") else "snoozed" if finding["snoozed"] else finding["level"]
         _say(f"  [{marker}] {finding['id']}")
 
 
-def _scan(paths, now, deps, if_missing=False):
+def _scan(paths, now, deps, if_missing=False, candidate=None):
     """Scan and write latest.json. With if_missing, a scan that finds
     latest.json already there once it holds the lock returns None instead:
     the bar widget and the board can both ask for the first scan, and only
-    one of them runs it."""
+    one of them runs it.
+
+    candidate holds records that are not stored yet (a new dismissal). They
+    are judged with the stored ones, and reach snoozes.json only if this scan
+    keeps them, so no other reader ever sees one this scan has not agreed to."""
     with state.locked(paths.state_dir):
         if if_missing and os.path.lexists(paths.latest):
             return None
         config = model.normalize_config(state.read_config(paths.config))
         facts = collect.collect_facts(config, now, paths, deps)
         previous = _load_document(paths)
-        records = snooze.parse_store(state.read_json(paths.snoozes, {}))
+        stored = snooze.parse_store(state.read_json(paths.snoozes, {}))
+        records = {**stored, **(candidate or {})}
         document, kept = model.evaluate(facts, previous, records, now)
         if previous is not None:
             state.write_json(paths.previous, previous)
-        if kept != records:
+        if kept != stored:
             state.write_json(paths.snoozes, snooze.dump_store(kept))
         agent_facts = facts.get("agents")
         if agent_facts and agent_facts["baseline_next"] != agent_facts["baseline"]:
@@ -94,8 +118,79 @@ def _pin(paths, sources):
     return lines
 
 
-def _change_snooze(paths, now, finding_id, days):
-    """Set a snooze (days is 7 or 30) or clear one (days is None), then refresh latest.json.
+def _pin_finding(paths, now, deps, finding_id, expect=None):
+    """Pin one drift, then rescan so its card clears.
+
+    Returns (document, exit_code, message, line). The pin happens only while
+    the drift is still the change that was shown: the card's pinToken when the
+    board passes it as expect, else the drift in latest.json. If it moved
+    since, nothing is pinned and the rescan shows the new change. The document
+    is None when nothing was scanned.
+    """
+    document = _load_document(paths)
+    if document is None:
+        return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first.", ""
+    finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if finding is None or finding.get("canPin") is not True:
+        return None, EXIT_UNKNOWN_FINDING, f"No AI agent drift named {finding_id} to pin.", ""
+    if expect is None:
+        expect = agents.pin_token(finding)
+    with state.locked(paths.state_dir):
+        agent_facts = collect.agent_scan(paths, deps.sources)
+        current = agents.current_drift(agent_facts, finding_id)
+        if current is not None and current["pinBlock"] is not None:
+            return None, EXIT_REFUSED, PIN_DUPLICATE, ""
+        pinned = None
+        token = agents.pin_token(current) if current is not None else None
+        if token is not None and token == expect:
+            pinned = agents.pin_one(agent_facts, finding_id)
+        if pinned is not None:
+            state.write_json(paths.agents_baseline, pinned[0])
+    refreshed = _scan(paths, now, deps)
+    if pinned is None:
+        return refreshed, EXIT_CHANGED, PIN_CHANGED, ""
+    return refreshed, EXIT_OK, "", pinned[1]
+
+
+def _dismissal(paths, now, finding_id, expect=None):
+    """The dismissal record for one finding of the last scan, written nowhere.
+
+    Returns (record, exit_code, message); record is None on failure. With
+    expect, the board's fingerprint of the card, a finding that a scan has
+    changed since the card was drawn is refused.
+    """
+    document = _load_document(paths)
+    if document is None:
+        return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
+    finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if finding is None:
+        return None, EXIT_UNKNOWN_FINDING, f"No finding named {finding_id}."
+    if expect is not None and finding["fingerprint"] != expect:
+        return None, EXIT_CHANGED, DISMISS_MOVED
+    refusal = snooze.dismiss_refusal(finding)
+    if refusal is not None:
+        return None, EXIT_REFUSED, DISMISS_REFUSED[refusal].format(id=finding_id)
+    return snooze.make_dismiss(finding, now), EXIT_OK, ""
+
+
+def _dismiss(paths, now, deps, finding_id, expect=None):
+    """Dismiss one finding: judge it on the last scan, then rescan with the
+    dismissal in memory only. Returns (document, exit_code, message)."""
+    record, code, message = _dismissal(paths, now, finding_id, expect)
+    if record is None:
+        return None, code, message
+    document = _scan(paths, now, deps, candidate={finding_id: record})
+    # A finding missing from the rescan is either gone or under a check that
+    # did not run (the record is then kept). Only a listed one can come back.
+    current = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if current is not None and not current.get("dismissed"):
+        return document, EXIT_CHANGED, DISMISS_CHANGED
+    return document, EXIT_OK, ""
+
+
+def _change_snooze(paths, now, finding_id, mode):
+    """Set a snooze (mode 7 or 30) or clear a snooze or dismissal (mode None),
+    then refresh latest.json.
 
     Returns (document, exit_code, message). The document is None on failure.
     """
@@ -104,13 +199,13 @@ def _change_snooze(paths, now, finding_id, days):
         if document is None:
             return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first."
         finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
-        if finding is None and days is not None:
+        if finding is None and mode is not None:
             return None, EXIT_UNKNOWN_FINDING, f"No finding named {finding_id}."
         records = snooze.parse_store(state.read_json(paths.snoozes, {}))
-        if days is None:
+        if mode is None:
             records.pop(finding_id, None)
         else:
-            records[finding_id] = snooze.make(finding, days, now)
+            records[finding_id] = snooze.make(finding, mode, now)
         refreshed, kept = model.refresh(document, records, now)
         state.write_json(paths.snoozes, snooze.dump_store(kept))
         state.write_json(paths.latest, _fit_board_size(refreshed))
@@ -224,8 +319,13 @@ def build_parser():
     snooze_cmd.add_argument("finding", help="finding id, such as pkg:openssl")
     snooze_cmd.add_argument("--days", type=int, choices=snooze.ALLOWED_DAYS, required=True)
 
-    unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed finding again")
+    unsnooze_cmd = commands.add_parser("unsnooze", help="show a snoozed or dismissed finding again")
     unsnooze_cmd.add_argument("finding")
+
+    dismiss_cmd = commands.add_parser("dismiss", help="hide one expected finding until it changes")
+    dismiss_cmd.add_argument("finding", help="finding id, such as exposure:tcp:9000")
+    dismiss_cmd.add_argument("--expect", metavar="FINGERPRINT",
+                             help="dismiss only if the finding still has this fingerprint, as the board showed it")
 
     config_cmd = commands.add_parser("config", help="show or change the category switches and the board size")
     config_cmd.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
@@ -233,7 +333,11 @@ def build_parser():
                             + "; board size (pixels or default): " + ", ".join(model.BOARD_SIZE_KEYS)
                             + "; board_expanded (on or off)")
 
-    commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
+    pin_cmd = commands.add_parser("agents-pin", help="accept the current MCP servers, skills and risky settings as the baseline")
+    pin_cmd.add_argument("--finding", metavar="ID",
+                         help="pin only this drift, if it is still the change the board showed, then rescan")
+    pin_cmd.add_argument("--expect", metavar="TOKEN",
+                         help="with --finding: pin only if the drift is still the one with this pinToken")
     commands.add_parser("read-latest", help="print latest.json, reading at most 4 MiB, for the board and bar widget")
 
     open_cmd = commands.add_parser("open-check", help="print the safe folder or text file to open for a path")
@@ -242,7 +346,10 @@ def build_parser():
 
 
 def main(argv=None, env=None, now=None, deps=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "agents-pin" and args.expect is not None and args.finding is None:
+        parser.error("--expect needs --finding: without it, agents-pin would accept every drift")
     paths = state.Paths(env)
     now = int(time.time()) if now is None else now
     deps = deps or collect.Deps()
@@ -269,6 +376,14 @@ def main(argv=None, env=None, now=None, deps=None):
             _report(document)
         return EXIT_OK
 
+    if args.command == "dismiss":
+        document, code, message = _dismiss(paths, now, deps, args.finding, args.expect)
+        if document is not None:
+            _report(document)
+        if message:
+            sys.stderr.write(message + "\n")
+        return code
+
     if args.command in ("snooze", "unsnooze"):
         days = args.days if args.command == "snooze" else None
         document, code, message = _change_snooze(paths, now, args.finding, days)
@@ -288,6 +403,16 @@ def main(argv=None, env=None, now=None, deps=None):
             current = model.normalize_config(state.read_config(paths.config))
         _say(json.dumps(current, sort_keys=True))
         return EXIT_OK
+
+    if args.command == "agents-pin" and args.finding is not None:
+        document, code, message, line = _pin_finding(paths, now, deps, args.finding, args.expect)
+        if message:
+            sys.stderr.write(message + "\n")
+        if line:
+            _say(line)
+        if document is not None:
+            _report(document)
+        return code
 
     if args.command == "agents-pin":
         for line in _pin(paths, deps.sources):

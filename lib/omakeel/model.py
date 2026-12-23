@@ -411,6 +411,11 @@ def _finding(finding_id, category, kind, **fields):
         "fingerprint": None,
         "snoozed": False,
         "snoozeUntil": None,
+        "dismissed": False,
+        "dismissedAt": None,
+        "canDismiss": False,
+        "dismissBlock": None,
+        "canPin": False,
         "cveDetails": [],
         "fixCheck": None,
         "evidence": empty_evidence(),
@@ -765,11 +770,28 @@ def score(findings):
     return [dict(f, level=level_of(f)) for f in findings]
 
 
+def mark_actions(findings):
+    """What the board may offer for each finding, from its level and kind.
+
+    canDismiss and dismissBlock come from snooze.dismiss_refusal, the one
+    place that rule lives, so the board never keeps its own list of kinds.
+    They sit outside params, so they never change a fingerprint.
+    """
+    out = []
+    for finding in findings:
+        block = snooze.dismiss_refusal(finding)
+        out.append(dict(finding, canDismiss=block is None, dismissBlock=block,
+                        canPin=finding["kind"] in snooze.DRIFT_KINDS))
+    return out
+
+
 def summarize(findings, drift, woke):
     counts = {URGENT: 0, WARNING: 0, QUIET: 0}
-    snoozed = 0
+    snoozed = dismissed = 0
     for finding in findings:
-        if finding["snoozed"]:
+        if finding.get("dismissed"):
+            dismissed += 1
+        elif finding["snoozed"]:
             snoozed += 1
         else:
             counts[finding["level"]] += 1
@@ -778,6 +800,7 @@ def summarize(findings, drift, woke):
         "warning": counts[WARNING],
         "quiet": counts[QUIET],
         "snoozed": snoozed,
+        "dismissed": dismissed,
         "barVisible": counts[URGENT] + counts[WARNING] > 0,
         "drift": None if drift is None else {
             "previousAt": drift["previousAt"],
@@ -829,14 +852,15 @@ def evaluate(facts, previous, snoozes, now):
         previous_at = previous["scannedAt"]
     findings = build_findings(facts)
     findings, drift = mark_drift(findings, previous_ids, previous_at)
-    findings = score(findings)
+    findings = mark_actions(score(findings))
     findings, kept, woke = snooze.apply(findings, snoozes, now, settled(facts))
     return _document(facts, findings, drift, woke, now), kept
 
 
 def refresh(document, snoozes, now):
-    """Re-apply snoozes to a stored document without rescanning. Returns (document, kept)."""
-    findings = [{k: v for k, v in f.items() if k not in ("snoozed", "snoozeUntil")} for f in document["findings"]]
+    """Re-apply snoozes and dismissals to a stored document without rescanning. Returns (document, kept)."""
+    marks = ("snoozed", "snoozeUntil", "dismissed", "dismissedAt")
+    findings = mark_actions([{k: v for k, v in f.items() if k not in marks} for f in document["findings"]])
     findings, kept, woke = snooze.apply(findings, snoozes, now, settled=())
     refreshed = dict(document, findings=findings, summary=summarize(findings, document["drift"], woke))
     return refreshed, kept

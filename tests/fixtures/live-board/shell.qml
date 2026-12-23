@@ -23,6 +23,9 @@ import Quickshell
 //   panes-fit      on a tall board, the panes whose content fits
 //   panes-narrow   on the smallest board, every finding's detail buttons and
 //                  links, and the Send to agent confirmation, beside the bar
+//   actions        on the narrowest board, the Dismissed tile and tab, and
+//                  Pin, Dismiss and Restore on the cards that offer them,
+//                  pressed against the real scanner
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -115,6 +118,7 @@ ShellRoot {
     if (board.item.load !== "ok" || !board.item.sizeReady) return
     if (harness.scenario.indexOf("quick-start") === 0) { openQuickStart(); return }
     if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
+    if (harness.scenario === "actions") { startActions(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -600,6 +604,82 @@ ShellRoot {
     ]
     for (var view of ["checks", "mcp"]) harness.steps.push.apply(harness.steps, paneSteps(view))
     harness.steps.push(function() { report(p) })
+    harness.stage = nextStep
+  }
+
+  // A button in the detail pane by its label, or null when none is shown.
+  function detailButton(text) {
+    var column = paneContent(board.item.scrollPanes.detail)[0]
+    var hit = find(column, function(o) { return o.tooltipText !== undefined && o.text === text && o.visible && o.width > 0 })
+    return hit
+  }
+
+  function detailShows(part) {
+    var column = paneContent(board.item.scrollPanes.detail)[0]
+    return find(column, function(o) { return typeof o.text === "string" && o.text.indexOf(part) >= 0 && o.visible && o.width > 0 }) !== null
+  }
+
+  function pick(id) {
+    board.item.selectIndex(board.item.rows.map(function(f) { return f.id }).indexOf(id))
+  }
+
+  // A step that waits, a turn at a time, until ready() holds.
+  function waitUntil(ready) {
+    var step = function() { if (!ready()) harness.steps.unshift(step) }
+    return step
+  }
+
+  function cardState() {
+    return { pin: detailButton("Pin this change") !== null, dismiss: detailButton("Dismiss as expected") !== null,
+      acknowledge: detailButton("Acknowledge 7d") !== null, restore: detailButton("Restore finding") !== null,
+      pinHint: detailShows("Trusts this change as it is now"), dismissHint: detailShows("Hides it until something about it changes"),
+      secretNote: detailShows("A key or password in a file can't be dismissed for good"),
+      dismissedNote: detailShows("Dismissed as expected on"), status: board.item.actionStatus }
+  }
+
+  function startActions() {
+    var p = harness.panes
+    var settled = function() { return !board.item.busy && board.item.action.phase !== "running" && board.item.queue.length === 0 }
+    harness.steps = [
+      function() {
+        var tiles = []
+        var walk = function(o) { if (o.tally !== undefined && o.visible) tiles.push(o); for (var i = 0; i < o.children.length; i++) walk(o.children[i]) }
+        walk(content())
+        var row = tiles.length > 0 ? tiles[0].parent : null
+        p.tiles = tiles.map(function(o) { return { label: o.label, tally: o.tally, width: Math.round(o.width) } })
+        p.tilesRight = tiles.length > 0 ? Math.round(tiles[tiles.length - 1].x + tiles[tiles.length - 1].width) : 0
+        p.tilesRow = row ? Math.round(row.width) : 0
+        p.tab = find(content(), function(o) { return o.tooltipText !== undefined && o.text === "Dismissed (1)" && o.visible }) !== null
+        var list = findingList()
+        var ring = find(list, function(o) { return o.hollow === true })
+        var dot = find(list, function(o) { return o.hollow === false })
+        p.ring = ring ? { fill: ring.color.a, border: ring.border.width } : null
+        p.dot = dot ? { fill: dot.color.a, border: dot.border.width } : null
+        p.card = shown()
+        pick("agent-mcp-drift-1")
+      },
+      function() { p.drift = cardState(); pick("agent-plaintext-secret-1") },
+      function() { p.secret = cardState(); pick("stale-app-1") },
+      function() { p.dismissed = cardState(); var item = find(findingList(), function(o) { return o.subtitle !== undefined && o.modelData && o.modelData.id === "stale-app-1" }); p.dismissedSubtitle = item ? item.subtitle : ""; pick("exposure-listener-1") },
+      function() { p.open = cardState(); detailButton("Dismiss as expected").clicked(); p.whileDismissing = board.item.actionStatus },
+      waitUntil(function() { return settled() && board.item.selected && board.item.selected.dismissed === true }),
+      function() {
+        p.afterDismiss = cardState()
+        p.afterDismissCount = board.item.summary.dismissed
+        p.selectedAfterDismiss = board.item.selected.id
+        detailButton("Restore finding").clicked()
+      },
+      waitUntil(function() { return settled() && board.item.selected && board.item.selected.dismissed !== true }),
+      function() { p.afterRestore = cardState(); p.afterRestoreCount = board.item.summary.dismissed; pick("agent-mcp-drift-1") },
+      function() {
+        detailButton("Pin this change").clicked()
+        p.whilePinning = board.item.actionStatus
+        p.buttonsWhilePinning = { pin: detailButton("Pin this change").enabled, ack: detailButton("Acknowledge 7d").enabled }
+      },
+      waitUntil(function() { return settled() && board.item.action.phase !== "" }),
+      function() { p.afterPin = cardState(); p.scanFailed = board.item.scanFailed; pick("kernel-reboot-1") },
+      function() { p.otherCard = board.item.actionStatus; report(p) },
+    ]
     harness.stage = nextStep
   }
 

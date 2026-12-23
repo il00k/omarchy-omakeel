@@ -60,6 +60,13 @@ Item {
   property var send: Model.SEND_IDLE
   readonly property string sendState: send.state
   readonly property string sendAgent: send.agent
+  // Pin, Dismiss and Restore, as the Model.actionReduce state machine. The
+  // runner tags each run with the serial of the action that queued it, 0 for
+  // any other command, so only that action's run can settle it.
+  property var action: Model.ACTION_IDLE
+  property int runningAction: 0
+  readonly property string actionStatus: Model.actionText(action, selectedId, strings.t)
+  readonly property var selectedActions: Model.findingActions(selected)
 
   readonly property var summary: doc ? doc.summary : null
   readonly property var config: doc && doc.config ? doc.config : defaultConfig
@@ -67,7 +74,7 @@ Item {
   readonly property var posture: Model.postureRows(doc, strings.t)
   readonly property var selected: rows.length > 0 && selectedIndex >= 0 && selectedIndex < rows.length
     ? rows[selectedIndex] : null
-  readonly property string selectedLevel: selected ? (selected.snoozed ? "quiet" : selected.level) : "quiet"
+  readonly property string selectedLevel: Model.shownLevel(selected)
   readonly property var selectedDescribed: selected ? Model.describe(selected, strings.t) : null
   readonly property var selectedCves: selected ? Model.cveLinks(selected, strings.t) : []
   readonly property var selectedReach: selected ? Model.reachDetail(selected, strings.t) : []
@@ -258,6 +265,7 @@ Item {
     root.rememberSelection()
     // A send status belongs to the card it was sent from; moving on clears it.
     root.sendEvent({ type: "reset" })
+    root.actionEvent({ type: "select", finding: root.selectedId })
     findingList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
     detailFlick.contentY = 0
   }
@@ -359,6 +367,8 @@ Item {
     if (root.latestReread) {
       root.latestReread = false
       root.readLatest()
+    } else {
+      root.actionEvent({ type: "read" })
     }
   }
 
@@ -368,16 +378,21 @@ Item {
       waitForEnd: true
       onStreamFinished: root.lastError = Model.errorLine(text)
     }
+    // The exit comes after stderr has ended, so lastError is this run's.
     onExited: function(exitCode) {
       root.busy = false
-      root.scanFailed = exitCode !== 0
+      root.actionEvent({ type: "exited", serial: root.runningAction, exitCode: exitCode, error: root.lastError })
+      // A refused pin, dismiss or restore says why in the detail pane; only a scan that fails is a scan failure.
+      root.scanFailed = exitCode !== 0 && root.runningAction === 0
+      root.runningAction = 0
       root.readLatest()
       root.pumpQueue()
     }
   }
 
-  function runScanner(args) {
-    root.queue = root.queue.concat([args])
+  // Each run is an argv array for the scanner, never a shell line.
+  function runScanner(args, actionSerial) {
+    root.queue = root.queue.concat([{ argv: args, action: actionSerial || 0 }])
     root.pumpQueue()
   }
 
@@ -388,7 +403,8 @@ Item {
     root.busy = true
     root.scanFailed = false
     root.lastError = ""
-    runner.command = ["python3", root.scannerPath].concat(next)
+    root.runningAction = next.action
+    runner.command = ["python3", root.scannerPath].concat(next.argv)
     runner.running = true
   }
 
@@ -400,6 +416,18 @@ Item {
 
   function unsnooze(findingId) {
     runScanner(["unsnooze", findingId])
+  }
+
+  function actionEvent(event) {
+    root.action = Model.actionReduce(root.action, event)
+  }
+
+  // Pin this change, Dismiss as expected, or Restore, for one finding id.
+  // A pin also passes the card's pinToken (expect), so it accepts only that change.
+  function startAction(kind, findingId, expect) {
+    var before = root.action.serial
+    root.actionEvent({ type: "start", kind: kind, finding: findingId, expect: expect })
+    if (root.action.serial !== before) root.runScanner(Model.actionArgs(kind, findingId, expect), root.action.serial)
   }
 
   function setSwitch(key, on) {
@@ -1015,27 +1043,33 @@ Item {
             visible: root.summary !== null && !root.shortCard
 
             CountTile {
-              width: (headerTiles.width - headerTiles.spacing * 3) / 4
+              width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.urgent")
               tally: root.summary ? root.summary.urgent : 0
               tint: Commons.Color.urgent
             }
             CountTile {
-              width: (headerTiles.width - headerTiles.spacing * 3) / 4
+              width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.warning")
               tally: root.summary ? root.summary.warning : 0
               tint: Commons.Color.warning
             }
             CountTile {
-              width: (headerTiles.width - headerTiles.spacing * 3) / 4
+              width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.quiet")
               tally: root.summary ? root.summary.quiet : 0
               tint: Commons.Color.muted
             }
             CountTile {
-              width: (headerTiles.width - headerTiles.spacing * 3) / 4
+              width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.snoozed")
               tally: root.summary ? root.summary.snoozed : 0
+              tint: Commons.Color.muted
+            }
+            CountTile {
+              width: (headerTiles.width - headerTiles.spacing * 4) / 5
+              label: strings.t("section.dismissed")
+              tally: root.summary ? root.summary.dismissed : 0
               tint: Commons.Color.muted
             }
           }
@@ -1279,7 +1313,8 @@ Item {
                     { key: "urgent", label: "section.urgent" },
                     { key: "warning", label: "section.warning" },
                     { key: "quiet", label: "section.quiet" },
-                    { key: "snoozed", label: "section.snoozed" }
+                    { key: "snoozed", label: "section.snoozed" },
+                    { key: "dismissed", label: "section.dismissed" }
                   ]
                   delegate: Button {
                     required property var modelData
@@ -1342,7 +1377,11 @@ Item {
                       width: Style.space(8)
                       height: Style.space(8)
                       radius: width / 2
-                      color: root.levelColor(row.modelData.snoozed ? "quiet" : row.modelData.level)
+                      // A dismissed row is a hollow ring, so its state is a shape and not only a color.
+                      readonly property bool hollow: row.modelData.dismissed === true
+                      color: hollow ? "transparent" : root.levelColor(Model.shownLevel(row.modelData))
+                      border.color: root.levelColor(Model.shownLevel(row.modelData))
+                      border.width: hollow ? Math.max(1, Style.space(2)) : 0
                     }
                     Column {
                       anchors.left: rowDot.right
@@ -1427,9 +1466,7 @@ Item {
                     Label {
                       id: levelBadge
                       anchors.centerIn: parent
-                      text: root.selected
-                        ? (root.selected.snoozed ? strings.t("section.snoozed") : strings.t("section." + root.selected.level))
-                        : ""
+                      text: root.selected ? strings.t("section." + Model.findingStatus(root.selected)) : ""
                     }
                   }
                 }
@@ -1823,24 +1860,71 @@ Item {
                   }
                 }
 
+                // Clearing an expected finding: Pin a reviewed drift, Dismiss
+                // an expected warning, or acknowledge it for 7 or 30 days.
+                // The scanner decides which apply (canPin, canDismiss).
+                Column {
+                  visible: root.selectedActions.pin
+                  width: parent.width
+                  spacing: Style.space(6)
+                  Caption {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: strings.t("pin.hint")
+                  }
+                  Button {
+                    text: strings.t("pin.button")
+                    bordered: true
+                    // Off while the scanner runs, so no click queues behind another run.
+                    enabled: !root.busy && root.action.phase !== "running"
+                    onClicked: if (root.selected) root.startAction("pin", root.selected.id, root.selected.pinToken)
+                  }
+                }
+
+                Column {
+                  visible: root.selectedActions.dismiss
+                  width: parent.width
+                  spacing: Style.space(6)
+                  Caption {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: strings.t("dismiss.hint")
+                  }
+                  Button {
+                    text: strings.t("dismiss.button")
+                    bordered: true
+                    enabled: !root.busy && root.action.phase !== "running"
+                    onClicked: if (root.selected) root.startAction("dismiss", root.selected.id, root.selected.fingerprint)
+                  }
+                }
+
+                Caption {
+                  width: parent.width
+                  visible: root.selectedActions.blocked !== ""
+                  wrapMode: Text.Wrap
+                  text: root.selectedActions.blocked !== "" ? strings.t(root.selectedActions.blocked) : ""
+                }
+
                 Flow {
                   width: parent.width
-                  visible: root.selected !== null && root.selected.snoozed !== true
+                  visible: root.selectedActions.acknowledge
                   spacing: Style.space(8)
                   Button {
                     text: strings.t("ack.7")
                     bordered: true
+                    enabled: !root.busy
                     onClicked: if (root.selected) root.snooze(root.selected.id, 7)
                   }
                   Button {
                     text: strings.t("ack.30")
                     bordered: true
+                    enabled: !root.busy
                     onClicked: if (root.selected) root.snooze(root.selected.id, 30)
                   }
                 }
 
                 Column {
-                  visible: root.selected !== null && root.selected.snoozed === true
+                  visible: root.selectedActions.unsnooze
                   width: parent.width
                   spacing: Style.space(6)
                   Caption {
@@ -1850,8 +1934,35 @@ Item {
                   Button {
                     text: strings.t("unsnooze")
                     bordered: true
+                    enabled: !root.busy
                     onClicked: if (root.selected) root.unsnooze(root.selected.id)
                   }
+                }
+
+                Column {
+                  visible: root.selectedActions.restore
+                  width: parent.width
+                  spacing: Style.space(6)
+                  Caption {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: root.selected && root.selected.dismissed === true
+                      ? strings.t("dismissed.on").arg(root.scannedText(root.selected.dismissedAt)) : ""
+                  }
+                  Button {
+                    text: strings.t("restore")
+                    bordered: true
+                    enabled: !root.busy && root.action.phase !== "running"
+                    onClicked: if (root.selected) root.startAction("restore", root.selected.id)
+                  }
+                }
+
+                // What the last Pin, Dismiss or Restore did, in words.
+                Label {
+                  width: parent.width
+                  visible: root.actionStatus !== ""
+                  wrapMode: Text.Wrap
+                  text: root.actionStatus
                 }
               }
             }

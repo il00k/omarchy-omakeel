@@ -89,7 +89,9 @@ python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan scan
 
 There is one kind of scan: it runs every check that is switched on. `arch-audit` downloads fresh data each time, which can take up to two minutes on a slow connection. The card and the board update when the scan ends. If the fix worked, the finding is gone from the list.
 
-Not sure whether a finding is a real problem? Some are expected, such as a skill that updated itself or a test server you started. [What to do with each finding](help.md#what-to-do-with-each-finding) in Help explains each kind, and [Pin, snooze, or fix](help.md#pin-snooze-or-fix) shows how to accept, quiet, or undo it.
+Not sure whether a finding is a real problem? Some are expected, such as a skill that updated itself or a test server you started. [What to do with each finding](help.md#what-to-do-with-each-finding) in Help explains each kind, and [Pin, dismiss, snooze, or fix](help.md#pin-dismiss-snooze-or-fix) shows how to accept, hide, quiet, or undo it.
+
+You can clear an expected finding from the board itself, with no terminal. On an AI agent change you reviewed and trust, press **Pin this change**. If a file sets up the same MCP server twice, there is no Pin button until you remove the extra copy. On a warning or quiet finding you expect to keep, press **Dismiss as expected**. It comes back by itself if it changes, and **Restore finding** on the **Dismissed** filter brings it back at any time. A key or password in a file, a check that cannot run, and an urgent finding cannot be dismissed for good.
 
 ## Where to go next
 

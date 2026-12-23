@@ -1878,7 +1878,7 @@ class ConfigDriftTests(BoxTestCase):
         proof = found[0]["evidence"]["proof"].split("\n")
         self.assertEqual(len(found[0]["gained"]), 8)
         self.assertEqual(len(proof), 6)
-        self.assertEqual(proof[-1], "and 3 more new settings in this file; agents-pin accepts all of them")
+        self.assertEqual(proof[-1], "and 3 more new settings in this file; Pin this change accepts all of them")
 
     def test_a_config_drift_survives_the_agent_findings_cap(self):
         secrets = "\n".join(f'"k{i}_api_key": "{SECRET_PW}{i}",' for i in range(5))
@@ -2255,6 +2255,284 @@ class ScanFactsTests(BoxTestCase):
         self.box.invoke("scan")
         executed = [call for call in self.box.last_run.calls if call[0] in ("npx", "uvx", "pkg")]
         self.assertEqual(executed, [])
+
+
+class DismissGuardTests(BoxTestCase):
+    """A key in a file and a changed agent setup can be snoozed or pinned, never dismissed."""
+
+    def test_a_plaintext_key_cannot_be_dismissed_but_can_still_be_snoozed(self):
+        self.box.write(".claude/settings.json", f'{{"env": {{"ANTHROPIC_API_KEY": "{SECRET_ANT}"}}}}\n', PRIVATE)
+        self.box.invoke("scan")
+        finding = self.only("agent-plaintext-secret")
+        self.assertEqual((finding["canDismiss"], finding["dismissBlock"], finding["canPin"]), (False, "secret", False))
+        code, _, err = self.box.invoke("dismiss", finding["id"])
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("can't be dismissed for good", err)
+        self.assertNotIn(SECRET_ANT, err)
+        self.assertFalse(self.only("agent-plaintext-secret")["dismissed"])
+        self.assertEqual(self.box.invoke("snooze", finding["id"], "--days", "30")[0], 0)
+        self.assertTrue(self.only("agent-plaintext-secret")["snoozed"])
+
+    def test_a_dismissal_written_into_snoozes_json_by_hand_wakes_on_the_next_scan(self):
+        self.box.write(".claude/settings.json", f'{{"env": {{"ANTHROPIC_API_KEY": "{SECRET_ANT}"}}}}\n', PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        finding = self.only("agent-plaintext-secret")
+        record = {"until": None, "days": None, "created": NOW, "fingerprint": finding["fingerprint"],
+                  "severity": finding["severity"], "fixed": finding["fixed"]}
+        state.write_json(os.path.join(self.box.state, "omakeel", "snoozes.json"),
+                         {"version": 1, "snoozes": {finding["id"]: record}})
+        self.box.invoke("scan", now=NOW + 60)
+        document = self.box.document()
+        self.assertFalse(self.only("agent-plaintext-secret", document)["dismissed"])
+        self.assertEqual(document["summary"]["woke"], [{"id": finding["id"], "reason": "cannot-dismiss"}])
+
+    def test_a_drift_cannot_be_dismissed_and_the_refusal_names_the_pin(self):
+        self.box.write(".agents/skills/demo/SKILL.md", "Plain skill.\n", PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".agents/skills/demo/SKILL.md", "Changed skill.\n", PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        finding = self.only("agent-skill-drift")
+        self.assertEqual((finding["canDismiss"], finding["dismissBlock"], finding["canPin"]), (False, "drift", True))
+        code, _, err = self.box.invoke("dismiss", finding["id"], now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("agents-pin", err)
+        self.assertFalse(self.only("agent-skill-drift")["dismissed"])
+
+
+class PinOneTests(BoxTestCase):
+    """Pin this change: one drift accepted from the board, the rest left pending."""
+
+    def mcp(self, one, two):
+        return json.dumps({"mcpServers": {"one": {"command": one}, "two": {"command": two}}}, indent=2)
+
+    def drifted_servers(self):
+        self.box.write(".cursor/mcp.json", self.mcp("a", "a"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".cursor/mcp.json", self.mcp("b", "b"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        return {f["params"]["server"]: f for f in self.agent_findings(kind="agent-mcp-drift")}
+
+    def baseline(self):
+        with open(self.box.baseline_file(), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def test_pinning_one_mcp_drift_clears_its_card_and_leaves_the_other_pending(self):
+        drifts = self.drifted_servers()
+        self.assertEqual(sorted(drifts), ["one", "two"])
+        self.assertTrue(drifts["one"]["canPin"])
+        code, out, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], now=NOW + 120)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"pinned mcp cursor one {drifts['one']['params']['hash']}", out)
+        self.assertIn(f"] {drifts['two']['id']}", out)
+        # The board's document was rescanned, so the card is gone at once.
+        document = self.box.document()
+        self.assertEqual(document["scannedAt"], NOW + 120)
+        self.assertEqual([f["id"] for f in self.agent_findings(document, "agent-mcp-drift")], [drifts["two"]["id"]])
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual([f["id"] for f in self.agent_findings(kind="agent-mcp-drift")], [drifts["two"]["id"]])
+
+    def test_pinning_one_skill_leaves_another_changed_skill_pending(self):
+        for name in ("first", "second"):
+            self.box.write(f".agents/skills/{name}/SKILL.md", "Plain skill.\n", PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        for name in ("first", "second"):
+            self.box.write(f".agents/skills/{name}/SKILL.md", "Changed skill.\n", PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        drifts = {f["params"]["path"]: f for f in self.agent_findings(kind="agent-skill-drift")}
+        first = drifts[self.box.path(".agents/skills/first/SKILL.md")]
+        code, out, _ = self.box.invoke("agents-pin", "--finding", first["id"], now=NOW + 120)
+        self.assertEqual(code, 0)
+        self.assertIn(f"pinned skill {first['params']['path']}", out)
+        left = [f["params"]["path"] for f in self.agent_findings(kind="agent-skill-drift")]
+        self.assertEqual(left, [self.box.path(".agents/skills/second/SKILL.md")])
+
+    def test_pinning_one_config_drift_leaves_other_drifts_pending(self):
+        settings, servers = ".claude/settings.json", ".cursor/mcp.json"
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "default"}}), PRIVATE)
+        self.box.write(servers, self.mcp("a", "a"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}), PRIVATE)
+        self.box.write(servers, json.dumps({"mcpServers": {"one": {"command": "b"}, "two": {"command": "a"},
+                                                           "x": {"command": "npx", "args": ["-y", "pkg"]}}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        configs = {f["params"]["path"]: f for f in self.agent_findings(kind="agent-config-drift")}
+        self.assertEqual(sorted(configs), sorted([self.box.path(settings), self.box.path(servers)]))
+        self.assertEqual(len(self.agent_findings(kind="agent-mcp-drift")), 1)
+        target = configs[self.box.path(settings)]
+        code, out, _ = self.box.invoke("agents-pin", "--finding", target["id"], now=NOW + 120)
+        self.assertEqual(code, 0)
+        self.assertIn(f"pinned settings {self.box.path(settings)} (1 risky setting)", out)
+        self.assertEqual([f["params"]["path"] for f in self.agent_findings(kind="agent-config-drift")],
+                         [self.box.path(servers)])
+        self.assertEqual(len(self.agent_findings(kind="agent-mcp-drift")), 1)
+        self.assertEqual(self.baseline()["capabilities"][self.box.path(settings)], target["gained"])
+
+    def test_a_drift_that_moved_since_the_board_showed_it_is_not_pinned(self):
+        drifts = self.drifted_servers()
+        stored = self.baseline()
+        self.box.write(".cursor/mcp.json", self.mcp("c", "b"), PRIVATE)
+        code, out, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("It changed again since the board showed it. Look at the new change, then pin again.", err)
+        self.assertNotIn("pinned", out)
+        self.assertEqual(self.baseline(), stored)
+        # The rescan shows the new change, ready for another look.
+        now = {f["params"]["server"]: f for f in self.agent_findings(kind="agent-mcp-drift")}
+        self.assertEqual(self.box.document()["scannedAt"], NOW + 120)
+        self.assertNotEqual(now["one"]["params"]["hash"], drifts["one"]["params"]["hash"])
+        self.assertEqual(self.box.invoke("agents-pin", "--finding", now["one"]["id"], now=NOW + 180)[0], 0)
+
+    def test_a_drift_undone_since_the_board_showed_it_is_not_pinned_either(self):
+        drifts = self.drifted_servers()
+        self.box.write(".cursor/mcp.json", self.mcp("a", "b"), PRIVATE)
+        code, _, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("It changed again", err)
+        self.assertEqual([f["params"]["server"] for f in self.agent_findings(kind="agent-mcp-drift")], ["two"])
+
+    def test_the_pin_checks_the_full_hash_not_only_the_short_one_on_the_card(self):
+        drifts = self.drifted_servers()
+        stored = self.baseline()
+        self.assertEqual(len(drifts["one"]["pinHash"]), 64)
+        self.assertTrue(drifts["one"]["pinHash"].startswith(drifts["one"]["params"]["hash"]))
+        latest = os.path.join(self.box.state, "omakeel", "latest.json")
+        for forged in ("0" * 64, None):
+            document = self.box.document()
+            for finding in document["findings"]:
+                if finding["id"] == drifts["one"]["id"]:
+                    finding["pinHash"] = forged
+            state.write_json(latest, document)
+            code, _, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], now=NOW + 120)
+            self.assertEqual(code, cli.EXIT_CHANGED, forged)
+            self.assertIn("It changed again", err)
+            self.assertEqual(self.baseline(), stored)
+
+    def test_a_pin_from_the_board_accepts_only_the_card_it_showed_even_after_a_rescan(self):
+        drifts = self.drifted_servers()
+        card = drifts["one"]["pinToken"]
+        self.assertRegex(card, r"^[0-9a-f]{64}$")
+        stored = self.baseline()
+        # The file changes again and a scan writes the newer drift to latest.json
+        # while the board still shows the old card.
+        self.box.write(".cursor/mcp.json", self.mcp("c", "b"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 90)
+        newer = {f["params"]["server"]: f for f in self.agent_findings(kind="agent-mcp-drift")}["one"]
+        self.assertNotEqual(newer["pinToken"], card)
+        code, out, err = self.box.invoke("agents-pin", "--finding", drifts["one"]["id"], "--expect", card, now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        self.assertIn("It changed again", err)
+        self.assertNotIn("pinned", out)
+        self.assertEqual(self.baseline(), stored)
+        # The card for the newer change pins it.
+        code, out, _ = self.box.invoke("agents-pin", "--finding", newer["id"], "--expect", newer["pinToken"], now=NOW + 180)
+        self.assertEqual(code, 0)
+        self.assertIn("pinned mcp cursor one", out)
+        self.assertEqual([f["params"]["server"] for f in self.agent_findings(kind="agent-mcp-drift")], ["two"])
+
+    def test_a_config_drift_card_token_covers_the_settings_it_listed(self):
+        settings = ".claude/settings.json"
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "default"}}), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        card = self.only("agent-config-drift")
+        self.box.write(settings, json.dumps({"permissions": {"defaultMode": "bypassPermissions"},
+                                             "mcpServers": {"x": {"command": "npx", "args": ["-y", "pkg"]}}}), PRIVATE)
+        stored = self.baseline()
+        code, _, _ = self.box.invoke("agents-pin", "--finding", card["id"], "--expect", card["pinToken"], now=NOW + 120)
+        self.assertEqual(code, cli.EXIT_CHANGED)
+        # No risky setting was accepted; the rescan still shows the drift with the new one.
+        self.assertEqual(self.baseline()["capabilities"], stored["capabilities"])
+        self.assertGreater(len(self.only("agent-config-drift")["gained"]), len(card["gained"]))
+
+    def dual(self, first, second):
+        return json.dumps({"mcpServers": {"srv": {"command": first}}, "mcp": {"srv": {"command": second}}})
+
+    def dual_drift(self):
+        self.box.write(".cursor/mcp.json", self.dual("reviewed-a", "other-b"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".cursor/mcp.json", self.dual("reviewed-a-v2", "other-b-v2"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        return self.agent_findings(kind="agent-mcp-drift")
+
+    def test_one_server_name_in_two_mcp_sections_cannot_be_pinned_on_its_own(self):
+        cards = self.dual_drift()
+        self.assertGreaterEqual(len(cards), 1)
+        stored = self.baseline()
+        for card in cards:
+            # No pin token, so the board shows no Pin, and the card says why.
+            self.assertIsNone(card["pinToken"])
+            self.assertEqual(card["pinBlock"], "duplicate")
+            self.assertIn("srv is set up more than once in this file", json.dumps(card["evidence"]))
+            self.assertIn("more than once", card["fixText"])
+            for extra in ([], ["--expect", "0" * 64]):
+                code, out, err = self.box.invoke("agents-pin", "--finding", card["id"], *extra, now=NOW + 120)
+                self.assertEqual(code, cli.EXIT_REFUSED, extra)
+                self.assertIn("more than once", err)
+                self.assertNotIn("pinned", out)
+                self.assertEqual(self.baseline(), stored)
+
+    def test_a_pin_token_of_one_entry_never_stores_the_other_entry(self):
+        cards = self.dual_drift()
+        stored = self.baseline()
+        key = next(k for k in stored["mcp"] if k.endswith("|srv"))
+        # The tokens either entry would have had, as an older board might send them.
+        tokens = [agents.pin_token({"kind": "agent-mcp-drift", "pinHash": hashlib.sha256(
+            json.dumps({"command": command}, sort_keys=True).encode()).hexdigest()})
+            for command in ("reviewed-a-v2", "other-b-v2")]
+        for token in tokens:
+            code, _, _ = self.box.invoke("agents-pin", "--finding", cards[0]["id"], "--expect", token, now=NOW + 120)
+            self.assertEqual(code, cli.EXIT_REFUSED)
+            self.assertEqual(self.baseline()["mcp"][key], stored["mcp"][key])
+        # With the reviewed entry removed, the other one still shows as drift.
+        self.box.write(".cursor/mcp.json", json.dumps({"mcp": {"srv": {"command": "other-b-v2"}}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 180)
+        left = self.agent_findings(kind="agent-mcp-drift")
+        self.assertEqual(len(left), 1)
+        self.assertIsNotNone(left[0]["pinToken"], "a single entry can be pinned again")
+        self.assertIsNone(left[0].get("pinBlock"))
+
+    def test_an_unknown_id_or_a_finding_that_is_not_a_drift_is_refused(self):
+        drifts = self.drifted_servers()
+        self.box.write(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}', PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        stored, before = self.baseline(), self.box.document()
+        flag = self.only("agent-risky-flag")
+        for finding_id in ("agent:nope", flag["id"]):
+            for extra in ([], ["--expect", "0" * 64]):
+                code, _, err = self.box.invoke("agents-pin", "--finding", finding_id, *extra, now=NOW + 120)
+                self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING, (finding_id, extra))
+                self.assertIn(f"No AI agent drift named {finding_id}", err)
+        self.assertEqual((self.baseline(), self.box.document()), (stored, before))
+        self.assertEqual(len(drifts), 2)
+
+    def test_pinning_before_any_scan_says_to_scan_first(self):
+        code, _, err = self.box.invoke("agents-pin", "--finding", "agent:mcp-drift:x")
+        self.assertEqual(code, cli.EXIT_NO_SCAN)
+        self.assertIn("omakeel-scan scan", err)
+
+    def test_agents_pin_without_a_finding_still_pins_everything_and_does_not_rescan(self):
+        self.drifted_servers()
+        before = self.box.document()
+        code, out, _ = self.box.invoke("agents-pin", now=NOW + 120)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("pinned mcp"), 2)
+        self.assertNotIn("OmaKeel, last scan", out)
+        self.assertEqual(self.box.document(), before)
+        self.box.invoke("scan", now=NOW + 180)
+        self.assertEqual(self.agent_findings(kind="agent-mcp-drift"), [])
+
+    def test_pin_one_changes_only_the_one_entry_and_leaves_the_facts_alone(self):
+        self.drifted_servers()
+        facts_now = self.box.scan(self.baseline())
+        target = next(f for f in self.agent_findings(kind="agent-mcp-drift") if f["params"]["server"] == "one")
+        before = json.dumps(facts_now, sort_keys=True, default=str)
+        baseline, line = agents.pin_one(facts_now, target["id"])
+        self.assertEqual(json.dumps(facts_now, sort_keys=True, default=str), before)
+        changed = {key for key in baseline["mcp"] if baseline["mcp"][key] != facts_now["baseline_next"]["mcp"].get(key)}
+        self.assertEqual(len(changed), 1)
+        self.assertTrue(line.startswith("pinned mcp cursor one "))
+        self.assertIsNone(agents.pin_one(facts_now, "agent:nope"))
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ test("parseDocument drops a drift whose counts are not whole numbers from 0 up",
 })
 
 test("parseDocument keeps valid counts, wake entries and drift as they are", () => {
-  const summary = { urgent: 2, warning: 1, quiet: 0, snoozed: 3, barVisible: true, woke: [{ id: "pkg:a", reason: "expired" }], drift: { newCount: 1, resolvedCount: 0 } }
+  const summary = { urgent: 2, warning: 1, quiet: 0, snoozed: 3, dismissed: 4, barVisible: true, woke: [{ id: "pkg:a", reason: "expired" }], drift: { newCount: 1, resolvedCount: 0 } }
   const doc = M.parseDocument(docText(summary))
   assert.deepEqual(doc.summary, summary)
 })

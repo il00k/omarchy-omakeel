@@ -23,7 +23,7 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **Hidden until it matters.** The bar icon appears only for urgent or warning findings. Its count is the number of those.
 - **Never a false all-clear.** When a check could not run (arch-audit is missing or failed, or CISA's exploited list is not available), the bar shows a neutral **?** and the card names what was not checked. Switch the category off to opt out. Turn on [Always show icon in bar](#settings) to keep it visible on a clean machine.
 - **Compact bar peek.** A click opens a short card with one headline (the alert count, what could not be checked, or the all-clear), the last scan, up to three urgent or warning titles, and **Open board**. Quiet findings stay off this card. The count tiles and tab counts live on the board.
-- **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with count tiles, a **System posture** strip (kernel, reboot, firewall), live counts on every filter tab, search, snoozes, and detail cards.
+- **Review board.** **Open board** (or `omarchy-shell shell summon io.github.il00k.omakeel '{}'`) opens a two-column board with count tiles, a **System posture** strip (kernel, reboot, firewall), live counts on every filter tab, search, snoozes, detail cards, and one-click **Pin this change** for a reviewed AI agent drift and **Dismiss as expected** for an expected warning or quiet finding.
 - **Quick Start on the board.** Press **?** in the board header for a short tour: what each level means, how to move around and resize the board, what OmaKeel checks, and what it never does. **Open full Help** opens the [Help page](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. `Esc` closes the tour first, then the board.
 - **Detail cards.** Each finding's detail pane is split into **Overview**, **Proof & location**, **CVEs**, and **Recommended fix**. AI agent and MCP findings also get an **OWASP tags and references** card, with chips such as `MCP01` that link to the matching OWASP page.
 - **Plain-English reasons.** Each finding has a title, a sentence on why it matters, and where it is reachable from. List rows name what the finding is about, such as the installed version, the CVE count, or the port.
@@ -31,10 +31,10 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 - **CVE trackers.** Each CVE id is a link to the [Arch Security Tracker](https://security.archlinux.org/), with a short description of its advisory type beside it. The **NVD** link is next to it. Ids on CISA's exploited list are marked **CISA KEV**.
 - **Verified fixes.** OmaKeel asks your configured mirror whether each package's fix is there right now, with stock `checkupdates` from `pacman-contrib` (no `sudo`, never touches pacman's own database). It says whether the fix is available now, fixed upstream but not on your mirror yet, or could not be verified (for example offline). It also explains when there is no fix or the package comes from the AUR. The recommended command is always a full upgrade, `omarchy update` (or `sudo pacman -Syu`), never a partial `pacman -S <pkg>`. Kernel, reboot, firewall, and port findings each get a plain description and a labeled **Recommended fix**.
 - **One copyable fix.** Click a fix command to copy it with `wl-copy`. OmaKeel never runs it.
-- **Snoozes.** Acknowledge a finding for 7 or 30 days from the board. Snoozes end early if the finding changes, for example when a fix appears.
+- **Snoozes and dismissals.** Acknowledge a finding for 7 or 30 days from the board, or press **Dismiss as expected** to hide an expected warning or quiet finding until it changes. Both end early if the finding changes, for example when a fix appears or a new program uses a port, and a dismissal also ends if the finding becomes urgent. A key or password in a file, a drift, a check that cannot run, and an urgent finding are never dismissed for good. **Restore finding** on the **Dismissed** tab brings a finding back.
 - **Drift.** Each scan shows how many findings are new and how many resolved since the last one.
 - **Zero polling.** The widget and the board read one file and watch it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
-- **AI agent and MCP audit.** Checks credential file permissions, plaintext keys in agent and MCP settings, bypass flags such as `bypassPermissions` and `--yolo`, redirected API base URLs, hidden Unicode and instruction-override text in `AGENTS.md`, `CLAUDE.md` and `SKILL.md`, and symlinks that leave your home folder. Each finding carries OWASP MCP Top 10 or Agentic Skills Top 10 tags. Secret values are never shown, stored or copied. A pinned baseline flags an MCP server or skill that changes after you accepted it, and a config that gains a bypass permission, an unpinned `npx -y` package, or a new remote server. See [docs/agent-audit.md](docs/agent-audit.md).
+- **AI agent and MCP audit.** Checks credential file permissions, plaintext keys in agent and MCP settings, bypass flags such as `bypassPermissions` and `--yolo`, redirected API base URLs, hidden Unicode and instruction-override text in `AGENTS.md`, `CLAUDE.md` and `SKILL.md`, and symlinks that leave your home folder. Each finding carries OWASP MCP Top 10 or Agentic Skills Top 10 tags. Secret values are never shown, stored or copied. A pinned baseline flags an MCP server or skill that changes after you accepted it, and a config that gains a bypass permission, an unpinned `npx -y` package, or a new remote server. **Pin this change** on the board accepts one reviewed change and rescans, with no terminal. See [docs/agent-audit.md](docs/agent-audit.md).
 - **Shared MCP view.** The board's **MCP servers** tab lists each server once, with every agent that sets it up, and marks servers that are shared, drifted, or linked to a finding.
 - **Opt-in intelligence.** Five checks are off until you turn them on: OSV.dev malware and advisory lookup for AI coding tools and pinned MCP packages, CIRCL CVE details, desktop alerts for newly exploited packages, firmware updates from `fwupdmgr`, and stale user apps. Each one says what it sends. See [docs/intel.md](docs/intel.md).
 - **Prerequisite chooser.** When an enabled check needs an optional tool that is not installed, the **Checks** tab shows the package and its command. OmaKeel never runs it.
@@ -113,18 +113,18 @@ systemctl --user daemon-reload
 sudo rm -f /etc/pacman.d/hooks/omakeel-scan.hook
 ```
 
-Removing the plugin leaves your scan data and snoozes in `~/.local/state/omakeel/` and `~/.config/omakeel/`. Delete those directories to clear everything.
+Removing the plugin leaves your scan data, snoozes, and dismissals in `~/.local/state/omakeel/` and `~/.config/omakeel/`. Delete those directories to clear everything.
 
 ## Documentation
 
 - [Quick Start](docs/quickstart.md): install, read the first scan, and open the board in five minutes
-- [Help](docs/help.md): how to use OmaKeel day to day, what to do with each finding, when to pin, snooze, or fix, and every view, button, key, and command
+- [Help](docs/help.md): how to use OmaKeel day to day, what to do with each finding, when to pin, dismiss, snooze, or fix, and every view, button, key, and command
 - [Installation](docs/installation.md): requirements, optional daily timer, optional pacman hook, updating and removing
 - [Scoring rules](docs/scoring.md): what each level means and why
 - [AI agent and MCP audit](docs/agent-audit.md): what is read, the OWASP mapping, levels, and the pinned baseline
 - [Opt-in intelligence](docs/intel.md): the five switches that are off by default, what each sends, and what it caches
 - [The board](docs/board.md): the views, Send to agent, the copy prompt, and the theme contrast promise
-- [Snoozes](docs/snoozes.md): acknowledging, un-snoozing, and when a snooze wakes early
+- [Snoozes](docs/snoozes.md): acknowledging, dismissing as expected, restoring, and when a snooze or a dismissal wakes early
 - [Architecture](docs/architecture.md): scanner layers, bar widget, review board, data files, and design choices
 - [Troubleshooting](docs/troubleshooting.md): what the card and board messages mean and how to fix them
 - [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki): the same topics as wiki pages
@@ -137,10 +137,12 @@ The scanner is `bin/omakeel-scan`, plain Python 3. Run it from the plugin folder
 omakeel-scan scan                              # scan now and write latest.json
 omakeel-scan status [--json]                   # show the last scan
 omakeel-scan snooze <finding-id> --days 7|30   # hide one finding
-omakeel-scan unsnooze <finding-id>             # show it again
+omakeel-scan unsnooze <finding-id>             # show a snoozed or dismissed finding again
+omakeel-scan dismiss <finding-id>              # hide one expected finding until it changes
 omakeel-scan config --set kernel=off           # switch a category on or off
 omakeel-scan config --set board_width=default  # forget the saved board width
 omakeel-scan agents-pin                        # accept the current agent and MCP baseline
+omakeel-scan agents-pin --finding <id>         # accept one drift the board shows, then rescan (not if refused: exit 2 or 4)
 omakeel-scan open-check -- <path>              # print the safe folder or text file to open
 ```
 
