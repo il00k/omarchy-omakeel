@@ -38,12 +38,15 @@ DEFAULT_HARNESS = "claude"
 PAL = {
     "scrim": "#11111b", "bg": "#1e1e2e", "surface": "#313244", "crust": "#11111b",
     "fg": "#cdd6f4", "accent": "#89b4fa", "urgent": "#f38ba8", "warning": "#f9e2af",
-    "ok": "#a6e3a1", "muted": "#6c7086", "quiet": "#9399b2",
+    "muted": "#6c7086", "quiet": "#9399b2",
 }
-TONE = {"ok": "ok", "urgent": "urgent", "warning": "warning", "muted": "muted"}
+# The board's tones: all clear is the theme's accent, never a green.
+TONE = {"ok": "accent", "urgent": "urgent", "warning": "warning", "muted": "muted"}
 STATUS = {"urgent": "urgent", "warning": "warning", "quiet": "quiet", "snoozed": "muted", "dismissed": "muted"}
 
 FONT = "'Noto Sans', sans-serif"
+# The status shapes, from a font that has all of them, as the board's does.
+SHAPES = "'JetBrainsMono Nerd Font', 'DejaVu Sans', sans-serif"
 MONO = "'Noto Sans Mono', 'DejaVu Sans Mono', monospace"
 
 # Every key the board draws. Node translates them with the same t() the plugin
@@ -64,7 +67,7 @@ UI_KEYS = [
 NODE_SRC = r"""
 const fs = require("fs")
 const vm = require("vm")
-const [modelPath, enPath, docPath, selectId, harness, keysJson] = process.argv.slice(1)
+const [modelPath, enPath, docPath, selectId, harness, keysJson, palJson] = process.argv.slice(1)
 const M = {}
 vm.createContext(M)
 vm.runInContext(fs.readFileSync(modelPath, "utf8").replace(/^\.pragma library\s*/, ""), M)
@@ -79,22 +82,34 @@ for (const key of JSON.parse(keysJson)) ui[key] = t(key)
 const counts = M.filterCounts(doc.findings)
 const tabText = { all: "filter.all", urgent: "section.urgent", warning: "section.warning", quiet: "section.quiet", snoozed: "section.snoozed", dismissed: "section.dismissed" }
 const p = sel.params || {}
+// Each state's shape and its color, as the board picks it in Theme default:
+// the theme's token where it clears 3:1 for a shape, else the text color.
+const pal = JSON.parse(palJson)
+const rgb = (h) => ({ r: parseInt(h.slice(1, 3), 16) / 255, g: parseInt(h.slice(3, 5), 16) / 255, b: parseInt(h.slice(5, 7), 16) / 255 })
+const token = { urgent: "urgent", warning: "warning", ok: "accent" }
+const shapes = {}
+for (const s of Object.keys(M.STATUS)) {
+  const hex = pal[token[s] || "muted"]
+  shapes[s] = { glyph: M.statusGlyph(s), color: M.shapeReadable(rgb(hex), rgb(pal.bg), rgb(pal.fg)) ? hex : pal.fg }
+}
 const target = M.openTarget(sel.evidence)
 const out = {
   ui,
+  shapes,
   scanned: M.fill(t("scanned"), [new Date(doc.scannedAt * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC"]),
   headline: M.barHeadline(doc.summary, doc.findings, t),
   summary: { urgent: counts.urgent, warning: counts.warning, quiet: counts.quiet, snoozed: counts.snoozed, dismissed: counts.dismissed },
   tabs: M.BOARD_FILTERS.map((f) => ({ filter: f, text: M.fill(t("filter.tab"), [t(tabText[f]), counts[f]]), active: f === "all" })),
   rows: M.boardFindings(doc.findings, "all", "").map((f) => ({
     id: f.id, title: M.describe(f, t).title, subtitle: M.rowSubtitle(f, t),
-    status: M.findingStatus(f), selected: f.id === sel.id
+    status: M.rowStatus(f), selected: f.id === sel.id
   })),
-  posture: M.postureRows(doc, t),
+  posture: M.postureRows(doc, t).map((r) => Object.assign({}, r, { status: M.toneStatus(r.tone) })),
   detail: {
     title: M.describe(sel, t).title,
     why: M.describe(sel, t).why,
     status: M.findingStatus(sel),
+    shape: M.rowStatus(sel),
     badge: t("section." + M.findingStatus(sel)),
     reach: M.reachDetail(sel, t),
     versions: M.versionLine(sel, t),
@@ -129,7 +144,7 @@ def load_view(fixture, select, harness):
     model = os.path.join(ROOT, "Model.js")
     en = os.path.join(ROOT, "i18n", "en.json")
     proc = subprocess.run(
-        [node, "-e", NODE_SRC, model, en, fixture, select, harness, json.dumps(UI_KEYS)],
+        [node, "-e", NODE_SRC, model, en, fixture, select, harness, json.dumps(UI_KEYS), json.dumps(PAL)],
         capture_output=True, text=True, check=False,
     )
     if proc.returncode != 0:
@@ -204,8 +219,8 @@ class Canvas:
     def rect(self, x, y, w, h, fill=None, alpha=1.0, rx=0, stroke=None, stroke_alpha=1.0, stroke_w=1.0):
         self.parts.append(self.rect_markup(x, y, w, h, fill, alpha, rx, stroke, stroke_alpha, stroke_w))
 
-    def text(self, x, y, s, size, color="fg", alpha=1.0, bold=False, anchor="start", mono=False):
-        family = MONO if mono else FONT
+    def text(self, x, y, s, size, color="fg", alpha=1.0, bold=False, anchor="start", mono=False, family=None):
+        family = family or (MONO if mono else FONT)
         self.parts.append(
             '<text x="%s" y="%s" font-family="%s" font-size="%s" font-weight="%d" text-anchor="%s" %s>%s</text>'
             % (x, y, family, size, 700 if bold else 400, anchor, paint(color, alpha), escape(str(s)))
@@ -258,6 +273,13 @@ def card(c, x, y, w, heading, draw_body):
 
 # ---- layout
 
+def shape(c, x, y, status, size, v):
+    """A state's shape, in the color the board gives it, as the board draws it."""
+    s = v["shapes"][status]
+    PAL["shape-" + status] = s["color"]
+    c.text(x, y, s["glyph"], size, color="shape-" + status, bold=True, family=SHAPES)
+
+
 def draw(v):
     ui = v["ui"]
     c = Canvas()
@@ -280,20 +302,21 @@ def draw(v):
     # Summary tiles.
     counts = v["summary"]
     tiles = [
-        ("section.urgent", counts["urgent"], "urgent"),
-        ("section.warning", counts["warning"], "warning"),
-        ("section.quiet", counts["quiet"], None),
-        ("section.snoozed", counts["snoozed"], None),
-        ("section.dismissed", counts["dismissed"], None),
+        ("section.urgent", counts["urgent"], "urgent", "urgent"),
+        ("section.warning", counts["warning"], "warning", "warning"),
+        ("section.quiet", counts["quiet"], None, "quiet"),
+        ("section.snoozed", counts["snoozed"], None, "snoozed"),
+        ("section.dismissed", counts["dismissed"], None, "dismissed"),
     ]
     tw = (cwidth - (len(tiles) - 1) * 10) / float(len(tiles))
-    for i, (key, n, tone) in enumerate(tiles):
+    for i, (key, n, tone, status) in enumerate(tiles):
         tx = x0 + i * (tw + 10)
         if tone:
             c.rect(tx, 206, tw, 58, fill=tone, alpha=0.18, rx=8)
         else:
             c.rect(tx, 206, tw, 58, fill="fg", alpha=0.06, rx=8)
-        c.text(tx + 14, 236, n, 22, bold=True)
+        shape(c, tx + 14, 236, status, 18, v)
+        c.text(tx + 36, 236, n, 22, bold=True)
         c.text(tx + 14, 255, ui[key], 12, alpha=0.9)
 
     # Posture strip.
@@ -302,9 +325,9 @@ def draw(v):
     for i, row in enumerate(v["posture"]):
         px = x0 + i * (pw + 10)
         py = 298
-        c.rect(px, py, pw, 52, fill="fg", alpha=0.04, rx=8)
-        c.rect(px, py + 8, 3, 36, fill=TONE[row["tone"]], rx=1.5)
-        c.text(px + 14, py + 19, row["label"], 11, alpha=0.9)
+        c.rect(px, py, pw, 52, fill=TONE[row["tone"]], alpha=0.10, rx=8)
+        shape(c, px + 14, py + 19, row["status"], 12, v)
+        c.text(px + 30, py + 19, row["label"], 11, alpha=0.9)
         c.text(px + 14, py + 40, fit(row["value"], pw - 28, 13), 13)
 
     # View tabs.
@@ -349,11 +372,8 @@ def draw(v):
             break
         if row["selected"]:
             c.rect(left_x, row_y, left_w, 48, fill="accent", alpha=0.14, rx=8)
-        if row["status"] == "dismissed":
-            # A dismissed row is a hollow ring, as on the board.
-            c.rect(left_x + 13, row_y + 15, 6, 6, rx=3, stroke=STATUS["dismissed"], stroke_w=2)
-        else:
-            c.rect(left_x + 12, row_y + 14, 8, 8, fill=STATUS[row["status"]], rx=4)
+        # Each row leads with its state's shape, as on the board.
+        shape(c, left_x + 8, row_y + 22, row["status"], 15, v)
         c.text(left_x + 28, row_y + 22, fit(row["title"], left_w - 44, 13, bold=True), 13, bold=True)
         c.text(left_x + 28, row_y + 38, fit(row["subtitle"], left_w - 44, 11), 11, alpha=0.9)
         row_y += 52
@@ -367,8 +387,10 @@ def draw(v):
         c.text(right_x, y, line, 17, bold=True)
         y += 22
     badge_w = int(len(d["badge"]) * 11 * 0.6 + 20)
+    badge_w += 16
     c.rect(right_x, y + 2, badge_w, 22, fill=STATUS[d["status"]], alpha=0.2, rx=11)
-    c.text(right_x + badge_w / 2.0, y + 17, d["badge"], 11, bold=True, anchor="middle")
+    shape(c, right_x + 10, y + 17, d["shape"], 12, v)
+    c.text(right_x + 26 + (badge_w - 26) / 2.0, y + 17, d["badge"], 11, bold=True, anchor="middle")
     y += 40
 
     # Overview card.
