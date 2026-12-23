@@ -497,6 +497,19 @@ test("Bar icon > Always show runs omarchy-bar set with the exact argv, and Hide 
   })
 })
 
+test("the smallest board grows with Large text, so both text sizes leave room for at least one whole finding row", { skip }, () => {
+  for (const [text_size, size] of [["normal", [640, 420]], ["large", [800, 525]]]) {
+    const document = lastScan()
+    document.config = { ...document.config, board_width: 1, board_height: 1, text_size }
+    withBoard(document, ({ play }) => {
+      const p = play("list-room")
+      assert.deepEqual([p.card.width, p.card.height], size, `the smallest board for ${text_size} text`)
+      assert.equal(p.textScale, text_size === "large" ? 1.25 : 1)
+      assert.ok(p.listHeight >= p.rowHeight, `${text_size}: the list shows ${p.listHeight}px for a ${p.rowHeight}px row`)
+    })
+  }
+})
+
 test("the pointer on a board button shows its hover fill and its tooltip, and both go when it leaves", { skip }, () => {
   withBoard(lastScan(), ({ play }) => {
     const p = play("hover")

@@ -132,6 +132,12 @@ ShellRoot {
     if (harness.scenario.indexOf("panes") === 0) { startPanes(); return }
     if (harness.scenario === "actions") { startActions(); return }
     if (harness.scenario === "hover") { startHover(); return }
+    if (harness.scenario === "list-room") {
+      var until = Date.now() + 600
+      harness.steps = [waitUntil(function() { return Date.now() > until }), reportListRoom]
+      harness.stage = nextStep
+      return
+    }
     if (harness.scenario.indexOf("display") === 0 || harness.scenario === "focus" || harness.scenario.indexOf("bar-icon") === 0) { startDisplay(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
@@ -864,6 +870,14 @@ ShellRoot {
         out[name].left = { hot: b.hot === true, color: String(b.color), tooltip: tip !== null && tip.visible === true }
       },
     ]
+  }
+
+  // How much of the findings list shows: its viewport and one row, and what
+  // the header above it takes.
+  function reportListRoom() {
+    var list = findingList()
+    report({ card: shown(), listHeight: Math.round(list.height), rowHeight: board.item.findingRowHeight,
+      shortCard: board.item.shortCard, textScale: board.item.look.textScale })
   }
 
   function startHover() {

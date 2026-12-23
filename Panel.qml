@@ -152,8 +152,11 @@ Item {
   readonly property int sizeMargin: Math.max(Style.space(24), Style.gapsOut * 2)
   readonly property int maxCardWidth: Math.max(1, overlay.width - Style.gapsOut * 2)
   readonly property int maxCardHeight: Math.max(1, overlay.height - Style.gapsOut * 2)
-  readonly property int minCardWidth: Math.min(Style.space(640), maxCardWidth)
-  readonly property int minCardHeight: Math.min(Style.space(420), maxCardHeight)
+  // The smallest board grows with the text size, so Large text still leaves
+  // the findings list room for a whole row: the filter tabs and the header
+  // grow with the text, and at the normal minimum they would take it all.
+  readonly property int minCardWidth: Math.min(Math.round(Style.space(640) * root.textScale), maxCardWidth)
+  readonly property int minCardHeight: Math.min(Math.round(Style.space(420) * root.textScale), maxCardHeight)
   readonly property int compactWidth: Math.min(Style.space(980), maxCardWidth)
   readonly property int compactHeight: Math.min(Style.space(680), maxCardHeight)
   readonly property bool expanded: boardSize.expanded
