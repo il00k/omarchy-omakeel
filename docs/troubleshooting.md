@@ -173,7 +173,7 @@ The first scan records which risky settings each agent and MCP config has. A fil
 
 ## "The bar icon setting was not changed"
 
-The card's **Always show icon in bar** button and the board's **Bar icon** row ask Omarchy to change the setting with `omarchy bar set`. That fails while OmaKeel is not on the bar. Put it there first, then try again:
+The card's **Always show icon in bar** button and the board's **Bar icon** row ask Omarchy to change the setting with `omarchy bar set`. That fails while OmaKeel is not on the bar yet. Add OmaKeel to the bar first, then try again. From a terminal:
 
 ```bash
 omarchy bar put io.github.il00k.omakeel

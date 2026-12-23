@@ -6,7 +6,7 @@ This page lists every view, control, key, and command in OmaKeel 1.4.2. If you h
 
 OmaKeel never changes anything on its own. It looks, tells you what it found, and hands you the fix to run yourself. A normal check-in takes a few minutes:
 
-1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with a number shows how many urgent and warning findings there are. A shield with **?** means OmaKeel cannot say the machine is clear, for example because a check could not run, the last scan could not be read, or the first scan failed. A shield with **…** means the first scan is running.
+1. **Look at the bar.** No shield means nothing is urgent and there are no warnings. A shield with ▲ and a number, such as `▲ 3`, means something is urgent, and the number counts urgent and warning findings together. A shield with ◆ and a number, such as `◆ 2`, means warnings and nothing urgent. A shield with ✓ means all is clear, and shows only while **Always show icon in bar** is on. A shield with **?** means OmaKeel cannot say the machine is clear, for example because a check could not run, the last scan could not be read, or the first scan failed. A shield with **…** means the first scan is running.
 2. **Open the board.** Click the shield to open the peek card, then press **Open board**.
 3. **Read the header.** The **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed** numbers at the top only count the findings. They are not buttons. The **System posture** strip shows the running kernel, whether a reboot is needed, and whether the firewall (ufw) is on. Below the title, a line such as "Since the last scan: 1 new, 0 resolved." tells you what changed. On a short board these are hidden to leave room for the list.
 4. **Narrow the list.** Press a filter button above the search box, such as **Urgent (3)** or **Warning (1)**, to see only those findings. The filters always show the counts, also on a short board. You can also type in the search box, for example a package name, a port number, or `drift`.
@@ -221,7 +221,7 @@ The board has three tabs: **Findings**, **MCP servers**, and **Checks**. Snoozed
 
 ### Findings
 
-The list is on the left, and the selected finding is on the right. Host, AI agent, and opt-in findings share the one list. The shape on a row shows its level, in its colour: ▲ urgent, ◆ warning, or ● quiet. The hollow ○ means the finding is dismissed, and its subtitle starts with "Dismissed". [Scoring rules](scoring.md) explains the levels.
+The list is on the left, and the selected finding is on the right. Host, AI agent, and opt-in findings share the one list. The shape on a row shows its level: ▲ urgent, ◆ warning, or ● quiet. ◔ means the finding is snoozed, and the hollow ○ means it is dismissed, and its subtitle starts with "Dismissed". [Scoring rules](scoring.md) explains the levels.
 
 ### MCP servers
 
@@ -256,7 +256,7 @@ The last card on **Checks** sets how OmaKeel looks. A click saves the choice at 
 | **Borders** | **Normal**, **Strong** | `borders`: `normal`, `strong` |
 | **Bar icon** | **Always show**, **Hide when clear** | Omarchy's `alwaysShow` bar setting |
 
-**Colorblind-safe** shows status in blue (all clear), amber (warning) and vermilion-magenta (urgent), never red against green. **High contrast** uses brighter colours and pure black or white text. Every palette, Theme default included, shows a shape for every status: ▲ urgent, ◆ warning, ● quiet or snoozed, ✓ all clear, ○ dismissed. The bar shows the shape before the count, such as `▲ 3`, and `?` or `…` when it cannot say or is scanning. See [Display and accessibility](board.md#display-and-accessibility).
+**Colorblind-safe** shows status in blue (all clear), amber (warning) and vermilion-magenta (urgent), never red against green. **High contrast** uses brighter colours and pure black or white text. Every palette, Theme default included, shows a shape for every status: ▲ urgent, ◆ warning, ● quiet, ◔ snoozed, ✓ all clear, ○ dismissed. The bar shows the shape before the count, such as `▲ 3`, and `?` or `…` when it cannot say or is scanning. See [Display and accessibility](board.md#display-and-accessibility).
 
 ### Snoozed
 
@@ -268,7 +268,7 @@ Press the **Dismissed** filter on the **Findings** tab to list the findings you 
 
 ## Quick Start on the board
 
-Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent, Warning, and Quiet mean, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
+Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent (▲), Warning (◆), and Quiet (●) mean, where to pick **Colorblind-safe** colours, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
 
 **Open full Help** opens this page on the [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. The address is fixed in the plugin. To close the Quick Start, press **?** again, press **Back to the board**, or press `Esc`.
 

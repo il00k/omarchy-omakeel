@@ -104,29 +104,30 @@ The **Display** card at the end of the **Checks** tab sets how the board and the
 | Row | Choices | What it does |
 | --- | --- | --- |
 | **Colors** | **Theme default**, **Colorblind-safe**, **High contrast** | **Theme default** keeps your theme's red, yellow and accent. **Colorblind-safe** uses an Okabe-Ito style set: blue for all clear, amber for warnings, and vermilion-magenta for urgent, with no green and no red-against-green pair. **High contrast** uses brighter versions of those colours, draws all text in pure white (dark themes) or pure black (light themes), and draws secondary text at full strength. Every palette shows the status shapes below. |
-| **Text size** | **Normal**, **Large** | **Large** makes the board's text, its buttons, and the bar card's text a quarter bigger. |
+| **Text size** | **Normal**, **Large** | **Large** draws the text on the board, its buttons, and the bar card 1.25 times as large. The board window keeps its size, but its smallest size grows to 800×525 so a whole finding row still fits. |
 | **Borders** | **Normal**, **Strong** | **Strong** draws solid 2 px borders around count tiles, cards, badges, OWASP chips and notices. With **Theme default** they use the text colour, since some theme colours are too faint for a border. |
 | **Bar icon** | **Always show**, **Hide when clear** | The same setting as **Always show icon in bar** (`alwaysShow`). **Hide when clear**, the default, keeps the shield off the bar until something is urgent or a warning. |
 
 ### Status shapes
 
-In every palette, Theme default included, every status has its own shape beside its colour and its word, so you can tell states apart in grayscale or without telling red from green. In Theme default the shapes take your theme's own colours:
+In every palette, Theme default included, every status has its own shape beside its colour and its word, so you can tell states apart in grayscale or without telling red from green. In Theme default a shape takes your theme's own colour where that colour clears 3:1 on the background, on its own tint and on a selected row. A fainter theme colour, such as a muted gray, gives way to the text colour for the shape, and the tint keeps the theme's colour:
 
 | Status | Shape | Where |
 | --- | --- | --- |
 | Urgent | ▲ | Bar (with the count), card rows, board rows, the Urgent tile, posture, the level badge |
 | Warning | ◆ | Bar (with the count), card rows, board rows, the Warning tile, posture, the level badge |
-| Quiet, and snoozed | ● | Card and board rows, the Quiet and Snoozed tiles, a posture check that is off |
-| All clear | ✓ | Bar (when **Always show** is on and nothing needs attention), a healthy posture item |
+| Quiet | ● | Card and board rows, the Quiet tile, a posture check that is off |
+| Snoozed | ◔ | Board rows, the Snoozed tile |
+| All clear | ✓ | Bar (when **Always show** is on and nothing needs attention), the card's all-clear headline, a healthy posture item |
 | Dismissed | ○ | Board rows, the Dismissed tile |
 | Not checked | ? | Bar |
 | Scanning | … | Bar |
 
-The shapes replace the coloured dots rows used to have. With **Colorblind-safe** or **High contrast**, the bar also takes the palette's colour for an urgent count, and for a warnings-only count. Theme default keeps the bar's red for urgent only. Status colour goes on shapes, tints and borders only. Words stay in the text colour.
+The shapes replace the coloured dots rows used to have. The card's headline leads with the same shape as the bar. With **Colorblind-safe** or **High contrast**, the bar draws the shape in the palette's colour, for urgent and for warnings only, and keeps the shield and the count in its own text colour, which clears 4.5:1 where the palette's amber or magenta as text would not. Theme default keeps the bar's red label for urgent only. Status colour goes on shapes, tints and borders only. Words stay in the text colour.
 
 ### Keyboard focus
 
-Press `Tab` or `Shift+Tab` to move through every button, link, OWASP chip, the fix command box, and the resize grip, which comes last. The focused item gets a 2 px ring just outside it, in the text colour. `Enter` or `Space` presses it. On the grip, that returns the board to its default size. A click with the pointer hides the ring until you press `Tab` again. A key press never hides it, even with the pointer resting on the button, so the board looks as it always did until you use the keyboard. Finding rows are not `Tab` stops, because `j`, `k` and the arrows already move through them. Nothing under the open Quick Start takes the focus.
+Press `Tab` or `Shift+Tab` to move through every button, link, OWASP chip, the fix command box, and the resize grip, which comes last. The focused item gets a 2 px ring just outside it, in the text colour, and a pane that scrolls moves it, ring and all, into view. `Enter` or `Space` presses it. A **Display** choice or a switch keeps the focus after you press it, so the next `Tab` goes on from there and `Esc` still closes the board. On the grip, that returns the board to its default size. A click with the pointer hides the ring until you press `Tab` again. A key press never hides it, even with the pointer resting on the button, so the board looks as it always did until you use the keyboard. Finding rows are not `Tab` stops, because `j`, `k` and the arrows already move through them. Nothing under the open Quick Start takes the focus.
 
 ### Calm indicators
 
@@ -142,7 +143,7 @@ omakeel-scan config --set palette=default        # back to the default
 omarchy bar set io.github.il00k.omakeel alwaysShow true --json
 ```
 
-The look is saved in `~/.config/omakeel/config.json` as `palette`, `text_size` and `borders`, only while it is not the default. A value that is misspelled, of the wrong type, or too long counts as the default. The scanner copies these keys into `latest.json`, the same way it copies the board size, so the board and the bar change at once.
+The look is saved in `~/.config/omakeel/config.json` as `palette`, `text_size` and `borders`, only while it is not the default. A choice on the board is saved in a run of its own, so it never waits behind a scan, and a choice still being saved when you close the board is saved anyway. The same holds for the latest **Bar icon** choice. A value that is misspelled, of the wrong type, or too long counts as the default. The scanner copies these keys into `latest.json`, the same way it copies the board size, so the board and the bar change at once.
 
 ## Theme contrast
 
@@ -163,7 +164,7 @@ python3 tools/render-preview.py
 The board draws its own fullscreen overlay and sizes its own card, so it can change size while it is open.
 
 - **Expand** in the header, or `F11`, sets the card to the screen size less a margin, normally at least 24 px on each side. It never makes the card smaller than the default size, so on a screen with little room around that size the margin is smaller. The grip can drag the card closer to the screen edges than **Expand** does, so **Expand** can make such a card smaller. The button then reads **Restore**, which returns to the size you had before.
-- The grip in the bottom-right corner (bottom-left in a right-to-left language) drags the card to any size, from 640×420 up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
+- The grip in the bottom-right corner (bottom-left in a right-to-left language) drags the card to any size, from 640×420 (800×525 with **Large** text) up to the screen less the outer gaps. Because the card stays centered, it grows twice as fast as the pointer moves, so the corner follows the pointer. Dragging while expanded leaves expanded mode at the dragged size.
 - A card under 640 px high hides the change since the last scan, the five count tiles, and the **System posture** strip. The filter tabs still show the counts.
 - Notices, such as a failed scan or a snooze that ended, never take the last row of the findings list. When there are more than fit, they scroll in the space that is left. A failed scan is the first notice, and the notices scroll back to it when it happens.
 - The board remembers the size you drag it to, after you close it and after the shell restarts. It saves the size once, when the drag ends, and opens at it next time, fitted to the screen it opens on. Closing the board in the middle of a drag or a save still saves the size. Dragging the grip away and back to where it started changes nothing, so a saved size larger than this screen is kept. Dragging along one side saves only that side, so a size you set for the other one from a terminal stays. The open board shows that size the next time you open it. Dragging from the expanded board saves both sides.
