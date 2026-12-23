@@ -183,7 +183,7 @@ Run `omarchy bar get io.github.il00k.omakeel alwaysShow` to see the value Omarch
 
 ## The colours did not change
 
-The **Display** choices reach the board and the card through `latest.json`, so they need a scan to have run once. Run `omakeel-scan config` to see what is saved. A value in `~/.config/omakeel/config.json` that is misspelled, has the wrong type, or is too long counts as the default, so fix it with `omakeel-scan config --set palette=colorblind` rather than by hand. The shapes show in every palette. **Theme default** draws them in your theme's own colours.
+The **Display** choices reach the board and the card through `latest.json`, so they need a scan to have run once. Run `omakeel-scan config` to see what is saved. A value in `~/.config/omakeel/config.json` that is misspelled, has the wrong type, or is too long counts as the default, so fix it with `omakeel-scan config --set palette=colorblind` rather than by hand. The shapes show in every palette. In **Theme default** a shape keeps your theme's own colour only where that colour clears 3:1 on the background, on its own tint and on a selected row. A fainter theme colour, such as a muted gray, gives way to the text colour for the shape, and the tint keeps the theme's colour.
 
 ## Reset everything
 
