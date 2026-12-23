@@ -252,7 +252,8 @@ function fixSuffix(f) {
 function deepVulnSuffix(f, part) {
   var p = f.params || {}
   if (part === "why") {
-    if (Array.isArray(f.kev) && f.kev.length > 0) return "kev.why"
+    // Urgent only while a running container uses the image; otherwise the words say Warning.
+    if (Array.isArray(f.kev) && f.kev.length > 0) return f.loaded === true ? "kev.why" : "kev.idle.why"
     return f.fixable === true ? "why" : "unfixed.why"
   }
   if (f.fixable !== true) return "unfixed.fix"
@@ -1662,7 +1663,12 @@ function deepScanView(doc, busy, t) {
   else {
     if (raw.host === "failed") line("unknown", "deep.card.host-failed")
     else if (n("risky") > 0) line("warning", "deep.card.risky", [n("risky"), n("containers")])
-    else line("ok", "deep.card.no-risky", [n("containers")])
+    else if (raw.hostComplete === true) line("ok", "deep.card.no-risky", [n("containers")])
+    // Some running containers were not read, so no all clear, only what was found.
+    if (raw.host !== "failed" && raw.hostComplete !== true) {
+      if (n("hostUnchecked") > 0) line("unknown", "deep.card.host-unchecked", [n("hostUnchecked")])
+      else line("unknown", "deep.card.host-partial")
+    }
     if (raw.host !== "failed" && n("hostNetwork") > 0) line("quiet", "deep.card.host-network", [n("hostNetwork")])
     if (raw.trivy === "missing") line("unknown", "deep.card.trivy-missing")
     else {

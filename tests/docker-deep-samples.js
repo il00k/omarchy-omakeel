@@ -46,6 +46,7 @@ const DEEP_SAMPLES = [
   vulns("mine:dev", { fix: null }, { local: true }),
   vulns("hidden:1", { fix: null }),
   vulns("pin:1", { fix: null }, { pinned: true }),
+  vulns("idle:1", { level: "warning", kev: ["CVE-2026-1111"], loaded: false, reach: "image" }, { kevCount: 1 }),
   dockerFinding("docker-image-secret", image("shop:latest", { count: 2, files: ["/app/config/.env"], rules: ["aws-secret-access-key"] }), {
     id: "docker:secret:" + IMAGE, level: "warning", severity: "Critical", reach: "container",
     evidence: proof(["Trivy, shop:latest (" + IMAGE + "): 2 possible keys or passwords", "Trivy: /app/config/.env looks like it holds AWS aws-secret-access-key (Critical)"]),
@@ -76,7 +77,7 @@ const DEEP_SAMPLES = [
 // The dockerDeep summary the scanner writes beside the findings.
 const DEEP_VIEW = {
   state: "ok", scannedAt: 1800000000, trivy: "ok", db: "fresh", dbUpdatedAt: 1799990000, images: 4, read: 3,
-  pending: 1, failed: 1, lastRead: 1800000000, withVulns: 2, withSecrets: 1, kev: 1, containers: 3, risky: 2, host: "ok", java: true,
+  pending: 1, failed: 1, lastRead: 1800000000, withVulns: 2, withSecrets: 1, kev: 1, containers: 3, risky: 2, host: "ok", hostComplete: true, hostUnchecked: 0, java: true,
 }
 
 module.exports = { DEEP_SAMPLES, DEEP_VIEW }

@@ -228,6 +228,32 @@ test("the card's security-hole lines take the level, shape and count of the imag
   assert.deepEqual(quiet.map((l) => l.status), ["quiet"])
 })
 
+test("the card never shows all clear for running containers it could not all read", () => {
+  const card = (view) => M.deepScanView({ config: { docker_deep: true }, dockerDeep: { ...DEEP_VIEW, risky: 0, ...view } }, false, t).lines
+  assert.equal(card({})[0].status, "ok", "every container read and none risky: all clear")
+  const skipped = card({ hostComplete: false, hostUnchecked: 2 })
+  assert.ok(!skipped.some((l) => l.status === "ok" && /risky settings/.test(l.text)), "no all clear")
+  assert.deepEqual(skipped[0], { status: "unknown", text: "Running containers whose settings could not be read, so this is not an all clear: 2." })
+  const capped = card({ hostComplete: false, hostUnchecked: 0 })
+  assert.equal(capped[0].status, "unknown")
+  assert.match(capped[0].text, /not an all clear/)
+  // A risky one found is still shown, with the not-checked line after it.
+  const both = card({ risky: 1, hostComplete: false, hostUnchecked: 1 })
+  assert.deepEqual(both.slice(0, 2).map((l) => l.status), ["warning", "unknown"])
+  // An older document without the field is not an all clear either.
+  const old = { ...DEEP_VIEW, risky: 0 }
+  delete old.hostComplete
+  assert.equal(M.deepScanView({ config: { docker_deep: true }, dockerDeep: old }, false, t).lines[0].status, "unknown")
+})
+
+test("a known-exploited hole in an image no container runs says Warning, never most urgent", () => {
+  const idle = byId("docker:vuln:idle10000000")
+  const why = M.describe(idle, t).why
+  assert.match(why, /so it is a Warning; it becomes Urgent if you start a container from it/)
+  assert.doesNotMatch(why, /most urgent/)
+  assert.match(M.describe(byId("docker:vuln:api200000000"), t).why, /most urgent kind/)
+})
+
 test("an image's CVE rows never use Arch's wording", () => {
   for (const link of M.cveLinks(sample("docker-image-vulns"), t)) {
     assert.doesNotMatch(link.description, /Arch/)

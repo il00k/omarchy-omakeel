@@ -477,6 +477,8 @@ def _host(run, posture):
     if state_name != "ok":
         return {"state": "failed", "reason": reason or state_name, "complete": False, "containers": []}
     return {"state": "ok", "complete": bool(whole and posture.get("complete")),
+            # Running containers whose settings could not be read (too many mounts, gone, or odd output).
+            "unchecked": max(0, len(ids) - len(found)),
             "containers": sorted(found, key=lambda c: c["name"])}
 
 
@@ -806,6 +808,9 @@ def view(facts):
         "risky": sum(bool(c["privileged"] or c["socket"]) for c in host.get("containers") or []),
         "hostNetwork": sum(bool(c["hostNetwork"]) for c in host.get("containers") or []),
         "host": host.get("state", "off"),
+        # False when a running container was skipped: the card then never says all clear.
+        "hostComplete": bool(host.get("complete")),
+        "hostUnchecked": host.get("unchecked", 0),
         "over": facts.get("over", 0),
         "kevStatus": facts.get("kevStatus", "off"),
     }

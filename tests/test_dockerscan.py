@@ -841,7 +841,8 @@ class ViewTests(DeepCase):
         self.assertEqual(view, {
             "state": "ok", "scannedAt": NOW, "trivy": "ok", "db": "fresh", "dbUpdatedAt": NOW - 7200,
             "images": 2, "read": 2, "pending": 0, "failed": 0, "lastRead": NOW, "withVulns": 2, "withSecrets": 2,
-            "kev": 0, "containers": 1, "risky": 1, "hostNetwork": 0, "host": "ok", "java": False, "over": 0,
+            "kev": 0, "containers": 1, "risky": 1, "hostNetwork": 0, "host": "ok", "hostComplete": True, "hostUnchecked": 0,
+            "java": False, "over": 0,
             "kevStatus": "unavailable",
         })
 
@@ -896,6 +897,22 @@ class ReviewTests(DeepCase):
         self.turn_on()
         vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
         self.assertEqual((vulns["fix"], vulns["params"]["pinned"]), (None, True))
+
+    def test_a_running_container_that_could_not_be_read_means_no_all_clear(self):
+        # Too many mounts to read: that container is left out, the others are still checked.
+        self.shop(1, mounts=[(f"/srv/{n}", f"/m/{n}") for n in range(dockerscan.MAX_MOUNTS + 1)], privileged=True)
+        self.shop(2)
+        self.turn_on()
+        doc = self.scan()
+        view = doc["dockerDeep"]
+        self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (False, 1, 1))
+        self.assertNotIn("docker:privileged:web", self.deep(doc))
+        # Proves nothing: a snooze on a risky-settings card under it is kept.
+        self.assertNotIn(dockerscan.PRIVILEGED_PREFIX, model.settled(self.facts_now()))
+
+    def facts_now(self):
+        return collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW,
+                                     collect.state.Paths(self.machine.env), self.machine.deps())
 
     def test_host_networking_is_not_counted_as_power_over_the_computer(self):
         self.shop(network="host")
