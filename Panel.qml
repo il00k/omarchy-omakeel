@@ -92,6 +92,7 @@ Item {
     ? strings.t("board.detail.line").arg(selected.params.line) : ""
   readonly property var mcp: Model.mcpView(doc)
   readonly property var switches: Model.switchRows(root.config, strings.t)
+  readonly property var displayRows: Model.displayRows(root.look, root.barAlwaysShow, strings.t)
   readonly property var prereqs: Model.prereqRows(doc, strings.t)
   readonly property string sendStatus: {
     if (root.sendState === "reading") return strings.t("send.reading")
@@ -104,12 +105,34 @@ Item {
     return ""
   }
 
+  // The look picked under Checks > Display, parsed once from the document.
+  // The default is today's look: the theme's own colors, no shapes, normal
+  // text and borders.
+  readonly property var look: Model.displaySettings(root.config)
+  readonly property real textScale: root.look.textScale
+  // Light or dark, from the popup background, picks each palette's colors.
+  readonly property bool lightSurface: Model.isLight(Commons.Color.popups.background.r,
+    Commons.Color.popups.background.g, Commons.Color.popups.background.b)
+  // null for Theme default, which keeps the theme's own tokens below.
+  readonly property var statusColors: Model.statusPalette(root.look.palette, root.lightSurface)
+  readonly property var themeStatus: ({ urgent: Commons.Color.urgent, warning: Commons.Color.warning, ok: Commons.Color.accent, quiet: Commons.Color.muted })
+  readonly property bool contrastText: root.statusColors !== null && root.statusColors.text !== ""
+  readonly property var borderLook: Model.borderStyle(root.look.strongBorders, root.look.palette)
+  readonly property int edgeWidth: Math.max(root.borderLook.width, Style.space(root.borderLook.width))
+  // The bar icon's alwaysShow, as `omarchy-bar get` last read it, and whether
+  // the last change through `omarchy-bar set` failed.
+  property bool barAlwaysShow: false
+  property bool barIconFailed: false
+
   property color background: Commons.Color.popups.background
-  property color foreground: Commons.Color.popups.text
+  property color foreground: root.contrastText ? root.statusColors.text : Commons.Color.popups.text
   property color border: Commons.Color.popups.border
   property color scrim: Commons.Color.menu.scrim
-  // Secondary text: the foreground at SECONDARY_ALPHA, readable on every theme.
-  readonly property color secondaryText: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, Model.SECONDARY_ALPHA)
+  // Buttons draw their label in the theme's foreground, or the High contrast text.
+  readonly property color buttonText: root.contrastText ? root.foreground : Commons.Color.foreground
+  // Secondary text: the foreground at SECONDARY_ALPHA, readable on every
+  // theme, or at full strength with High contrast.
+  readonly property color secondaryText: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, Model.secondaryAlpha(root.look.palette))
   readonly property int cornerRadius: Style.cornerRadius
   // Board size. The board draws its own fullscreen overlay, so it sizes its
   // own card: the default compact card, an expanded card that fills the
@@ -162,7 +185,8 @@ Item {
   // the list.
   readonly property bool shortCard: cardHeight < Style.space(640)
 
-  readonly property int findingRowHeight: Style.space(54)
+  // A row holds a title and a subtitle, so it grows with the text.
+  readonly property int findingRowHeight: Math.round(Style.space(54) * root.textScale)
 
   // The reader's exit normally shows the card. This is for a reader that never
   // exits, so it waits longer than a read takes on a busy machine.
@@ -222,6 +246,7 @@ Item {
     root.selectedIndex = 0
     root.selectedId = ""
     root.readLatest()
+    root.readBarIcon()
     root.rebuildRows()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
@@ -435,6 +460,44 @@ Item {
     runScanner(["scan"])
   }
 
+  // A Display choice. The look is the scanner's config and saves without a
+  // rescan; the bar icon is the bar's own setting.
+  function chooseDisplay(key, value) {
+    if (key === "bar_icon") root.setBarIcon(value === "always")
+    else root.runScanner(Model.displayArgs(key, value))
+  }
+
+  // The bar icon's alwaysShow lives in the shell's settings, so the board reads
+  // and writes it only through Omarchy's own CLI, which goes through the
+  // shell's IPC and its config writer. Both are argv runs, never a shell line.
+  Process {
+    id: barReader
+    command: Model.barIconReadArgs(root.pluginId)
+    stdout: StdioCollector { id: barReaderText; waitForEnd: true }
+    // The exit comes after stdout has ended, so the text is complete.
+    onExited: function(exitCode) { root.barAlwaysShow = Model.barSettingOn(exitCode, barReaderText.text) }
+  }
+
+  Process {
+    id: barSetter
+    // A failure, such as an icon that is not on the bar, gets a short note of its own.
+    onExited: function(exitCode) {
+      root.barIconFailed = exitCode !== 0
+      root.readBarIcon()
+    }
+  }
+
+  function readBarIcon() {
+    if (!barReader.running) barReader.running = true
+  }
+
+  function setBarIcon(on) {
+    if (barSetter.running) return
+    root.barIconFailed = false
+    barSetter.command = Model.barIconArgs(root.pluginId, on)
+    barSetter.running = true
+  }
+
   Timer {
     id: copiedTimer
     interval: 1600
@@ -576,17 +639,41 @@ Item {
     return Qt.rgba(color.r, color.g, color.b, alpha)
   }
 
+  // The status colors as Qt colors: the palette's, or the theme's tokens.
+  QtObject {
+    id: statusPaint
+    readonly property color urgent: root.statusColors ? root.statusColors.urgent : root.themeStatus.urgent
+    readonly property color warning: root.statusColors ? root.statusColors.warning : root.themeStatus.warning
+    readonly property color ok: root.statusColors ? root.statusColors.ok : root.themeStatus.ok
+    readonly property color quiet: root.statusColors ? root.statusColors.quiet : root.themeStatus.quiet
+  }
+
+  // A state's color. Dismissed, unknown and the rest draw as quiet.
+  function statusColor(state) {
+    if (state === "urgent") return statusPaint.urgent
+    if (state === "warning") return statusPaint.warning
+    if (state === "ok") return statusPaint.ok
+    return statusPaint.quiet
+  }
+
   function levelColor(level) {
-    if (level === "urgent") return Commons.Color.urgent
-    if (level === "warning") return Commons.Color.warning
-    return Commons.Color.muted
+    return root.statusColor(level === "urgent" || level === "warning" ? level : "quiet")
   }
 
   function toneColor(tone) {
-    if (tone === "urgent") return Commons.Color.urgent
-    if (tone === "warning") return Commons.Color.warning
-    if (tone === "ok") return Commons.Color.accent
-    return Commons.Color.muted
+    return root.statusColor(Model.toneStatus(tone))
+  }
+
+  // A pixel size at the picked text size.
+  function px(size) {
+    return Math.round(size * root.textScale)
+  }
+
+  // A border color. Normal keeps each item's own alpha; Strong is opaque, in
+  // the status color where the palette measured it, else in the text color.
+  function edge(tint, alpha) {
+    if (!root.look.strongBorders) return root.tinted(tint, alpha)
+    return root.borderLook.tint ? root.tinted(tint, 1) : root.foreground
   }
 
   function scannedText(stamp) {
@@ -599,14 +686,34 @@ Item {
     textFormat: Text.PlainText
     color: root.foreground
     font.family: Style.font.family
-    font.pixelSize: Style.font.body
+    font.pixelSize: root.px(Style.font.body)
     wrapMode: Text.Wrap
   }
 
   // Secondary text: 11px, at SECONDARY_ALPHA contrast.
   component Caption: Label {
     color: root.secondaryText
-    font.pixelSize: Style.font.bodySmall
+    font.pixelSize: root.px(Style.font.bodySmall)
+  }
+
+  // A state's shape, in its status color, shown only while the palette adds
+  // shapes. The words beside it stay in the text color.
+  component StatusGlyph: Text {
+    property string status: ""
+    visible: root.look.shapes && text !== ""
+    textFormat: Text.PlainText
+    text: Model.statusGlyph(status)
+    color: root.statusColor(status)
+    font.family: Style.font.family
+    font.pixelSize: root.px(Style.font.body)
+    font.bold: true
+  }
+
+  // Every board button: the Omarchy button, with the picked text size and,
+  // for High contrast, its text color.
+  component KeyButton: Button {
+    fontSize: root.px(Style.font.body)
+    foreground: root.buttonText
   }
 
   // The scroll bar on every pane that scrolls. It is always on while there is
@@ -647,15 +754,17 @@ Item {
     }
   }
 
-  // A count tile for the header: a bold number over its label, tinted by level.
+  // A count tile for the header: a bold number over its label, tinted by level,
+  // and led by the level's shape while the palette adds shapes.
   component CountTile: BorderSurface {
     id: tile
     property string label: ""
     property int tally: 0
-    property color tint: Commons.Color.muted
+    property string status: "quiet"
+    readonly property color tint: root.statusColor(tile.status)
 
     color: root.tinted(tile.tint, 0.12)
-    borderSpec: Border.flat(root.tinted(tile.tint, 0.45), Math.max(1, Style.space(1)))
+    borderSpec: Border.flat(root.edge(tile.tint, 0.45), root.edgeWidth)
     radius: root.cornerRadius
     padding: Style.space(8)
     height: tileColumn.implicitHeight + tile.contentTopInset + tile.contentBottomInset
@@ -667,11 +776,22 @@ Item {
       width: tile.width - tile.contentLeftInset - tile.contentRightInset
       spacing: Style.space(2)
 
-      Label {
+      Row {
         width: parent.width
-        text: Commons.I18n.formatNumber(tile.tally)
-        font.pixelSize: Style.font.heading
-        font.bold: true
+        spacing: Style.space(6)
+
+        StatusGlyph {
+          id: tileGlyph
+          status: tile.status
+          anchors.verticalCenter: parent.verticalCenter
+          font.pixelSize: root.px(Style.font.heading)
+        }
+        Label {
+          width: parent.width - (tileGlyph.visible ? tileGlyph.width + parent.spacing : 0)
+          text: Commons.I18n.formatNumber(tile.tally)
+          font.pixelSize: root.px(Style.font.heading)
+          font.bold: true
+        }
       }
       Caption {
         width: parent.width
@@ -690,7 +810,7 @@ Item {
     width: parent ? parent.width : 0
     radius: root.cornerRadius
     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
-    borderSpec: Border.flat(Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.14), Math.max(1, Style.space(1)))
+    borderSpec: Border.flat(root.edge(root.foreground, 0.14), root.edgeWidth)
     padding: Style.space(10)
     height: cardColumn.implicitHeight + card.contentTopInset + card.contentBottomInset
 
@@ -712,24 +832,36 @@ Item {
   }
 
   // A small tag: foreground text on a tint of its color, never colored text.
+  // A badge for a state leads with its shape while the palette adds shapes.
   component Badge: Rectangle {
     id: badge
     property string text: ""
-    property color tint: Commons.Color.muted
+    property color tint: statusPaint.quiet
+    property string status: ""
 
-    width: badgeText.implicitWidth + Style.space(12)
-    height: badgeText.implicitHeight + Style.space(6)
+    width: badgeRow.implicitWidth + Style.space(12)
+    height: badgeRow.implicitHeight + Style.space(6)
     radius: root.cornerRadius
     color: root.tinted(badge.tint, 0.18)
-    border.color: root.tinted(badge.tint, 0.6)
-    border.width: Math.max(1, Style.space(1))
+    border.color: root.edge(badge.tint, 0.6)
+    border.width: root.edgeWidth
 
-    Label {
-      id: badgeText
+    Row {
+      id: badgeRow
       anchors.centerIn: parent
-      text: badge.text
-      font.pixelSize: Style.font.bodySmall
-      font.bold: true
+      spacing: Style.space(4)
+
+      StatusGlyph {
+        status: badge.status
+        font.pixelSize: root.px(Style.font.bodySmall)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+      Label {
+        text: badge.text
+        font.pixelSize: root.px(Style.font.bodySmall)
+        font.bold: true
+        anchors.verticalCenter: parent.verticalCenter
+      }
     }
   }
 
@@ -744,8 +876,8 @@ Item {
     height: chipText.implicitHeight + Style.space(6)
     radius: root.cornerRadius
     color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
-    border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.3)
-    border.width: Math.max(1, Style.space(1))
+    border.color: root.edge(root.foreground, 0.3)
+    border.width: root.edgeWidth
 
     Label {
       id: chipText
@@ -753,7 +885,7 @@ Item {
       text: chip.tag
       font.bold: true
       font.underline: chip.url !== ""
-      font.pixelSize: Style.font.bodySmall
+      font.pixelSize: root.px(Style.font.bodySmall)
     }
     MouseArea {
       anchors.fill: parent
@@ -985,7 +1117,7 @@ Item {
               Label {
                 width: parent.width
                 text: strings.t("title")
-                font.pixelSize: Style.font.heading
+                font.pixelSize: root.px(Style.font.heading)
                 font.bold: true
               }
               Caption {
@@ -1005,7 +1137,7 @@ Item {
               spacing: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
 
-              Button {
+              KeyButton {
                 id: quickStartButton
                 text: strings.t("board.quickstart")
                 tooltipText: strings.t("board.quickstart.tip")
@@ -1016,7 +1148,7 @@ Item {
                 onClicked: root.toggleQuickStart()
               }
 
-              Button {
+              KeyButton {
                 id: expandButton
                 text: root.expanded ? strings.t("board.restore") : strings.t("board.expand")
                 tooltipText: (root.expanded ? strings.t("board.restore.tip") : strings.t("board.expand.tip"))
@@ -1026,7 +1158,7 @@ Item {
                 onClicked: root.toggleExpanded()
               }
 
-              Button {
+              KeyButton {
                 id: closeButton
                 text: strings.t("board.close")
                 bordered: true
@@ -1046,31 +1178,31 @@ Item {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.urgent")
               tally: root.summary ? root.summary.urgent : 0
-              tint: Commons.Color.urgent
+              status: "urgent"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.warning")
               tally: root.summary ? root.summary.warning : 0
-              tint: Commons.Color.warning
+              status: "warning"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.quiet")
               tally: root.summary ? root.summary.quiet : 0
-              tint: Commons.Color.muted
+              status: "quiet"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.snoozed")
               tally: root.summary ? root.summary.snoozed : 0
-              tint: Commons.Color.muted
+              status: "quiet"
             }
             CountTile {
               width: (headerTiles.width - headerTiles.spacing * 4) / 5
               label: strings.t("section.dismissed")
               tally: root.summary ? root.summary.dismissed : 0
-              tint: Commons.Color.muted
+              status: "dismissed"
             }
           }
 
@@ -1102,7 +1234,7 @@ Item {
                   radius: root.cornerRadius
                   padding: Style.space(8)
                   color: root.tinted(root.toneColor(postureItem.modelData.tone), 0.10)
-                  borderSpec: Border.flat(root.tinted(root.toneColor(postureItem.modelData.tone), 0.40), Math.max(1, Style.space(1)))
+                  borderSpec: Border.flat(root.edge(root.toneColor(postureItem.modelData.tone), 0.40), root.edgeWidth)
 
                   Column {
                     id: postureColumn
@@ -1111,10 +1243,20 @@ Item {
                     width: postureItem.width - postureItem.contentLeftInset - postureItem.contentRightInset
                     spacing: Style.space(2)
 
-                    Caption {
+                    Row {
                       width: parent.width
-                      text: postureItem.modelData.label
-                      font.bold: true
+                      spacing: Style.space(4)
+
+                      StatusGlyph {
+                        id: postureGlyph
+                        status: Model.toneStatus(postureItem.modelData.tone)
+                        font.pixelSize: root.px(Style.font.bodySmall)
+                      }
+                      Caption {
+                        width: parent.width - (postureGlyph.visible ? postureGlyph.width + parent.spacing : 0)
+                        text: postureItem.modelData.label
+                        font.bold: true
+                      }
                     }
                     Label {
                       width: parent.width
@@ -1134,27 +1276,27 @@ Item {
             width: parent.width
             spacing: Style.space(8)
 
-            Button {
+            KeyButton {
               text: root.busy ? strings.t("scanning") : strings.t("rescan")
               bordered: true
               enabled: !root.busy
               onClicked: root.rescan()
             }
-            Button {
+            KeyButton {
               text: strings.t("check.host-cves")
               bordered: true
               selected: root.config.host_cves !== false
               enabled: !root.busy
               onClicked: root.setSwitch("host_cves", root.config.host_cves === false)
             }
-            Button {
+            KeyButton {
               text: strings.t("check.kernel")
               bordered: true
               selected: root.config.kernel !== false
               enabled: !root.busy
               onClicked: root.setSwitch("kernel", root.config.kernel === false)
             }
-            Button {
+            KeyButton {
               text: strings.t("check.exposure")
               bordered: true
               selected: root.config.exposure !== false
@@ -1170,9 +1312,9 @@ Item {
             visible: Model.loadNotice(root.load) !== ""
             height: loadFailedText.implicitHeight + Style.space(12)
             radius: root.cornerRadius
-            color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-            border.color: Commons.Color.urgent
-            border.width: Math.max(1, Style.space(1))
+            color: root.tinted(statusPaint.urgent, Model.BADGE_TINT)
+            border.color: root.edge(statusPaint.urgent, 1)
+            border.width: root.edgeWidth
 
             Label {
               id: loadFailedText
@@ -1223,9 +1365,9 @@ Item {
                 visible: root.scanFailed
                 height: scanFailedText.implicitHeight + Style.space(12)
                 radius: root.cornerRadius
-                color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-                border.color: Commons.Color.urgent
-                border.width: Math.max(1, Style.space(1))
+                color: root.tinted(statusPaint.urgent, Model.BADGE_TINT)
+                border.color: root.edge(statusPaint.urgent, 1)
+                border.width: root.edgeWidth
 
                 Label {
                   id: scanFailedText
@@ -1267,20 +1409,20 @@ Item {
             width: parent.width
             spacing: Style.space(6)
 
-            Button {
+            KeyButton {
               text: strings.t("board.view.findings")
               bordered: true
               selected: root.view === "findings"
               onClicked: root.setView("findings")
             }
-            Button {
+            KeyButton {
               visible: root.mcp !== null
               text: strings.t("board.view.mcp")
               bordered: true
               selected: root.view === "mcp"
               onClicked: root.setView("mcp")
             }
-            Button {
+            KeyButton {
               text: strings.t("board.view.checks")
               bordered: true
               selected: root.view === "checks"
@@ -1316,7 +1458,7 @@ Item {
                     { key: "snoozed", label: "section.snoozed" },
                     { key: "dismissed", label: "section.dismissed" }
                   ]
-                  delegate: Button {
+                  delegate: KeyButton {
                     required property var modelData
                     text: strings.t("filter.tab")
                       .arg(strings.t(modelData.label))
@@ -1333,6 +1475,7 @@ Item {
                 width: parent.width
                 placeholderText: strings.t("board.search")
                 foreground: root.foreground
+                font.pixelSize: root.px(Style.font.body)
                 onTextChanged: if (text !== root.query) root.setQuery(text)
               }
 
@@ -1370,6 +1513,7 @@ Item {
 
                     Rectangle {
                       id: rowDot
+                      visible: !root.look.shapes
                       anchors.left: parent.left
                       anchors.leftMargin: Style.space(10)
                       anchors.top: parent.top
@@ -1383,8 +1527,19 @@ Item {
                       border.color: root.levelColor(Model.shownLevel(row.modelData))
                       border.width: hollow ? Math.max(1, Style.space(2)) : 0
                     }
+                    // With shapes on, the row's state as its glyph in place of the dot.
+                    StatusGlyph {
+                      id: rowGlyph
+                      status: Model.rowStatus(row.modelData)
+                      anchors.left: parent.left
+                      anchors.leftMargin: Style.space(8)
+                      anchors.top: parent.top
+                      anchors.topMargin: Style.space(6)
+                      width: Math.max(implicitWidth, Style.space(12))
+                      horizontalAlignment: Text.AlignHCenter
+                    }
                     Column {
-                      anchors.left: rowDot.right
+                      anchors.left: root.look.shapes ? rowGlyph.right : rowDot.right
                       anchors.leftMargin: Style.space(8)
                       anchors.right: parent.right
                       anchors.rightMargin: Style.space(8)
@@ -1451,7 +1606,7 @@ Item {
                   width: parent.width
                   visible: root.selected !== null
                   text: root.selectedDescribed ? root.selectedDescribed.title : ""
-                  font.pixelSize: Style.font.subtitle
+                  font.pixelSize: root.px(Style.font.subtitle)
                   font.bold: true
                 }
 
@@ -1463,10 +1618,22 @@ Item {
                     height: levelBadge.implicitHeight + Style.space(6)
                     radius: root.cornerRadius
                     color: root.tinted(root.levelColor(root.selectedLevel), 0.18)
-                    Label {
+                    // Strong borders outline the level too; it has none otherwise.
+                    border.color: root.edge(root.levelColor(root.selectedLevel), 1)
+                    border.width: root.look.strongBorders ? root.edgeWidth : 0
+                    Row {
                       id: levelBadge
                       anchors.centerIn: parent
-                      text: root.selected ? strings.t("section." + Model.findingStatus(root.selected)) : ""
+                      spacing: Style.space(4)
+
+                      StatusGlyph {
+                        status: Model.rowStatus(root.selected)
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+                      Label {
+                        text: root.selected ? strings.t("section." + Model.findingStatus(root.selected)) : ""
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
                     }
                   }
                 }
@@ -1537,7 +1704,7 @@ Item {
                       required property var modelData
                       width: parent.width
                       text: modelData
-                      font.pixelSize: Style.font.bodySmall
+                      font.pixelSize: root.px(Style.font.bodySmall)
                       font.underline: true
                       wrapMode: Text.WrapAnywhere
                       MouseArea {
@@ -1571,7 +1738,7 @@ Item {
                       required property var modelData
                       width: parent.width
                       text: modelData
-                      font.pixelSize: Style.font.bodySmall
+                      font.pixelSize: root.px(Style.font.bodySmall)
                       wrapMode: Text.WrapAnywhere
                     }
                   }
@@ -1584,7 +1751,7 @@ Item {
                         required property var modelData
                         width: parent.width
                         text: modelData
-                        font.pixelSize: Style.font.bodySmall
+                        font.pixelSize: root.px(Style.font.bodySmall)
                         wrapMode: Text.WrapAnywhere
                       }
                     }
@@ -1600,20 +1767,20 @@ Item {
                     width: parent.width
                     spacing: Style.space(8)
 
-                    Button {
+                    KeyButton {
                       visible: root.selectedProof.length > 0
                       text: root.copiedKey === "proof:" + (root.selected ? root.selected.id : "") ? strings.t("path.copied") : strings.t("card.proof.copy")
                       bordered: true
                       onClicked: root.copyText("proof:" + root.selected.id, root.selectedProof.join("\n"))
                     }
-                    Button {
+                    KeyButton {
                       visible: root.selectedTarget !== null
                       text: root.selectedTarget && root.selectedTarget.kind === "folder"
                         ? strings.t("path.open-folder") : strings.t("path.open-file")
                       bordered: true
                       onClicked: root.openSelectedTarget()
                     }
-                    Button {
+                    KeyButton {
                       visible: root.selectedCopyPath !== ""
                       text: root.copiedKey === "path:" + (root.selected ? root.selected.id : "") ? strings.t("path.copied") : strings.t("path.copy")
                       bordered: true
@@ -1668,15 +1835,15 @@ Item {
                           radius: root.cornerRadius
                           // Red text on a red tint fails 4.5:1 on most themes, so the
                           // badge keeps red in its fill and outline and the text stays foreground.
-                          color: root.tinted(Commons.Color.urgent, Model.BADGE_TINT)
-                          border.color: Commons.Color.urgent
-                          border.width: Math.max(1, Style.space(1))
+                          color: root.tinted(statusPaint.urgent, Model.BADGE_TINT)
+                          border.color: root.edge(statusPaint.urgent, 1)
+                          border.width: root.edgeWidth
                           Label {
                             id: kevText
                             anchors.centerIn: parent
                             text: strings.t("detail.kev")
                             font.bold: true
-                            font.pixelSize: Style.font.bodySmall
+                            font.pixelSize: root.px(Style.font.bodySmall)
                           }
                         }
                         Caption {
@@ -1758,7 +1925,7 @@ Item {
                         width: parent.width
                         text: root.selectedFix ? root.selectedFix.command : ""
                         font.family: Style.font.family
-                        font.pixelSize: Style.font.bodySmall
+                        font.pixelSize: root.px(Style.font.bodySmall)
                         wrapMode: Text.WrapAnywhere
                       }
                       Caption {
@@ -1779,7 +1946,7 @@ Item {
                     visible: root.selectedFix !== null
                     text: root.selectedFix ? root.selectedFix.guidance : ""
                   }
-                  Button {
+                  KeyButton {
                     visible: root.selectedFix !== null && root.selectedFix.command !== ""
                     text: root.selected !== null && root.copiedKey === "fix:" + root.selected.id ? strings.t("copy.done") : strings.t("copy.fix")
                     bordered: true
@@ -1801,7 +1968,7 @@ Item {
 
                     Repeater {
                       model: Model.TARGETS
-                      delegate: Button {
+                      delegate: KeyButton {
                         required property var modelData
                         text: modelData.label
                         bordered: true
@@ -1810,7 +1977,7 @@ Item {
                       }
                     }
                   }
-                  Button {
+                  KeyButton {
                     visible: root.selected !== null
                     text: root.selected !== null && root.copiedKey === "prompt:" + root.selected.id
                       ? strings.t("copy.prompt.done") : strings.t("copy.prompt")
@@ -1825,7 +1992,7 @@ Item {
                     visible: root.selected !== null
                     text: strings.t("send.hint")
                   }
-                  Button {
+                  KeyButton {
                     visible: root.selected !== null && root.sendState !== "confirm"
                     text: strings.t("send.button")
                     bordered: true
@@ -1842,12 +2009,12 @@ Item {
                     width: parent.width
                     visible: root.selected !== null && root.sendState === "confirm"
                     spacing: Style.space(8)
-                    Button {
+                    KeyButton {
                       text: strings.t("send.confirm.launch").arg(root.sendAgent)
                       bordered: true
                       onClicked: root.confirmSend()
                     }
-                    Button {
+                    KeyButton {
                       text: strings.t("send.cancel")
                       bordered: true
                       onClicked: root.cancelSend()
@@ -1872,7 +2039,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: strings.t("pin.hint")
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("pin.button")
                     bordered: true
                     // Off while the scanner runs, so no click queues behind another run.
@@ -1890,7 +2057,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: strings.t("dismiss.hint")
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("dismiss.button")
                     bordered: true
                     enabled: !root.busy && root.action.phase !== "running"
@@ -1909,13 +2076,13 @@ Item {
                   width: parent.width
                   visible: root.selectedActions.acknowledge
                   spacing: Style.space(8)
-                  Button {
+                  KeyButton {
                     text: strings.t("ack.7")
                     bordered: true
                     enabled: !root.busy
                     onClicked: if (root.selected) root.snooze(root.selected.id, 7)
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("ack.30")
                     bordered: true
                     enabled: !root.busy
@@ -1931,7 +2098,7 @@ Item {
                     width: parent.width
                     text: root.selected ? strings.t("snoozed.until").arg(root.scannedText(root.selected.snoozeUntil)) : ""
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("unsnooze")
                     bordered: true
                     enabled: !root.busy
@@ -1949,7 +2116,7 @@ Item {
                     text: root.selected && root.selected.dismissed === true
                       ? strings.t("dismissed.on").arg(root.scannedText(root.selected.dismissedAt)) : ""
                   }
-                  Button {
+                  KeyButton {
                     text: strings.t("restore")
                     bordered: true
                     enabled: !root.busy && root.action.phase !== "running"
@@ -2026,12 +2193,13 @@ Item {
                     Badge {
                       visible: serverCard.modelData.shared
                       text: strings.t("board.mcp.shared")
-                      tint: Commons.Color.accent
+                      tint: statusPaint.ok
                     }
                     Badge {
                       visible: serverCard.modelData.drift
                       text: strings.t("board.mcp.drift")
-                      tint: Commons.Color.warning
+                      tint: statusPaint.warning
+                      status: "warning"
                     }
                   }
                   Caption {
@@ -2071,7 +2239,7 @@ Item {
                         text: switchRow.modelData.hint
                       }
                     }
-                    Button {
+                    KeyButton {
                       id: switchToggle
                       text: switchRow.modelData.on ? strings.t("board.check.on") : strings.t("board.check.off")
                       bordered: true
@@ -2080,6 +2248,59 @@ Item {
                       onClicked: root.setSwitch(switchRow.modelData.key, !switchRow.modelData.on)
                     }
                   }
+                }
+              }
+
+              // How the board and the bar card are drawn, for colorblind and
+              // low-vision use. Each choice is a button that says what it is,
+              // with the current one selected, so the state reads as words.
+              Card {
+                visible: root.view === "checks"
+                heading: strings.t("board.display")
+
+                Caption {
+                  width: parent.width
+                  text: strings.t("board.display.intro")
+                }
+                Repeater {
+                  model: root.view === "checks" ? root.displayRows : []
+                  delegate: Column {
+                    id: displayRow
+                    required property var modelData
+                    width: parent.width
+                    spacing: Style.space(4)
+
+                    Label {
+                      width: parent.width
+                      text: displayRow.modelData.label
+                      font.bold: true
+                    }
+                    Caption {
+                      width: parent.width
+                      text: displayRow.modelData.hint
+                    }
+                    Flow {
+                      width: parent.width
+                      spacing: Style.space(6)
+
+                      Repeater {
+                        model: displayRow.modelData.choices
+                        delegate: KeyButton {
+                          required property var modelData
+                          text: modelData.label
+                          bordered: true
+                          selected: modelData.selected
+                          Accessible.name: displayRow.modelData.label + ": " + modelData.label
+                          onClicked: root.chooseDisplay(displayRow.modelData.key, modelData.value)
+                        }
+                      }
+                    }
+                  }
+                }
+                Label {
+                  width: parent.width
+                  visible: root.barIconFailed
+                  text: strings.t("board.display.bar.failed")
                 }
               }
 
@@ -2113,11 +2334,11 @@ Item {
                         width: parent.width
                         text: prereqItem.modelData.command
                         font.family: Style.font.family
-                        font.pixelSize: Style.font.bodySmall
+                        font.pixelSize: root.px(Style.font.bodySmall)
                         wrapMode: Text.WrapAnywhere
                       }
                     }
-                    Button {
+                    KeyButton {
                       visible: prereqItem.modelData.command !== ""
                       text: root.copiedKey === "command:" + prereqItem.modelData.tool ? strings.t("copy.done") : strings.t("copy.command")
                       bordered: true
@@ -2186,7 +2407,7 @@ Item {
               Label {
                 width: parent.width
                 text: strings.t("quickstart.title")
-                font.pixelSize: Style.font.subtitle
+                font.pixelSize: root.px(Style.font.subtitle)
                 font.bold: true
               }
               Caption {
@@ -2196,7 +2417,7 @@ Item {
               Row {
                 spacing: Style.space(8)
 
-                Button {
+                KeyButton {
                   id: helpButton
                   text: strings.t("quickstart.help")
                   tooltipText: strings.t("quickstart.help.tip")
@@ -2204,7 +2425,7 @@ Item {
                   Accessible.name: text
                   onClicked: root.openHelp()
                 }
-                Button {
+                KeyButton {
                   text: strings.t("quickstart.close")
                   bordered: true
                   Accessible.name: text

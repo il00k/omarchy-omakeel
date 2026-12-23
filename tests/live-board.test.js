@@ -50,6 +50,15 @@ function withBoard(document, use) {
       // A dismiss also rescans the whole machine, so here a fixture judges and applies it with the scanner's own code.
       + `[ "$2" = dismiss ] && exec /usr/bin/python3 ${JSON.stringify(path.join(__dirname, "fixtures", "live-board", "fake-dismiss.py"))} "$1" "$3" "$4" "$5"\n`
       + 'exec /usr/bin/python3 "$@"\n', { mode: 0o755 })
+    // Omarchy's own omarchy-bar is never run here. This one logs each argv, one
+    // [arg] per argument, answers get from bar-always, and saves set there,
+    // unless bar-fail exists, when it fails the way the real one does.
+    fs.writeFileSync(at("bin", "omarchy-bar"),
+      '#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done >> "$HOME/omarchy-bar.log"; echo >> "$HOME/omarchy-bar.log"\n'
+      + '[ "$1" = get ] && { [ -f "$HOME/bar-always" ] && exec cat "$HOME/bar-always"; exit 1; }\n'
+      + '[ "$1" = set ] && [ -f "$HOME/bar-fail" ] && { echo "<b>Error:</b> widget not on the bar" >&2; exit 1; }\n'
+      + '[ "$1" = set ] && { printf "%s\\n" "$4" > "$HOME/bar-always"; echo "Set $3 on $2"; exit 0; }\n'
+      + 'exit 2\n', { mode: 0o755 })
     const play = (scenario) => {
       const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
         encoding: "utf8",
@@ -72,6 +81,8 @@ function withBoard(document, use) {
         },
       })
       const output = String(run.stdout) + String(run.stderr)
+      // Set OMAKEEL_DEBUG to see everything the shell logged.
+      if (process.env.OMAKEEL_DEBUG) console.log(output)
       const line = output.match(/RESULT (\{.*\})/)
       assert.ok(line, "the board reported nothing:\n" + output.slice(-3000))
       return JSON.parse(line[1])
@@ -79,7 +90,11 @@ function withBoard(document, use) {
     const config = () => {
       try { return JSON.parse(fs.readFileSync(at("config", "omakeel", "config.json"), "utf8")) } catch { return null }
     }
-    use({ play, config })
+    const barLog = () => {
+      try { return fs.readFileSync(at("omarchy-bar.log"), "utf8").split("\n").filter((line) => line !== "") } catch { return [] }
+    }
+    const barFails = () => fs.writeFileSync(at("bar-fail"), "")
+    use({ play, config, barLog, barFails })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -269,7 +284,7 @@ test("on a short laptop board the Checks and MCP tabs show a scroll bar and scro
       const tab = p[view]
       assert.equal(tab.view, view)
       assert.equal(tab.rest.contentY, 0, `${view} opens at its top`)
-      assert.equal(tab.rest.shown, true, `${view} shows its scroll bar`)
+      assert.equal(tab.rest.shown, true, `${view} shows its scroll bar: ${JSON.stringify(tab)}`)
       assertGutter(tab.rest, view, false)
       assert.equal(tab.jY, Math.min(line, tab.rest.maxY), `j scrolls ${view} a line`)
       assert.equal(tab.pageY, Math.min(tab.jY + tab.rest.height, tab.rest.maxY), `Page Down scrolls ${view} a page, never past the end`)
@@ -374,5 +389,84 @@ test("on the narrowest board the Dismissed tile and tab fit, and Pin, Dismiss an
     assert.equal(p.afterPin.status, "It changed again since the board showed it. Look at the new change, then pin again.")
     assert.equal(p.scanFailed, false, "a refused pin is not shown as a failed scan")
     assert.equal(p.otherCard, "", "the result stays on its own card")
+  })
+})
+
+// ---- the Display settings and the bar icon
+
+test("with the default look the board draws dots and thin borders in the theme's own colors, with no shapes", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog }) => {
+    const { look } = play("display-look")
+    assert.deepEqual([look.rows, look.tiles, look.posture], [[], [], []], "no shapes")
+    assert.ok(look.dots > 0, "the rows keep their dots")
+    assert.deepEqual(look.tints.slice(0, 3), [look.theme.urgent, look.theme.warning, look.theme.quiet], "the tiles keep the theme's colors")
+    assert.equal(look.foreground, look.themeForeground)
+    for (const width of look.tileBorders.concat(look.cardBorders)) assert.equal(width, 1)
+    assert.deepEqual(barLog(), ["[get][io.github.il00k.omakeel][alwaysShow]"], "the board reads the bar icon setting, and only through omarchy-bar")
+  })
+})
+
+test("Colorblind-safe, Large text and Strong borders draw shapes on rows, tiles and posture, larger text and 2px borders", { skip }, () => {
+  const M = require("./load-model").loadModel()
+  const plain = withLook(null)
+  const document = lastScan()
+  document.config = { ...document.config, palette: "colorblind", text_size: "large", borders: "strong" }
+  const look = withLook(document)
+  assert.equal(look.dots, 0, "the dots give way to the shapes")
+  assert.ok(look.rows.length > 0)
+  for (const glyph of look.rows) assert.ok(["\u25B2", "\u25C6", "\u25CF", "\u25CB"].includes(glyph), glyph)
+  assert.ok(look.rows.includes("\u25B2"), "an urgent row shows ▲")
+  assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25CF", "\u25CB"], "each count tile leads with its level's shape")
+  assert.equal(look.posture.length, 3, "each posture item shows its shape")
+  assert.equal(look.titlePx, Math.round(plain.titlePx * 1.25))
+  assert.equal(look.captionPx, Math.round(plain.captionPx * 1.25))
+  for (const width of look.tileBorders.concat(look.cardBorders)) assert.ok(width >= 2, `a strong border is 2px: ${width}`)
+  const row = M.statusPalette("colorblind", look.light)
+  assert.deepEqual(look.tints.slice(0, 3).map((c) => c.toLowerCase()), [row.urgent, row.warning, row.quiet])
+})
+
+function withLook(document) {
+  let look = null
+  withBoard(document || lastScan(), ({ play }) => { look = play("display-look").look })
+  return look
+}
+
+test("Checks > Display > High contrast saves palette contrast through the real scanner, with no rescan", { skip }, () => {
+  withBoard(lastScan(), ({ play, config }) => {
+    const p = play("display-click")
+    assert.equal(p.found, true)
+    assert.deepEqual([p.before, p.after], ["theme", "contrast"])
+    assert.deepEqual([p.selected, p.themeSelected], [true, false], "the chosen button is selected")
+    assert.equal(p.foreground, p.light ? "#000000" : "#ffffff", "High contrast draws text in pure black or white")
+    assert.equal(p.scanFailed, false, "no scan ran: the fake scanner fails every scan")
+    assert.deepEqual(config(), { palette: "contrast" })
+  })
+})
+
+test("Bar icon > Always show runs omarchy-bar set with the exact argv, and Hide when clear turns it off", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog }) => {
+    const p = play("bar-icon")
+    assert.equal(p.before, false, "an unset alwaysShow reads as off")
+    assert.deepEqual(p.always, { on: true, alwaysSelected: true, hideSelected: false })
+    assert.deepEqual(p.hide, { on: false, alwaysSelected: false, hideSelected: true })
+    assert.equal(p.failed, false)
+    const sets = barLog().filter((line) => line.startsWith("[set]"))
+    assert.deepEqual(sets, [
+      "[set][io.github.il00k.omakeel][alwaysShow][true][--json]",
+      "[set][io.github.il00k.omakeel][alwaysShow][false][--json]",
+    ])
+    assert.ok(barLog().filter((line) => line === "[get][io.github.il00k.omakeel][alwaysShow]").length >= 3, "it reads the setting back after each set")
+  })
+})
+
+test("a failed omarchy-bar set shows a short plain note and leaves the setting off", { skip }, () => {
+  withBoard(lastScan(), ({ play, barFails }) => {
+    barFails()
+    const p = play("bar-icon-fail")
+    assert.equal(p.failed, true)
+    assert.equal(p.always.on, false)
+    assert.ok(p.note, "the note shows")
+    assert.equal(p.note.plain, true, "as plain text")
+    assert.doesNotMatch(p.note.text, /<|Error:/, "never the raw error output")
   })
 })

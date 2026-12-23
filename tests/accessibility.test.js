@@ -245,6 +245,15 @@ test("with default settings the board keeps today's look: the theme's own colors
   assert.equal(M.statusPalette(display.palette, true), null)
   assert.equal(M.secondaryAlpha(display.palette), M.SECONDARY_ALPHA)
   assert.deepEqual(M.borderStyle(display.strongBorders, display.palette), { width: 1, alpha: 0, tint: true })
+  // The board falls back to the theme's own tokens when the palette has none.
+  for (const file of ["Panel.qml"]) {
+    const source = fs.readFileSync(path.join(root, file), "utf8")
+    assert.match(source,
+      /themeStatus: \(\{ urgent: Commons\.Color\.urgent, warning: Commons\.Color\.warning, ok: Commons\.Color\.accent, quiet: Commons\.Color\.muted \}\)/, file)
+    assert.match(source, /Model\.statusPalette\(root\.look\.palette, root\.lightSurface\)/, file)
+    // No status color is drawn from a theme token past that one table.
+    assert.equal((source.match(/Commons\.Color\.(urgent|warning|accent|muted)\b/g) || []).length, 4, file)
+  }
 })
 
 // ---- Bar label
