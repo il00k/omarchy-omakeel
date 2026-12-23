@@ -26,6 +26,11 @@ SECRETS = (SECRET, "hunter2-" + "planted", "ghp_" + "FAKE" * 9)
 FORBIDDEN_FIELDS = ("Env", "Cmd", "Args", "Path", "Mounts", "Entrypoint", "HostConfig", "{{json .}}", "{{.}}")
 
 
+def go_json(value):
+    """JSON as Docker's Go encoder writes it: non-ASCII raw (U+0085 included), U+2028 and U+2029 escaped."""
+    return json.dumps(value, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
 def image_id(n):
     return "sha256:" + f"{n:02x}" * 32
 
@@ -83,7 +88,7 @@ class FakeDocker:
                 return " ".join(SECRETS) + json.dumps(c)
             value = fields[inner]
         if encoded:
-            return json.dumps(value)
+            return go_json(value)
         return ("true" if value else "false") if isinstance(value, bool) else str(value)
 
     def _image_field(self, image_key, action):
@@ -194,7 +199,7 @@ class ParserTests(unittest.TestCase):
     def cline(self, *fields):
         """A container line as docker.CONTAINER_FORMAT prints it: one JSON array, running as a JSON boolean."""
         values = [{"true": True, "false": False}.get(f, f) if i == 4 else f for i, f in enumerate(fields)]
-        return json.dumps(values) + "\n"
+        return go_json(values) + "\n"
 
     def test_a_container_line_keeps_only_docker_shaped_values(self):
         text = self.cline(container_id(1), "/web", image_id(1), "nginx:1.27", "true", "site", "/home/a/site")
@@ -225,6 +230,15 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([(c["name"], c["project"], c["folder"]) for c in found], [("web", None, None)])
         images = parse.parse_docker_images("garbage\n" + self.line(image_id(1), "2024-01-03T04:05:06Z", "1", "[]", "[]"))
         self.assertEqual(list(images), [image_id(1)])
+
+    def test_unicode_line_breaks_in_labels_never_split_or_forge_a_container(self):
+        # Docker's json escapes \n, but not U+0085, and str.splitlines() breaks on it and other separators.
+        forged = '["' + container_id(77) + '","/evil","' + image_id(1) + '","evil:latest",true,"'
+        for sep in ("\x85", "\u2028", "\u2029", "\x1c", "\x1d", "\x1e", "\x0b", "\x0c"):
+            with self.subTest(hex(ord(sep))):
+                text = self.cline(container_id(1), "/web", image_id(1), "nginx", "true", "x" + sep + forged, "/tmp/ok")
+                found = parse.parse_docker_containers(text)
+                self.assertEqual([(c["name"], c["project"]) for c in found], [("web", None)])
 
     def test_a_compose_folder_with_shell_characters_is_dropped(self):
         # The folder is shown and copied for a terminal, so nothing a shell would act on may pass.
@@ -574,6 +588,15 @@ class FindingTests(DockerCase):
                          "a valid project keeps its command; only the folder with a newline in it is dropped")
         for key in running - {"docker:image:web"}:
             self.assertEqual(found[key]["evidence"]["paths"], [], "no folder with a tab or newline is ever shown")
+
+    def test_a_unicode_line_break_in_a_label_never_forges_a_container_in_a_scan(self):
+        old = self.docker.image(1, ["nginx:latest"], age_days=1200)
+        self.docker.container(1, "web", old, "nginx")
+        forged = '["' + container_id(77) + '","/evil","' + old + '","evil:latest",true,"'
+        self.docker.container(2, "odd", old, "nginx", project="x\x85" + forged, folder="/tmp/ok")
+        found = self.docker_findings(self.scan())
+        self.assertEqual(set(found), {"docker:image:web", "docker:image:odd"})
+        self.assertEqual(found["docker:image:web"]["level"], "warning")
 
     def test_a_tag_moved_to_an_image_with_no_usable_date_is_not_called_newer(self):
         running = self.docker.image(1, [], age_days=20)

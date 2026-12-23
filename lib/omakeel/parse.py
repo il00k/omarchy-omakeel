@@ -176,7 +176,9 @@ def _each_line(text, read):
     One odd line (one container or image) must never hide the rest. Only
     output with no readable line at all raises ParseError.
     """
-    lines = [line for line in _text(text).splitlines() if line.strip()]
+    # Only "\n" ends a record. Docker's json escapes it inside a value, but not
+    # every character str.splitlines() breaks on, such as U+0085.
+    lines = [line for line in _text(text).split("\n") if line.strip()]
     out = []
     for line in lines:
         try:
