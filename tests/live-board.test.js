@@ -42,7 +42,9 @@ function withBoard(document, use) {
     fs.writeFileSync(at("state", "omakeel", "latest.json"), JSON.stringify(document))
     // Only the scan itself fails, so nothing on this machine is scanned.
     fs.writeFileSync(at("bin", "python3"),
-      '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\n'
+      // With scan-slow, the scan takes 3s before it fails, so a choice can be made while it runs.
+      '#!/bin/sh\n[ "$2" = scan ] && [ -f "$HOME/scan-slow" ] && sleep 3\n'
+      + '[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\n'
       // A pin rescans the whole machine, so here it answers as a drift that moved since the board showed it.
       // It answers that only when the board named the card's token, so the test also proves the board passes it.
       + '[ "$2" = agents-pin ] && [ "$5" = --expect ] && [ "$6" = card-token ] && { echo "the test drift moved" >&2; exit 5; }\n'
@@ -101,7 +103,8 @@ function withBoard(document, use) {
     const barFails = () => fs.writeFileSync(at("bar-fail"), "")
     const barSlow = (what) => fs.writeFileSync(at("bar-slow-" + what), "")
     const barSaved = () => { try { return fs.readFileSync(at("bar-always"), "utf8").trim() } catch { return null } }
-    use({ play, config, barLog, barFails, barSlow, barSaved })
+    const scanSlow = () => fs.writeFileSync(at("scan-slow"), "")
+    use({ play, config, barLog, barFails, barSlow, barSaved, scanSlow })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -568,6 +571,33 @@ test("a second Bar icon choice made while the first is still saved is saved afte
     ], "both choices are written, in order")
     assert.equal(barSaved(), "false")
     assert.deepEqual(p.settled, { on: false, alwaysSelected: false, hideSelected: true, failed: false })
+  })
+})
+
+// Polls until ready() holds: a run handed off at close outlives the board.
+function eventually(ready, tries = 80) {
+  for (let i = 0; i < tries && !ready(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+  return ready()
+}
+
+test("closing the board while a Bar icon choice is still written saves the latest choice", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    barSlow("set")
+    const p = play("close-bar")
+    assert.deepEqual(p.atClose, { writing: false, queued: null, shown: false }, "the board closed while Hide when clear was written")
+    assert.equal(p.closed, true)
+    assert.ok(eventually(() => barSaved() === "false"), `the latest choice, Hide when clear, is saved: ${barSaved()} ${JSON.stringify(barLog())}`)
+    assert.equal(barLog().filter((line) => line.startsWith("[set]")).pop(), "[set][io.github.il00k.omakeel][alwaysShow][false][--json]")
+  })
+})
+
+test("closing the board during a scan still saves a Display choice made in it", { skip }, () => {
+  withBoard(lastScan(), ({ play, config, scanSlow }) => {
+    scanSlow()
+    const p = play("close-display")
+    assert.equal(p.scanning, true, "a scan was running when High contrast was chosen")
+    assert.equal(p.closed, true, "Escape closed the board")
+    assert.ok(eventually(() => (config() || {}).palette === "contrast"), `High contrast is saved: ${JSON.stringify(config())}`)
   })
 })
 

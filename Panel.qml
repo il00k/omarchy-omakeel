@@ -242,7 +242,7 @@ Item {
   }
 
   // For an unload that did not go through close().
-  Component.onDestruction: root.handOffSize()
+  Component.onDestruction: { root.handOffSize(); root.handOffSaves() }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -265,6 +265,7 @@ Item {
 
   function close() {
     root.handOffSize()
+    root.handOffSaves()
     root.opened = false
     root.sendEvent({ type: "reset" })
     if (root.hiding) return
@@ -508,7 +509,48 @@ Item {
   // rescan; the bar icon is the bar's own setting.
   function chooseDisplay(key, value) {
     if (key === "bar_icon") root.setBarIcon(value === "always")
-    else root.runScanner(Model.displayArgs(key, value))
+    else root.displaySaveEvent({ type: "choose", key: key, value: value })
+  }
+
+  // Display saves, as the Model.displaySaveReduce state machine, in a process
+  // of their own: like the board size they only write the config and copy it
+  // into latest.json, so they never wait behind a scan or start one.
+  property var displaySave: Model.DISPLAY_SAVE_IDLE
+
+  function displaySaveEvent(event) {
+    root.displaySave = Model.displaySaveReduce(root.displaySave, event)
+    if (displaySaver.running) return
+    root.displaySave = Model.displaySaveReduce(root.displaySave, { type: "start" })
+    if (root.displaySave.saving === null) return
+    displaySaver.command = ["python3", root.scannerPath].concat(Model.displaySaveArgs(root.displaySave.saving))
+    displaySaver.running = true
+  }
+
+  Process {
+    id: displaySaver
+    stderr: StdioCollector { id: displaySaverError; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.displaySave.saving !== null) console.warn("omakeel: the display choice was not saved:", Model.errorLine(displaySaverError.text))
+      root.displaySaveEvent({ type: "saved" })
+    }
+  }
+
+  // Closing the board unloads it, which kills a run still saving. What is not
+  // saved, a Display choice or the latest Bar icon choice, goes to a detached
+  // run instead, after the running one is stopped so an older value cannot
+  // land after it.
+  function handOffSaves() {
+    var look = Model.displayUnsaved(root.displaySave)
+    if (look) {
+      if (displaySaver.running) displaySaver.signal(9)
+      Quickshell.execDetached(["python3", root.scannerPath].concat(Model.displaySaveArgs(look)))
+      root.displaySave = Model.displaySaveReduce(root.displaySave, { type: "handoff" })
+    }
+    if (root.barIcon.writing !== null || root.barIcon.queued !== null) {
+      if (barSetter.running) barSetter.signal(9)
+      Quickshell.execDetached(Model.barIconArgs(root.pluginId, root.barIcon.shown))
+      root.barIcon = Model.BAR_ICON_IDLE
+    }
   }
 
   // The bar icon's alwaysShow lives in the shell's settings, so the board reads
@@ -532,6 +574,8 @@ Item {
     // A failure, such as an icon that is not on the bar, gets a short note of
     // its own. The next queued choice is written, else the result is read back.
     onExited: function(exitCode) {
+      // A write that close() stopped and handed off has nothing left to settle.
+      if (root.barIcon.writing === null) return
       root.barIconEvent({ type: "written", ok: exitCode === 0 })
       if (root.barIcon.writing === null) root.readBarIcon()
     }

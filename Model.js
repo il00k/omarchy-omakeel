@@ -1787,8 +1787,46 @@ function displayRows(display, alwaysShow, t) {
   })
 }
 
-// The scanner run that saves one display choice. It only writes config.json
-// and copies the look into latest.json; it never rescans.
-function displayArgs(key, value) {
-  return ["config", "--set", String(key) + "=" + String(value)]
+// The board's Display saves, as a state machine. pending holds the choices
+// not handed to a run yet, the latest per key; saving the ones a run is
+// saving now. Only one run saves at a time, outside the scan queue, so a save
+// never waits behind a scan. What is not saved when the board closes is
+// handed to a detached run, so a choice is never lost.
+var DISPLAY_SAVE_IDLE = { pending: {}, saving: null }
+
+function displaySaveReduce(state, event) {
+  var s = state || DISPLAY_SAVE_IDLE
+  if (!event) return s
+  if (event.type === "choose") {
+    var pending = {}
+    for (var k in s.pending) pending[k] = s.pending[k]
+    pending[String(event.key)] = String(event.value)
+    return { pending: pending, saving: s.saving }
+  }
+  if (event.type === "start") {
+    if (s.saving !== null || Object.keys(s.pending).length === 0) return s
+    return { pending: {}, saving: s.pending }
+  }
+  if (event.type === "saved") return { pending: s.pending, saving: null }
+  if (event.type === "handoff") return DISPLAY_SAVE_IDLE
+  return s
+}
+
+// Every choice not saved yet, the newest winning, or null for none.
+function displayUnsaved(state) {
+  var s = state || DISPLAY_SAVE_IDLE
+  var out = {}
+  var k
+  for (k in (s.saving || {})) out[k] = s.saving[k]
+  for (k in s.pending) out[k] = s.pending[k]
+  return Object.keys(out).length > 0 ? out : null
+}
+
+// One scanner run that saves these display choices, in a stable order. It
+// only writes config.json and copies the look into latest.json; it never rescans.
+function displaySaveArgs(values) {
+  var args = ["config"]
+  var keys = Object.keys(values || {}).sort()
+  for (var i = 0; i < keys.length; i++) args.push("--set", keys[i] + "=" + values[keys[i]])
+  return args
 }

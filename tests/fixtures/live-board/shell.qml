@@ -33,6 +33,9 @@ import qs.Commons as Commons
 //   focus          Tab to a button and look at its ring, click with the
 //                  pointer, then Tab under the open Quick Start
 //   bar-icon       click Bar icon > Always show, then Hide when clear
+//   close-bar      choose Always show, then Hide when clear, and close the board
+//                  while the second is written
+//   close-display  choose High contrast while a scan runs, then press Escape
 //   checks-keys    Tab through the Checks tab to Display > High contrast, checking
 //                  each focused item is in view, then Enter, Tab and Escape
 //   hover          rest the pointer on ?, Expand, and the Quick Start's Open full
@@ -141,7 +144,8 @@ ShellRoot {
       harness.stage = nextStep
       return
     }
-    if (harness.scenario.indexOf("display") === 0 || harness.scenario === "focus" || harness.scenario.indexOf("bar-icon") === 0) { startDisplay(); return }
+    if (harness.scenario.indexOf("display") === 0 || harness.scenario === "focus" || harness.scenario.indexOf("bar-icon") === 0
+      || harness.scenario.indexOf("close-") === 0) { startDisplay(); return }
     if (harness.scenario === "drag-close") drag(-60, -30)
     if (harness.scenario === "expand-close") board.item.toggleExpanded()
     if (harness.scenario === "drag-expanded") mouse.mouseRelease(drag(-60, -30), 8, 8, Qt.LeftButton, Qt.NoModifier, 0)
@@ -1002,6 +1006,36 @@ ShellRoot {
       ]
       for (var i = 0; i < 8; i++) harness.steps.push(function() { p.under.push(focusState()); mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) })
       harness.steps.push(function() { p.boardAfter = boardState(); report(p) })
+    } else if (harness.scenario === "close-bar") {
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        function() { clickOn(button("Hide when clear")) },
+        // The first write ends, and the second, Hide when clear, is running.
+        waitUntil(function() { return board.item.barIcon.writing === false && board.item.barIcon.queued === null }),
+        function() {
+          var b = board.item.barIcon
+          p.atClose = { writing: b.writing, queued: b.queued, shown: b.shown }
+          mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+          p.closed = board.item === null || board.item.opened === false
+          report(p)
+        },
+      ]
+    } else if (harness.scenario === "close-display") {
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("High contrast"); board.item.rescan() },
+        function() {
+          p.scanning = board.item.busy
+          clickOn(button("High contrast"))
+          mouse.keyClick(Qt.Key_Escape, Qt.NoModifier, 0)
+          p.closed = board.item === null || board.item.opened === false
+          report(p)
+        },
+      ]
     } else if (harness.scenario === "bar-icon-stale" || harness.scenario === "bar-icon-queue") {
       var barState = function() {
         return { on: board.item.barAlwaysShow, alwaysSelected: button("Always show").selected,

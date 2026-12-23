@@ -285,6 +285,21 @@ test("the bar label is colored for urgent, and in an accessible palette for warn
 
 // ---- The bar icon setting
 
+test("Display saves run one at a time, the latest choice per key wins, and what is unsaved can be handed off", () => {
+  let s = M.displaySaveReduce(M.DISPLAY_SAVE_IDLE, { type: "choose", key: "palette", value: "colorblind" })
+  s = M.displaySaveReduce(s, { type: "start" })
+  assert.deepEqual(s.saving, { palette: "colorblind" })
+  s = M.displaySaveReduce(s, { type: "choose", key: "palette", value: "contrast" })
+  s = M.displaySaveReduce(s, { type: "choose", key: "text_size", value: "large" })
+  assert.equal(M.displaySaveReduce(s, { type: "start" }), s, "no second run while one saves")
+  assert.deepEqual(M.displayUnsaved(s), { palette: "contrast", text_size: "large" }, "the newest choice wins")
+  s = M.displaySaveReduce(s, { type: "saved" })
+  s = M.displaySaveReduce(s, { type: "start" })
+  assert.deepEqual(s.saving, { palette: "contrast", text_size: "large" }, "the choices made meanwhile go in the next run")
+  assert.equal(M.displayUnsaved(M.displaySaveReduce(s, { type: "handoff" })), null)
+  assert.equal(M.displayUnsaved(M.DISPLAY_SAVE_IDLE), null)
+})
+
 test("a Bar icon choice shows at once, and one made while another is written is written next, not dropped", () => {
   let s = M.barIconReduce(M.BAR_ICON_IDLE, { type: "choose", on: true })
   assert.deepEqual([s.shown, s.writing, s.queued], [true, true, null], "the first choice is written at once")
@@ -359,7 +374,9 @@ test("the Display rows mark the current choice of each, and every label is in en
   for (const row of M.DISPLAY_ROWS) {
     for (const key of [row.label, row.hint].concat(row.choices.map((c) => c.label))) assert.ok(en[key], `${key} is in en.json`)
   }
-  assert.deepEqual(M.displayArgs("palette", "colorblind"), ["config", "--set", "palette=colorblind"])
+  assert.deepEqual(M.displaySaveArgs({ palette: "colorblind" }), ["config", "--set", "palette=colorblind"])
+  assert.deepEqual(M.displaySaveArgs({ text_size: "large", borders: "strong", palette: "contrast" }),
+    ["config", "--set", "borders=strong", "--set", "palette=contrast", "--set", "text_size=large"])
 })
 
 // ---- Strong borders
