@@ -187,8 +187,12 @@ images. The cache file is written atomically, readable by you only, has a
 schema number, and is checked again field by field when read, so a broken or
 edited cache is ignored.
 
-Every CVE id of an image is kept for the KEV match, even past the 150 CVEs
-listed in detail, so a known-exploited one is never missed. A scan served
+Every CVE id of an image is kept, with no cap beyond Trivy's 16 MiB report,
+and the KEV match, the fingerprint and the critical and fixable counts use
+all of them, not only the 150 listed in detail, so a known-exploited or
+fixable one is never missed. A report counts as read only when it is
+Trivy's own (schema 2) for this image; `{}` or a report for another image is
+"Could not check the image". A scan served
 wholly from the cache still says when the reports were read with older data,
 and the cache file drops its oldest reports rather than grow past the 4 MiB
 OmaKeel reads back. With the host CVE check off, the deep scan reads OmaKeel's
@@ -274,6 +278,8 @@ Each kind's `.fix` key is the Recommended fix card's guidance, filled from the s
 | `tool-docker-host-partial` | quiet | `count` | `deep.tool.host-partial.*` |
 | `tool-docker-scan-over` | quiet | `count`, `max` | `deep.tool.scan-over.*` |
 | `tool-docker-kev-unavailable` | quiet (only with Host CVEs off) | none | `deep.tool.kev-unavailable.*` |
+| `tool-docker-images-unread` | quiet | `count` | `deep.tool.images-unread.*` |
+| `tool-docker-deep-blocked` | quiet | none | `deep.tool.blocked.*` |
 
 Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
 `intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
@@ -285,7 +291,7 @@ an id: `docker:vuln:<image id>`, `docker:secret:<image id>`,
 `tool:docker-scan:<image id>`. Its container ids name the container:
 `docker:privileged:<name>`, `docker:socket:<name>`, `docker:hostnet:<name>`.
 Its notices are `tool:trivy`, `tool:trivy-db`, `tool:docker-scan-pending` and
-`tool:docker-host`, `tool:docker-host-partial`, `tool:docker-scan-over` and `tool:docker-kev`. Whether a container runs the image is kept outside
+`tool:docker-host`, `tool:docker-host-partial`, `tool:docker-scan-over`, `tool:docker-kev`, `tool:docker-images-unread` and `tool:docker-deep`. Whether a container runs the image is kept outside
 `params`, so a container stopping never wakes a snooze on its image.
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.

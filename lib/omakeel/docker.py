@@ -152,7 +152,7 @@ def run_read_only(run, *words):
 
 def off(state="off", reason=""):
     return {"state": state, "reason": reason, "complete": False, "containers": [], "dangling": {"count": 0, "bytes": 0},
-            "images": {}, "running": 0, "hub": {"state": "off", "complete": False, "latest": {}}}
+            "images": {}, "running": 0, "unreadImages": 0, "hub": {"state": "off", "complete": False, "latest": {}}}
 
 
 def split_reference(reference):
@@ -298,6 +298,8 @@ def gather(run, now):
     if state != "ok":
         return off(state, reason)
     complete = complete and whole
+    # Images Docker listed that were not described (past the cap, or a line not read), for the deep scan.
+    unread_images = max(0, len(wanted) - len(images))
     by_tag = {}
     for image_id, image in images.items():
         for tag in image["tags"]:
@@ -314,6 +316,7 @@ def gather(run, now):
     facts["images"] = {image_id: {"tags": image["tags"], "digests": image["digests"]}
                        for image_id, image in images.items() if image["tags"] or image_id in used}
     facts["running"] = running
+    facts["unreadImages"] = unread_images
     return facts
 
 

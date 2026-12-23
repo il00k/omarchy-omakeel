@@ -120,6 +120,14 @@ A **CVE** is a security hole that has been published, with an id such as `CVE-20
 - **"Trivy is not installed, so images were not checked"**: install it with the command shown, then rescan. The containers' settings were still checked.
 - **"Using older vulnerability data"**: Trivy could not download today's list, so it used the older one. Check that you are online.
 - **"Could not check the image …"** or **"Images waiting for the next scan"**: that image was not read on this scan. This is never an all clear. Rescan later.
+- **"Images not checked, because OmaKeel reads at most 40"**: there are more than 40 images. Running containers' images come first. The rest are not read on any scan, so they do not wait for a later one: remove images you no longer use (`docker image prune -a`, which asks first) to bring the count down.
+- **"Some Docker images were not checked"**: Docker listed images it then did not describe. Rescan; if it stays, look at `docker image ls`.
+- **"Some running containers' settings were not checked"**: a running container has a name longer than 128 characters, more than 200 mounts, or more than 200 are running. Stop or rename it (`docker rename`), then rescan.
+- **"Your running containers' settings could not be checked"**: Docker did not answer in time. Run `docker ps`, then rescan.
+- **"The deep Docker scan could not run"**: Docker refused OmaKeel or failed, so nothing was checked by the deep scan. Fix what the Docker note says, then rescan. Earlier cards are not called fixed.
+- **"CISA's exploited list could not be read"** (only with **Host CVEs** off): no image card could be marked Urgent. Go online and rescan, or switch **Host CVEs** on.
+
+Each of these notices, except "Using older vulnerability data", means part of the scan did not happen. While one shows and nothing is urgent or a warning, the bar shows **?** and names what was not checked, never all clear.
 
 **How do I know I'm protected?** This scan covers the software inside your Docker images and how your running containers are set up. It does not cover what programs inside a running container are doing right now (only the image they started from is read), software outside Docker (the other checks cover that), or security holes nobody has published yet. Without Trivy's separate Java data, Java programs inside images (`.jar` files) are skipped, and the card on the **Checks** tab says so. To add it, run `trivy image --download-java-db-only` yourself once; it is a much larger download, so OmaKeel never starts it. No cards means none of these known problems were found, not that nothing can go wrong.
 

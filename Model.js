@@ -56,7 +56,9 @@ var DEEP_KEYS = {
   "tool-docker-host-failed": "deep.tool.host-failed",
   "tool-docker-host-partial": "deep.tool.host-partial",
   "tool-docker-scan-over": "deep.tool.scan-over",
-  "tool-docker-kev-unavailable": "deep.tool.kev-unavailable"
+  "tool-docker-kev-unavailable": "deep.tool.kev-unavailable",
+  "tool-docker-deep-blocked": "deep.tool.blocked",
+  "tool-docker-images-unread": "deep.tool.images-unread"
 }
 var DEEP_KINDS = Object.keys(DEEP_KEYS)
 // The deep kinds about one image, and about one running container's settings.
@@ -293,7 +295,7 @@ function i18nArgs(f) {
   if (kind === "docker-image-vulns") return [p.image || "", countOf(p.critical), countOf(p.high), countOf(p.fixable), countOf(p.total)]
   if (DEEP_IMAGE_KINDS.indexOf(kind) >= 0) return [p.image || "", countOf(p.count)]
   if (DEEP_CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || ""]
-  if (kind === "tool-docker-scan-pending" || kind === "tool-docker-host-partial") return [countOf(p.count)]
+  if (kind === "tool-docker-scan-pending" || kind === "tool-docker-host-partial" || kind === "tool-docker-images-unread") return [countOf(p.count)]
   if (kind === "tool-docker-scan-over") return [countOf(p.count), countOf(p.max)]
   return []
 }
@@ -388,7 +390,9 @@ var COVERAGE_GAPS = {
   "tool-docker-host-failed": "deep.coverage.host-failed",
   "tool-docker-host-partial": "deep.coverage.host-partial",
   "tool-docker-scan-over": "deep.coverage.scan-over",
-  "tool-docker-kev-unavailable": "deep.coverage.kev-unavailable"
+  "tool-docker-kev-unavailable": "deep.coverage.kev-unavailable",
+  "tool-docker-deep-blocked": "deep.coverage.blocked",
+  "tool-docker-images-unread": "deep.coverage.images-unread"
 }
 
 function coverageGaps(findings) {
@@ -1672,6 +1676,7 @@ function deepScanView(doc, busy, t) {
   else if (busy === true) line("scanning", "deep.card.scanning")
   else if (!switchOn(config, "docker")) line("quiet", "deep.card.needs-docker")
   else if (raw.state === "no-docker") line("quiet", "deep.card.no-docker")
+  else if (raw.state === "blocked") line("unknown", "deep.card.blocked")
   else if (raw.state !== "ok") line("unknown", "deep.card.not-yet")
   else {
     if (raw.host === "failed") line("unknown", "deep.card.host-failed")
@@ -1696,6 +1701,7 @@ function deepScanView(doc, busy, t) {
       if (n("pending") > 0) line("unknown", "deep.card.pending", [n("pending")])
       if (n("failed") > 0) line("unknown", "deep.card.failed", [n("failed")])
       if (n("over") > 0) line("unknown", "deep.card.over", [n("over")])
+      if (n("imagesUnread") > 0) line("unknown", "deep.card.images-unread", [n("imagesUnread")])
       if (n("read") > 0 && raw.kevStatus === "unavailable") line("unknown", "deep.card.no-kev")
       if (n("read") > 0 && raw.java !== true) line("quiet", "deep.card.no-java")
       if (raw.db === "stale") line("unknown", "deep.card.db-stale")

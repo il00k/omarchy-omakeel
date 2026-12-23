@@ -133,7 +133,8 @@ class DeepCase(DockerCase):
         doc = doc or self.machine.document()
         prefixes = dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES + (
             dockerscan.TRIVY_ID, dockerscan.DB_ID, dockerscan.SCAN_FAILED_PREFIX, dockerscan.PENDING_ID,
-            dockerscan.HOST_FAILED_ID, dockerscan.OVER_ID, dockerscan.KEV_ID)
+            dockerscan.HOST_FAILED_ID, dockerscan.OVER_ID, dockerscan.KEV_ID, dockerscan.BLOCKED_ID,
+            dockerscan.UNREAD_IMAGES_ID)
         return {f["id"]: f for f in doc["findings"] if f["id"].startswith(prefixes)}
 
     def cache_path(self):
@@ -193,8 +194,17 @@ class SwitchTests(DeepCase):
         self.docker.fail = (1, "", "permission denied while trying to connect to the Docker daemon socket\n")
         doc = self.scan()
         self.assertEqual(self.trivy.calls, [])
-        self.assertEqual(doc["dockerDeep"]["state"], "no-docker")
-        self.assertEqual(self.deep(doc), {})
+        # Fails closed: Docker answered but refused, so the deep scan could not run, and the bar must not say clear.
+        self.assertEqual(doc["dockerDeep"]["state"], "blocked")
+        notice = self.deep(doc)[dockerscan.BLOCKED_ID]
+        self.assertEqual((notice["kind"], notice["level"], notice["dismissBlock"]), ("tool-docker-deep-blocked", "quiet", "coverage"))
+
+    def test_docker_not_running_is_silent_like_the_posture_check(self):
+        self.shop()
+        self.turn_on()
+        self.docker.fail = (1, "", "Cannot connect to the Docker daemon. Is the docker daemon running?\n")
+        doc = self.scan()
+        self.assertEqual((doc["dockerDeep"]["state"], self.deep(doc)), ("no-docker", {}))
 
 
 # ---- Trivy missing
@@ -272,7 +282,7 @@ class ImageTests(DeepCase):
 
     def test_only_unfixed_holes_stay_quiet_even_when_running(self):
         image = self.shop()
-        self.trivy.reports[image] = json.dumps({"Results": [{"Target": image, "Vulnerabilities": [
+        self.trivy.reports[image] = json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [{"Target": image, "Vulnerabilities": [
             {"VulnerabilityID": "CVE-2026-7777", "PkgName": "libx", "InstalledVersion": "1", "Severity": "CRITICAL"}]}]})
         self.turn_on()
         vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
@@ -368,7 +378,8 @@ class RedactionTests(DeepCase):
                                                 "category": "AWS", "severity": "Critical"})
         self.assertEqual(parsed["secrets"][1]["path"], "")
         self.assertEqual({key for v in parsed["vulns"] for key in v}, {"id", "pkg", "installed", "fixed", "severity"})
-        self.assertEqual(set(parsed), {"vulns", "vulnCount", "cves", "secrets", "secretCount", "misconfigs"})
+        self.assertEqual(set(parsed), {"vulns", "vulnCount", "cves", "critical", "fixable", "secrets", "secretCount",
+                                       "misconfigs"})
 
     def test_an_error_from_trivy_never_carries_its_output_into_the_document(self):
         image = self.shop()
@@ -592,14 +603,14 @@ class CacheTests(DeepCase):
     def test_a_corrupt_old_or_tampered_cache_is_ignored_and_never_trusted(self):
         image = self.shop()
         self.turn_on()
-        tampered = {"schema": 1, "images": {image: {"scannedAt": NOW, "report": {
+        tampered = {"schema": dockerscan.CACHE_SCHEMA, "images": {image: {"scannedAt": NOW, "report": {
             "vulns": [{"id": "CVE-2026-9999", "pkg": "x; rm -rf ~", "installed": PLANTED + " $(id)", "fixed": "", "severity": "Critical",
                        "Match": PLANTED}],
             "vulnCount": 1, "secrets": [{"path": "/x", "rule": "r", "category": "c", "severity": "High", "Match": PLANTED,
                                          "Code": {"Lines": [PLANTED]}}],
             "secretCount": 1, "misconfigs": []}}}}
         for content in ("not json{", json.dumps({"schema": 0, "images": {}}), json.dumps([1]), json.dumps(tampered),
-                        json.dumps({"schema": 1, "images": {"../../etc": {}}, "dbAttemptAt": "x"})):
+                        json.dumps({"schema": dockerscan.CACHE_SCHEMA, "images": {"../../etc": {}}, "dbAttemptAt": "x"})):
             with self.subTest(content[:30]):
                 self.machine.write(self.cache_path(), content)
                 text = json.dumps(self.scan())
@@ -611,7 +622,7 @@ class CacheTests(DeepCase):
         self.shop()
         self.turn_on()
         target = os.path.join(self.machine.root, "elsewhere.json")
-        self.machine.write(target, json.dumps({"schema": 1, "images": {}}))
+        self.machine.write(target, json.dumps({"schema": dockerscan.CACHE_SCHEMA, "images": {}}))
         os.makedirs(os.path.dirname(self.cache_path()), exist_ok=True)
         os.symlink(target, self.cache_path())
         self.scan()
@@ -669,7 +680,7 @@ class CacheTests(DeepCase):
         self.assertIn(f"docker:vuln:{short(image)}", self.deep(doc))
         # It does not try the download again until a day has passed.
         os.unlink(self.cache_path())
-        self.machine.write(self.cache_path(), json.dumps({"schema": 1, "dbAttemptAt": NOW, "images": {}}))
+        self.machine.write(self.cache_path(), json.dumps({"schema": dockerscan.CACHE_SCHEMA, "dbAttemptAt": NOW, "images": {}}))
         self.trivy.calls.clear()
         self.scan(now=NOW + 3600)
         self.assertEqual(self.trivy.downloads(), [])
@@ -841,7 +852,7 @@ class ViewTests(DeepCase):
         self.assertEqual(view, {
             "state": "ok", "scannedAt": NOW, "trivy": "ok", "db": "fresh", "dbUpdatedAt": NOW - 7200,
             "images": 2, "read": 2, "pending": 0, "failed": 0, "lastRead": NOW, "withVulns": 2, "withSecrets": 2,
-            "kev": 0, "containers": 1, "risky": 1, "hostNetwork": 0, "host": "ok", "hostComplete": True, "hostUnchecked": 0,
+            "kev": 0, "containers": 1, "risky": 1, "hostNetwork": 0, "host": "ok", "hostComplete": True, "hostUnchecked": 0, "imagesUnread": 0,
             "java": False, "over": 0,
             "kevStatus": "unavailable",
         })
@@ -985,7 +996,7 @@ class ReviewTests(DeepCase):
         vulns = [{"VulnerabilityID": f"CVE-2026-{n:05d}", "PkgName": "libx", "InstalledVersion": "1", "Severity": "HIGH"}
                  for n in range(1500)]
         vulns.append({"VulnerabilityID": "CVE-2099-99999", "PkgName": "liby", "InstalledVersion": "1", "Severity": "HIGH"})
-        self.trivy.reports[image] = json.dumps({"Results": [{"Target": image, "Vulnerabilities": vulns}]})
+        self.trivy.reports[image] = json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [{"Target": image, "Vulnerabilities": vulns}]})
         self.turn_on()
         card = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
         self.assertEqual((card["level"], card["kev"]), ("urgent", ["CVE-2099-99999"]))
@@ -1078,7 +1089,7 @@ class ReviewTests(DeepCase):
             vulns = [{"VulnerabilityID": f"CVE-2026-{n:05d}", "PkgName": "libx", "InstalledVersion": "1",
                       "Severity": "HIGH"} for n in range(dockerscan.MAX_SHOWN_CVES)]
             vulns.append({"VulnerabilityID": last, "PkgName": "liby", "InstalledVersion": "1", "Severity": "HIGH"})
-            return json.dumps({"Results": [{"Target": image, "Vulnerabilities": vulns}]})
+            return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [{"Target": image, "Vulnerabilities": vulns}]})
         self.trivy.reports[image] = body("CVE-2099-00001")
         self.turn_on()
         vuln_id = f"docker:vuln:{short(image)}"
@@ -1104,7 +1115,8 @@ class ReviewTests(DeepCase):
 
     def test_a_cache_too_big_to_read_back_drops_its_oldest_reports(self):
         cache = {"dbAttemptAt": None, "java": False, "db": "fresh", "dbUpdatedAt": None, "images": {
-            image_id(n): {"scannedAt": NOW - n, "report": {"vulns": [], "vulnCount": 0, "cves": ["CVE-2026-1111"] * 50,
+            image_id(n): {"scannedAt": NOW - n, "report": {"vulns": [], "vulnCount": 0, "critical": 0, "fixable": 0,
+                                                          "cves": [f"CVE-2026-{c:05d}" for c in range(50)],
                                                           "secrets": [], "secretCount": 0, "misconfigs": []}}
             for n in range(1, 6)}}
         path = self.cache_path()
@@ -1123,6 +1135,101 @@ class ReviewTests(DeepCase):
         self.assertEqual(self.scan()["dockerDeep"]["kevStatus"], "unavailable")
         self.write_kev("CVE-2026-1111")
         self.assertEqual(self.scan(now=NOW + 60)["dockerDeep"]["kevStatus"], "fresh")
+
+
+# ---- round 4: fail closed everywhere (reviews of #41)
+
+
+def trivy_report(image, vulns):
+    return json.dumps({"SchemaVersion": 2, "ArtifactName": image,
+                       "Results": [{"Target": image, "Class": "os-pkgs", "Vulnerabilities": vulns}]})
+
+
+def high(cve, fixed=""):
+    return {"VulnerabilityID": cve, "PkgName": "libx", "InstalledVersion": "1", "FixedVersion": fixed,
+            "Severity": "HIGH"}
+
+
+class FailClosedTests(DeepCase):
+    def test_a_kev_cve_after_twenty_thousand_others_is_still_urgent_and_in_the_fingerprint(self):
+        self.write_kev("CVE-2099-99999")
+        image = self.shop()
+        many = [high(f"CVE-2020-{n:05d}") for n in range(20000)]
+        self.trivy.reports[image] = trivy_report(image, many + [high("CVE-2099-99999")])
+        self.turn_on()
+        card = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((card["level"], card["kev"], card["cves"][0]), ("urgent", ["CVE-2099-99999"], "CVE-2099-99999"))
+        # The fingerprint covers every id: the same report without the late id has another one.
+        other = dockerscan.parse_report(trivy_report(image, many), image)
+        self.assertNotIn("CVE-2099-99999", other["cves"])
+        self.assertEqual(len(dockerscan.parse_report(trivy_report(image, many + [high("CVE-2099-99999")]), image)["cves"]), 20001)
+
+    def test_a_fixable_hole_past_the_listed_ones_still_makes_a_running_image_a_warning(self):
+        image = self.shop()
+        unfixed = [dict(high(f"CVE-2026-{n:05d}"), Severity="CRITICAL") for n in range(dockerscan.MAX_VULNS)]
+        self.trivy.reports[image] = trivy_report(image, unfixed + [high("CVE-2026-99999", fixed="2")])
+        self.turn_on()
+        card = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((card["level"], card["fixable"], card["params"]["fixable"]), ("warning", True, 1))
+        self.assertEqual(card["params"]["high"], 1)
+
+    def test_an_image_docker_did_not_describe_is_a_gap_never_all_clear(self):
+        dirty = self.shop(1)
+        clean = self.shop(2, running=False)
+        self.trivy.reports[clean] = empty_report(clean)
+        real = self.docker
+
+        def skip_dirty(argv):
+            code, out, err = real(argv)
+            if argv[1:3] == ["image", "inspect"]:
+                out = "".join(("garbage\n" if line.startswith(dirty) else line + "\n") for line in out.split("\n") if line)
+            return code, out, err
+        self.machine.routes["docker image"] = skip_dirty
+        self.turn_on()
+        doc = self.scan()
+        notice = self.deep(doc)[dockerscan.UNREAD_IMAGES_ID]
+        self.assertEqual((notice["kind"], notice["params"], notice["dismissBlock"]), ("tool-docker-images-unread", {"count": 1}, "coverage"))
+        self.assertEqual(doc["dockerDeep"]["imagesUnread"], 1)
+        self.assertNotIn(dockerscan.VULN_PREFIX, model.settled(collect.collect_facts(
+            model.normalize_config({"docker_deep": True}), NOW, collect.state.Paths(self.machine.env), self.machine.deps())))
+
+    def test_docker_refusing_after_a_scan_with_warnings_is_a_gap_and_resolves_nothing(self):
+        image = self.shop(privileged=True)
+        self.turn_on()
+        before = set(self.deep(self.scan()))
+        self.assertIn("docker:privileged:web", before)
+        self.docker.fail = (1, "", "permission denied while trying to connect to the Docker daemon socket\n")
+        doc = self.scan(now=NOW + 60)
+        self.assertIn(dockerscan.BLOCKED_ID, self.deep(doc))
+        for card in before:
+            if card.startswith(dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES):
+                self.assertNotIn(card, doc["drift"]["resolvedIds"], card)
+        self.assertIn(f"docker:vuln:{short(image)}", before)
+
+    def test_a_mount_that_cannot_be_read_makes_the_container_not_read(self):
+        line = go_json([container_id(1), "/web", "nginx", False, "bridge", [["/srv", "/srv"], [None, "/var/run/docker.sock"]]])
+        good = go_json([container_id(2), "/db", "x", False, "bridge", []])
+        self.assertEqual([c["name"] for c in dockerscan.parse_host(line + "\n" + good + "\n")], ["db"])
+
+    def test_an_empty_or_foreign_report_is_never_a_clean_read(self):
+        image = self.shop()
+        self.turn_on()
+        for text in ("{}", json.dumps({"Results": None}), json.dumps({"SchemaVersion": 2, "Results": []}),
+                     json.dumps({"SchemaVersion": 2, "ArtifactName": image_id(9), "Results": []}),
+                     json.dumps({"SchemaVersion": 1, "ArtifactName": image, "Results": []})):
+            with self.subTest(text[:40]):
+                with self.assertRaises(parse.ParseError):
+                    dockerscan.parse_report(text, image)
+        self.trivy.reports[image] = (0, "{}", "")
+        doc = self.scan()
+        self.assertEqual(self.deep(doc)[f"tool:docker-scan:{short(image)}"]["params"]["reason"], "unreadable")
+        self.assertEqual(doc["dockerDeep"]["read"], 0)
+
+    def test_a_real_clean_report_with_no_results_is_a_clean_read(self):
+        image = image_id(1)
+        for text in (json.dumps({"SchemaVersion": 2, "ArtifactName": image}),
+                     json.dumps({"SchemaVersion": 2, "ArtifactName": "shop:latest", "Metadata": {"ImageID": image}})):
+            self.assertEqual(dockerscan.parse_report(text, image)["vulnCount"], 0)
 
 
 # ---- the commands themselves

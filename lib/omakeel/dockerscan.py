@@ -32,7 +32,8 @@ import subprocess
 from . import agents, docker, kev, parse, state
 
 CACHE_FILE = "docker-deep.json"
-CACHE_SCHEMA = 1
+# 2: reports carry counts over every hole, and every CVE id. An older cache is read as empty.
+CACHE_SCHEMA = 2
 DAY = 86400
 # How long one image's scan stays good, and how often Trivy's data is refreshed.
 TTL_SECONDS = DAY
@@ -53,9 +54,8 @@ KEPT_FAILURES = ("error", "space", "unreadable", "too-much-output", "timed-out")
 MAX_TRIVY_OUTPUT = 16 * 1024 * 1024
 MAX_IMAGES = 40
 MAX_VULNS = 150
-# Every CVE id of an image is kept for the KEV match, past MAX_VULNS. This is more than a 16 MiB Trivy report
-# can hold, so in practice none is ever dropped. A card lists at most MAX_SHOWN_CVES, KEV ones first.
-MAX_CVE_IDS = 20000
+# Every CVE id of an image is kept for the KEV match and the fingerprint, with no cap: the report itself is
+# capped at MAX_TRIVY_OUTPUT. A card lists at most MAX_SHOWN_CVES, KEV ones first.
 MAX_SHOWN_CVES = 300
 MAX_SECRETS = 30
 MAX_MISCONFIGS = 30
@@ -79,6 +79,11 @@ HOST_FAILED_ID = "tool:docker-host"
 HOST_PARTIAL_ID = "tool:docker-host-partial"
 OVER_ID = "tool:docker-scan-over"
 KEV_ID = "tool:docker-kev"
+BLOCKED_ID = "tool:docker-deep"
+UNREAD_IMAGES_ID = "tool:docker-images-unread"
+# Docker answered, but refused or failed: the deep scan could not run, which is a gap, never an all clear.
+# Docker not installed or not running is not: no container runs and no image can be used.
+BLOCKED_STATES = ("denied", "failed")
 
 # Trivy's id for "the image runs as root". Its other build checks share one card.
 ROOT_CHECKS = ("DS-0002", "DS002", "AVD-DS-0002")
@@ -277,6 +282,11 @@ def parse_report(text, image_id):
         raise parse.ParseError("Trivy did not print JSON") from None
     if not isinstance(data, dict):
         raise parse.ParseError("Trivy's report is not an object")
+    # Fails closed: only Trivy's own report for this image counts as read. Trivy leaves out an empty Results list,
+    # so a clean image is a report that names the image and has none; {} or a report for another image is not.
+    metadata = data.get("Metadata") if isinstance(data.get("Metadata"), dict) else {}
+    if data.get("SchemaVersion") != 2 or image_id not in (data.get("ArtifactName"), metadata.get("ImageID")):
+        raise parse.ParseError("not Trivy's report for this image")
     results = data.get("Results")
     if results is None:
         results = []
@@ -306,9 +316,11 @@ def parse_report(text, image_id):
             if found and found["id"] not in {m["id"] for m in misconfigs} and len(misconfigs) < MAX_MISCONFIGS:
                 misconfigs.append(found)
     vulns.sort(key=_rank)
-    cves = sorted({v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})[:MAX_CVE_IDS]
-    return {"vulns": vulns[:MAX_VULNS], "vulnCount": total_vulns, "cves": cves, "secrets": secrets,
-            "secretCount": total_secrets, "misconfigs": sorted(misconfigs, key=lambda m: m["id"])}
+    # Every fact a level is scored on is counted over every hole, before the list is cut for the card.
+    cves = sorted({v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
+    return {"vulns": vulns[:MAX_VULNS], "vulnCount": total_vulns, "cves": cves,
+            "critical": sum(v["severity"] == "Critical" for v in vulns), "fixable": sum(bool(v["fixed"]) for v in vulns),
+            "secrets": secrets, "secretCount": total_secrets, "misconfigs": sorted(misconfigs, key=lambda m: m["id"])}
 
 
 def _report_from_cache(raw):
@@ -316,7 +328,7 @@ def _report_from_cache(raw):
     if not isinstance(raw, dict):
         return None
     lists = [raw.get(key) for key in ("vulns", "secrets", "misconfigs")]
-    counts = [raw.get(key) for key in ("vulnCount", "secretCount")]
+    counts = [raw.get(key) for key in ("vulnCount", "secretCount", "critical", "fixable")]
     if not all(isinstance(item, list) for item in lists) or not all(
             isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
         return None
@@ -331,10 +343,12 @@ def _report_from_cache(raw):
                                           "Severity": str(x.get("severity", "")).upper()})
                               for x in lists[2][:MAX_MISCONFIGS] if isinstance(x, dict)) if m]
     ids = raw.get("cves") if isinstance(raw.get("cves"), list) else []
-    cves = sorted({c for c in ids[:MAX_CVE_IDS] if isinstance(c, str) and parse.CVE_ID.match(c)}
-                  | {v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})[:MAX_CVE_IDS]
-    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "cves": cves, "secrets": secrets,
-            "secretCount": max(counts[1], len(secrets)), "misconfigs": misconfigs}
+    cves = sorted({c for c in ids if isinstance(c, str) and parse.CVE_ID.match(c)}
+                  | {v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
+    return {"vulns": vulns, "vulnCount": max(counts[0], len(vulns)), "cves": cves,
+            "critical": max(counts[2], sum(v["severity"] == "Critical" for v in vulns)),
+            "fixable": max(counts[3], sum(bool(v["fixed"]) for v in vulns)),
+            "secrets": secrets, "secretCount": max(counts[1], len(secrets)), "misconfigs": misconfigs}
 
 
 def _host_line(line):
@@ -351,9 +365,11 @@ def _host_line(line):
         raise parse.ParseError("unexpected mounts")
     paths = []
     for mount in mounts:
-        if (isinstance(mount, list) and len(mount) == 2
+        # Fails closed: a mount OmaKeel cannot read could be docker.sock, so the whole container counts as not read.
+        if not (isinstance(mount, list) and len(mount) == 2
                 and all(isinstance(p, str) and len(p) <= 4096 for p in mount)):
-            paths.append(mount)
+            raise parse.ParseError("unexpected mount")
+        paths.append(mount)
     return {
         "id": cid, "name": name,
         "image": reference if isinstance(reference, str) and parse.IMAGE_REFERENCE.fullmatch(reference) else None,
@@ -521,7 +537,11 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
     """
     if not config.get("docker_deep"):
         return off()
-    if not config.get("docker", True) or posture.get("state") != "ok":
+    if not config.get("docker", True):
+        return off("no-docker")
+    if posture.get("state") in BLOCKED_STATES:
+        return off("blocked")
+    if posture.get("state") != "ok":
         return off("no-docker")
     deadline = clock() + BUDGET_SECONDS
 
@@ -590,6 +610,7 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
     facts["pending"] = pending
     # Past MAX_IMAGES (images no container runs, by the order above), never read: said on the card.
     facts["over"] = max(0, len(targets) - MAX_IMAGES)
+    facts["imagesUnread"] = posture.get("unreadImages", 0)
     if changed:
         _write_cache(cache_path, cache)
     wanted = {cve for image in images if image["report"] for cve in image["report"]["cves"]}
@@ -656,8 +677,7 @@ def _vuln_findings(image, kev_set, folders):
         return []
     kev_hits = [cve for cve in report["cves"] if cve in kev_set]
     cves = kev_hits + [cve for cve in report["cves"] if cve not in kev_set][:max(0, MAX_SHOWN_CVES - len(kev_hits))]
-    critical = sum(v["severity"] == "Critical" for v in vulns)
-    fixable = sum(bool(v["fixed"]) for v in vulns)
+    critical, fixable = report["critical"], report["fixable"]
     details, listed = [], set()
     for v in vulns:
         if v["id"] in listed or not parse.CVE_ID.match(v["id"]):
@@ -676,7 +696,7 @@ def _vuln_findings(image, kev_set, folders):
               for v in shown]
     # The fingerprint sees every CVE id, not only the ones listed, so a changed hole past the list wakes a dismissal.
     cve_set = hashlib.sha256(",".join(report["cves"]).encode("ascii")).hexdigest()[:16]
-    params = dict(_image_params(image), critical=critical, high=len(vulns) - critical, fixable=fixable, cveSet=cve_set,
+    params = dict(_image_params(image), critical=critical, high=report["vulnCount"] - critical, fixable=fixable, cveSet=cve_set,
                   total=report["vulnCount"], kevCount=len(kev_hits))
     return [_spec(f"{VULN_PREFIX}{short(image['id'])}", "docker-image-vulns", params,
                   _pull(image) if fixable else None, "container" if image["containers"] else "image",
@@ -746,6 +766,9 @@ def _host_findings(host, folders):
 
 def findings(facts, posture, kev_notice=False):
     """Finding specs for model.py to wrap: notices, risky settings, then each image."""
+    if facts["state"] == "blocked":
+        return [_spec(BLOCKED_ID, "tool-docker-deep-blocked",
+                      proof=["Docker refused or failed, so the deep scan did not run on this scan."])]
     if facts["state"] != "ok":
         return []
     folders = {c["name"]: [c["composeDir"]] for c in posture.get("containers") or [] if c.get("composeDir")}
@@ -767,6 +790,9 @@ def findings(facts, posture, kev_notice=False):
     elif trivy["db"] == "stale":
         out.append(_spec(DB_ID, "tool-trivy-db-stale", proof=["Trivy could not download today's vulnerability data, "
                                                                "so it used the copy it already has."]))
+    if facts.get("imagesUnread"):
+        out.append(_spec(UNREAD_IMAGES_ID, "tool-docker-images-unread", {"count": facts["imagesUnread"]},
+                         proof=[f"docker image inspect: {facts['imagesUnread']} listed images were not described."]))
     if facts.get("over"):
         out.append(_spec(OVER_ID, "tool-docker-scan-over", {"count": facts["over"], "max": MAX_IMAGES},
                          proof=[f"{facts['over']} images past the first {MAX_IMAGES} were not read."]))
@@ -809,7 +835,7 @@ def unproven(finding_id, settled):
     if finding_id in (HOST_FAILED_ID, HOST_PARTIAL_ID):
         return not proven(PRIVILEGED_PREFIX)
     # Every other notice is proven gone only when this scan settled its own id (see settled_prefixes).
-    if finding_id.startswith((TRIVY_ID, PENDING_ID, OVER_ID, KEV_ID)):
+    if finding_id.startswith((TRIVY_ID, PENDING_ID, OVER_ID, KEV_ID, BLOCKED_ID, UNREAD_IMAGES_ID)):
         return not proven(finding_id)
     return False
 
@@ -818,7 +844,9 @@ def settled_prefixes(facts):
     """Finding-id prefixes whose absence this scan proves. An image not read this scan proves nothing."""
     if facts["state"] != "ok":
         return []
-    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID]
+    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID, BLOCKED_ID]
+    if not facts.get("imagesUnread"):
+        out.append(UNREAD_IMAGES_ID)
     # Nothing past the cap only when the image list was whole; the exploited list only when it was read.
     if facts["complete"]:
         out.append(OVER_ID)
@@ -866,5 +894,6 @@ def view(facts):
         "hostComplete": bool(host.get("complete")),
         "hostUnchecked": host.get("unchecked", 0),
         "over": facts.get("over", 0),
+        "imagesUnread": facts.get("imagesUnread", 0),
         "kevStatus": facts.get("kevStatus", "off"),
     }

@@ -257,7 +257,8 @@ test("a known-exploited hole in an image no container runs says Warning, never m
 test("a deep scan gap is never all clear on the bar: it shows ? and names what was not checked", () => {
   const summary = { urgent: 0, warning: 0, quiet: 1, barVisible: false }
   const gaps = ["tool-trivy-missing", "tool-trivy-db-failed", "tool-docker-scan-failed", "tool-docker-scan-pending",
-    "tool-docker-host-failed", "tool-docker-host-partial", "tool-docker-scan-over", "tool-docker-kev-unavailable"]
+    "tool-docker-host-failed", "tool-docker-host-partial", "tool-docker-scan-over", "tool-docker-kev-unavailable",
+    "tool-docker-deep-blocked", "tool-docker-images-unread"]
   for (const kind of gaps) {
     const f = sample(kind)
     assert.equal(M.barState(summary, [f]), "unknown", kind)
@@ -270,6 +271,14 @@ test("a deep scan gap is never all clear on the bar: it shows ? and names what w
   assert.equal(M.barState(summary, [sample("tool-trivy-db-stale")]), "clear")
   assert.equal(M.describe(sample("tool-docker-host-partial"), t).title, "Some running containers' settings were not checked: 2")
   assert.equal(M.describe(sample("tool-docker-scan-over"), t).title, "Images not checked, because OmaKeel reads at most 40: 5")
+})
+
+test("the card says when Docker refused the deep scan or did not describe some images", () => {
+  const card = (view) => M.deepScanView({ config: { docker_deep: true }, dockerDeep: view }, false, t).lines
+  assert.deepEqual(card({ state: "blocked" }).map((l) => l.status), ["unknown"])
+  assert.match(card({ state: "blocked" })[0].text, /not an all clear/)
+  const unread = card({ ...DEEP_VIEW, imagesUnread: 2 }).find((l) => /did not describe/.test(l.text))
+  assert.deepEqual([unread.status, /: 2\.$/.test(unread.text)], ["unknown", true])
 })
 
 test("an image's CVE rows never use Arch's wording", () => {

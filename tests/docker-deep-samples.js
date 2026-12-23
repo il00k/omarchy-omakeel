@@ -75,12 +75,14 @@ const DEEP_SAMPLES = [
   notice("tool-docker-host-partial", "tool:docker-host-partial", { count: 2 }),
   notice("tool-docker-scan-over", "tool:docker-scan-over", { count: 5, max: 40 }),
   notice("tool-docker-kev-unavailable", "tool:docker-kev"),
+  notice("tool-docker-deep-blocked", "tool:docker-deep"),
+  notice("tool-docker-images-unread", "tool:docker-images-unread", { count: 1 }),
 ]
 
 // The dockerDeep summary the scanner writes beside the findings.
 const DEEP_VIEW = {
   state: "ok", scannedAt: 1800000000, trivy: "ok", db: "fresh", dbUpdatedAt: 1799990000, images: 4, read: 3,
-  pending: 1, failed: 1, lastRead: 1800000000, withVulns: 2, withSecrets: 1, kev: 1, containers: 3, risky: 2, host: "ok", hostComplete: true, hostUnchecked: 0, java: true,
+  pending: 1, failed: 1, lastRead: 1800000000, withVulns: 2, withSecrets: 1, kev: 1, containers: 3, risky: 2, host: "ok", hostComplete: true, hostUnchecked: 0, imagesUnread: 0, java: true,
 }
 
 module.exports = { DEEP_SAMPLES, DEEP_VIEW }
