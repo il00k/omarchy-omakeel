@@ -37,7 +37,7 @@ def parse_tag(text):
     if not isinstance(text, str) or len(text) > MAX_RESPONSE:
         raise parse.ParseError("Docker Hub response is larger than expected")
     try:
-        data = json.loads(text)
+        data = parse.load_json(text)
     except json.JSONDecodeError:
         raise parse.ParseError("Docker Hub response is not JSON") from None
     if not isinstance(data, dict):

@@ -211,6 +211,11 @@ class ParserTests(unittest.TestCase):
             with self.assertRaises(parse.ParseError, msg=bad):
                 parse.parse_docker_images(bad)
 
+    def test_tag_lists_nested_too_deeply_are_unreadable_not_a_crash(self):
+        deep = "[" * 300_000 + "]" * 300_000
+        with self.assertRaises(parse.ParseError):
+            parse.parse_docker_images(self.line(image_id(1), "2024-01-03T04:05:06Z", "1", deep, "[]"))
+
     def test_docker_times_read_utc_and_offsets_and_refuse_anything_else(self):
         self.assertEqual(parse.docker_time("2024-01-01T00:00:00Z"), 1704067200)
         self.assertEqual(parse.docker_time("2024-01-01T02:00:00+02:00"), 1704067200)
@@ -711,6 +716,18 @@ class HubTests(DockerCase):
         self.hub[self.URL] = OSError("offline")
         self.scan(now=NOW + 2 * DAY)
         self.assertIn("docker:update:web", snooze.parse_store(json.load(open(self.machine.path("snoozes.json")))))
+
+    def test_a_hostile_deeply_nested_answer_is_hub_unavailable_and_the_scan_still_finishes(self):
+        # About 600 KB, under the 1 MiB cap, and nested deeper than Python's JSON reader can follow.
+        self.set_switches("docker_updates")
+        self.web_container(age_days=400)
+        self.hub[self.URL] = "[" * 300_000 + "]" * 300_000
+        self.assertLess(len(self.hub[self.URL]), dockerhub.MAX_RESPONSE)
+        found = self.docker_findings(self.scan())
+        self.assertEqual(found[docker.HUB_TOOL_ID]["kind"], "tool-docker-hub-unavailable")
+        self.assertEqual(found["docker:image:web"]["level"], "warning")
+        with self.assertRaises(parse.ParseError):
+            dockerhub.parse_tag('{"digest":' + "[" * 300_000 + "]" * 300_000 + "}")
 
     def test_answers_are_cached_for_a_day(self):
         self.set_switches("docker_updates")

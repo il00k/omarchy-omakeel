@@ -33,6 +33,18 @@ class ParseError(ValueError):
     """Input does not have the shape OmaKeel expects."""
 
 
+def load_json(text):
+    """json.loads, with input nested too deeply to read raised as ParseError like any other bad shape.
+
+    A few hundred KB of nested brackets makes json.loads raise RecursionError,
+    which no caller catches. Every reader of outside JSON goes through here.
+    """
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ParseError("JSON is nested too deeply") from None
+
+
 def _text(value):
     if not isinstance(value, str):
         raise ParseError("expected text")
@@ -228,7 +240,7 @@ def parse_docker_images(text):
         if not IMAGE_ID.fullmatch(image_id) or not size.isdigit():
             raise ParseError("unexpected image field")
         try:
-            tags, digests = json.loads(tags), json.loads(digests)
+            tags, digests = load_json(tags), load_json(digests)
         except json.JSONDecodeError:
             raise ParseError("unexpected image tags") from None
         images[image_id] = {
