@@ -7,6 +7,7 @@ input format can be tested with fixtures.
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 
@@ -16,10 +17,36 @@ SEVERITIES = ("Unknown", "Low", "Medium", "High", "Critical")
 PACKAGE_NAME = re.compile(r"^[A-Za-z0-9@._+][A-Za-z0-9@._+-]{0,127}$")
 CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,}$")
 SS_USERS = re.compile(r'\("([^"]*)",pid=(\d+)')
+# Docker's own shapes. Anything else from the docker CLI never reaches a
+# finding: a name or id raises ParseError, and an image reference or Compose
+# project in another shape is dropped. None of them can hold a space, a quote
+# or a shell character.
+DOCKER_ID = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+IMAGE_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}(?:@sha256:[0-9a-f]{64})?")
+COMPOSE_PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+# A Compose folder is shown, copied, and opened in a terminal, so it may hold
+# only letters, digits, spaces and . / _ + @ % , : = ~ -, never a character a
+# shell acts on ($ ` ; | & < > ( ) { } * ? ! # quotes or a backslash).
+COMPOSE_FOLDER = re.compile(r"/[\w ./+@%,:=~-]{0,4095}")
+DOCKER_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{1,9})?(Z|[+-]\d\d:\d\d)")
 
 
 class ParseError(ValueError):
     """Input does not have the shape OmaKeel expects."""
+
+
+def load_json(text):
+    """json.loads, with input nested too deeply to read raised as ParseError like any other bad shape.
+
+    A few hundred KB of nested brackets makes json.loads raise RecursionError,
+    which no caller catches. Every reader of outside JSON goes through here.
+    """
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ParseError("JSON is nested too deeply") from None
 
 
 def _text(value):
@@ -102,7 +129,7 @@ def parse_docker_ps(text):
     port, and last (equal to port unless this is a wide range).
     """
     published = []
-    for line in _text(text).splitlines():
+    for line in docker_lines(text):
         if not line.strip():
             continue
         name, _, ports = line.partition("\t")
@@ -125,6 +152,142 @@ def parse_docker_ps(text):
     return published
 
 
+def parse_docker_ids(text):
+    """Container or image ids from a `--quiet --no-trunc` listing, in order, each once.
+
+    A line that is not a full id (64 hex digits, with or without "sha256:")
+    raises ParseError: Docker never prints one, so the output is not Docker's.
+    """
+    ids = []
+    for line in docker_lines(text):
+        line = line.strip()
+        if not line:
+            continue
+        if not DOCKER_ID.fullmatch(line):
+            raise ParseError("not a Docker id")
+        if line not in ids:
+            ids.append(line)
+    return ids
+
+
+def docker_lines(text):
+    """The records of docker output. Only "\n" ends one, with a trailing "\r" dropped.
+
+    Docker's json escapes "\n" inside a value, but not every character
+    str.splitlines() breaks on, such as U+0085, so splitlines() could split
+    one record into two.
+    """
+    return [line.removesuffix("\r") for line in _text(text).split("\n")]
+
+
+def _each_line(text, read):
+    """read(line) for every non-empty line, skipping a line it cannot read.
+
+    One odd line (one container or image) must never hide the rest. Only
+    output with no readable line at all raises ParseError.
+    """
+    lines = [line for line in docker_lines(text) if line.strip()]
+    out = []
+    for line in lines:
+        try:
+            out.append(read(line))
+        except ValueError:
+            continue
+    if lines and not out:
+        raise ParseError("no readable line")
+    return out
+
+
+def _container(line):
+    fields = load_json(line)
+    if not isinstance(fields, list) or len(fields) != 7:
+        raise ParseError("unexpected container line")
+    cid, name, image_id, reference, running, project, folder = fields
+    project, folder = project or "", folder or ""
+    if not all(isinstance(value, str) for value in (cid, name, image_id, reference, project, folder)):
+        raise ParseError("unexpected container field")
+    name = name[1:] if name.startswith("/") else name
+    if (not DOCKER_ID.fullmatch(cid) or not CONTAINER_NAME.fullmatch(name)
+            or not IMAGE_ID.fullmatch(image_id) or not isinstance(running, bool)):
+        raise ParseError("unexpected container field")
+    return {
+        "id": cid, "name": name, "imageId": image_id,
+        "reference": reference if IMAGE_REFERENCE.fullmatch(reference) else None,
+        "running": running,
+        "project": project if COMPOSE_PROJECT.fullmatch(project) else None,
+        "folder": folder if COMPOSE_FOLDER.fullmatch(folder) else None,
+    }
+
+
+def parse_docker_containers(text):
+    """Containers from `docker container inspect` with docker.CONTAINER_FORMAT.
+
+    One JSON array per line: id, /name, image id, the image reference it was
+    started from, running (true or false), and the Docker Compose project and
+    folder labels (null when not set). Docker writes each value as JSON, so a
+    tab or newline inside a label can never split a line or add one. A line
+    with an id, name or running flag in another shape is skipped, and only
+    that container is left out. A reference, project or folder in another
+    shape becomes None, so nothing unexpected ever reaches a finding.
+    """
+    return _each_line(text, _container)
+
+
+def docker_time(value):
+    """Seconds since the epoch for a Docker timestamp such as 2024-01-03T04:05:06.123456789Z, or None."""
+    match = DOCKER_TIME.fullmatch(value)
+    if not match:
+        return None
+    year, month, day, hour, minute, second, zone = match.groups()
+    try:
+        moment = datetime.datetime(int(year), int(month), int(day), int(hour), int(minute), int(second),
+                                   tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    if zone != "Z":
+        sign = 1 if zone[0] == "+" else -1
+        moment -= sign * datetime.timedelta(hours=int(zone[1:3]), minutes=int(zone[4:6]))
+    return int(moment.timestamp())
+
+
+def parse_docker_images(text):
+    """{image id: {created, size, tags, digests}} from `docker image inspect` with docker.IMAGE_FORMAT.
+
+    created is seconds since the epoch, or None when Docker gives no usable
+    date. tags and digests keep only entries in the shape of an image
+    reference; "<none>:<none>" and anything else are dropped. A line that
+    cannot be read is skipped, and only that image is left out.
+    """
+    return dict(_each_line(text, _image))
+
+
+def _image(line):
+    fields = line.split("\t")
+    if len(fields) != 5:
+        raise ParseError("unexpected image line")
+    image_id, created, size, tags, digests = fields
+    if not IMAGE_ID.fullmatch(image_id) or not size.isdigit():
+        raise ParseError("unexpected image field")
+    try:
+        tags, digests = load_json(tags), load_json(digests)
+    except json.JSONDecodeError:
+        raise ParseError("unexpected image tags") from None
+    return image_id, {
+        "created": docker_time(created),
+        "size": int(size),
+        "tags": _references(tags),
+        "digests": _references(digests),
+    }
+
+
+def _references(value):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ParseError("unexpected image tags")
+    return [item for item in value if isinstance(item, str) and IMAGE_REFERENCE.fullmatch(item)]
+
+
 def parse_arch_audit(text):
     """Advisories from `arch-audit --json`.
 
@@ -132,7 +295,7 @@ def parse_arch_audit(text):
     issues}. It already drops advisories that do not touch this system. Entries
     with no usable package names are skipped. A missing type is 'unknown'.
     """
-    data = json.loads(_text(text))
+    data = load_json(_text(text))
     if not isinstance(data, list):
         raise ParseError("expected a JSON list")
     advisories = []
@@ -298,7 +461,7 @@ def vercmp(left, right):
 
 def parse_kev(text):
     """The CVE IDs in CISA's Known Exploited Vulnerabilities feed, as a frozenset."""
-    data = json.loads(_text(text))
+    data = load_json(_text(text))
     if not isinstance(data, dict) or not isinstance(data.get("vulnerabilities"), list):
         raise ParseError("not a KEV catalog")
     cves = set()

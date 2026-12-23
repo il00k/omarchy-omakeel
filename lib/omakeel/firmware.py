@@ -11,7 +11,6 @@ not as a failure, when its output has no readable device list.
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 
@@ -35,7 +34,7 @@ def parse_updates(text):
     """[{'device', 'version', 'release'}] for each device with an update. Raises ParseError on bad JSON."""
     if not isinstance(text, str) or len(text) > parse.MAX_TEXT:
         raise parse.ParseError("fwupd output is larger than expected")
-    data = json.loads(text)
+    data = parse.load_json(text)
     if not isinstance(data, dict):
         raise parse.ParseError("fwupd output is not an object")
     devices = data.get("Devices", [])

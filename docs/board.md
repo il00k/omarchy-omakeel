@@ -4,14 +4,15 @@ The board is the OmaKeel card you open from the bar. It lists every finding, sho
 
 ## Findings and kinds
 
-AI agent findings (`agent-*`, from the AI agents check) and opt-in intel findings (`osv-*`, `firmware-update`, `stale-app`, `tool-*`) appear in the same list as the host findings. Each row shows a kind-specific context line:
+AI agent findings (`agent-*`, from the AI agents check), opt-in intel findings (`osv-*`, `firmware-update`, `stale-app`, `tool-*`) and Docker findings (`docker-*`, `tool-docker-*`) appear in the same list as the host findings. Each row shows a kind-specific context line:
 
 - Agent: the agent and the file with its line, for example `claude · settings.json:12`.
 - Intel: the package and its version or device.
+- Docker: the image and the day it was built, for example `postgres:16 · built 2025-01-02`, or how much disk unused images take.
 
 A kind the board does not know is dropped by the parser. A scanner kind the catalog has no text for shows its kind name and a generic note, never a crash.
 
-Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys. Placeholders such as `%1` are filled from the finding, and a key that is missing falls back to the kind name and a generic note.
+Text for the new kinds comes from `agent.<kind>.*` and `intel.<kind>.*` keys, and for Docker from the `docker.*` key that `Model.DOCKER_KEYS` names for each kind. A Docker container finding has its own reason for an image over a year old (`very-old.why`), its own fix when the image's name now points at a different, not newer, copy (`moved.fix`, which never says to recreate the container as before), its own fix for Docker Compose (`compose.fix`, or `compose.nofolder.fix` when the card shows no folder, so it never points at "the folder shown") and for an image pinned to one exact copy (`pinned.fix`), and a fix that names no command (`manual.fix`) when the scanner offers none, such as for a container started from an image id or a name shaped like a key. Placeholders such as `%1` are filled from the finding, and a key that is missing falls back to the kind name and a generic note.
 
 OWASP tags (for example `MCP01`) are chips in the detail pane. Each chip links to a reference page only when the scanner wrote one and the host is on the allowlist (`owasp.org`, `genai.owasp.org`, `modelcontextprotocol.io`). Anything else is not a link.
 
@@ -65,7 +66,7 @@ The `MCP servers` tab lists the shared MCP servers the scanner found, read-only.
 
 ## Checks
 
-The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. The switches, and the Host CVEs, Kernel and Firewall buttons in the header, are disabled while a scan runs, because until it ends they still show the old state. Checks that contact an outside service (OSV, CIRCL) are off by default, and so are the local-only firmware, stale app and desktop alert checks. The firmware check reads the updates fwupd already knows about and never refreshes its metadata.
+The `Checks` tab lists each scanner check as a switch, with a hint that says what it reads and whether it contacts an outside service. Turning a switch changes the config and rescans. The switches, and the Host CVEs, Kernel and Firewall buttons in the header, are disabled while a scan runs, because until it ends they still show the old state. Checks that contact an outside service (OSV, CIRCL, Newer Docker images online) are off by default, and so are the local-only firmware, stale app and desktop alert checks. **Docker containers and images** is on by default: it is local only, runs read-only Docker commands, and stays silent when Docker is not installed or not running. The firmware check reads the updates fwupd already knows about and never refreshes its metadata.
 
 When a missing tool stops a switched-on check, the board shows a prerequisite card with the install command. The command is for copying only. The board never runs it, and the card says so.
 

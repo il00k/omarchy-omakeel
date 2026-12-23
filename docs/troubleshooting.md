@@ -86,7 +86,18 @@ OmaKeel reads `/etc/ufw/ufw.conf` and `/etc/default/ufw`. If those files are mis
 
 ## Docker ports are not reported
 
-The Docker check runs `docker ps`. It needs your user to reach the Docker daemon (usually membership in the `docker` group). Without access, the check adds no findings, and nothing is reported as wrong.
+The ports check runs `docker ps`. It needs your user to reach the Docker daemon (usually membership in the `docker` group). Without access it adds no port findings. With **Docker containers and images** on (the default), Docker saying permission denied also shows one quiet note, "OmaKeel cannot see Docker". See [Docker containers and images are not checked](#docker-containers-and-images-are-not-checked) before you add yourself to the `docker` group.
+
+## Docker containers and images are not checked
+
+The **Docker containers and images** check runs only read-only Docker commands, as your own user, never with `sudo`.
+
+- **Docker is not installed, or not running.** OmaKeel says nothing: there are no containers to check. Start Docker (`sudo systemctl start docker`) and press **Rescan** if you want them checked.
+- **"OmaKeel cannot see Docker"**. Docker said permission denied. Your user is usually not in the `docker` group, or you have not logged out and back in since you were added. Check with `groups`. Being in that group lets any program you run take full control of this computer through Docker, so it is a real choice. To allow it: `sudo usermod -aG docker $USER`, then log out and back in. If you would rather not, switch **Docker containers and images** off on the **Checks** tab and the notice goes away.
+- **"Docker could not be checked"**. Docker did not answer within 8 seconds, printed more than OmaKeel reads, or printed something it could not read. Run `docker ps` in a terminal to see the error, then rescan.
+- **"Docker Hub could not be checked"**. Only with **Newer Docker images online** on. You are offline, Docker Hub did not answer in time, or it sent an answer OmaKeel could not read. Your other Docker findings are unchanged, and OmaKeel tries again on the next scan.
+
+None of these notices lights the bar.
 
 ## A snooze did not hold
 

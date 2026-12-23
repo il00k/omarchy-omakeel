@@ -676,3 +676,54 @@ test("a failed omarchy-bar set shows a short plain note and leaves the setting o
     assert.doesNotMatch(p.note.text, /<|Error:/, "never the raw error output")
   })
 })
+
+// A scan with every Docker finding the scanner writes, on top of the preview scan.
+function dockerScan(look) {
+  const { DOCKER_SAMPLES } = require("./docker-samples")
+  const document = lastScan()
+  const findings = DOCKER_SAMPLES.filter((f) => f.kind !== "tool-docker-failed")
+  document.findings = findings.concat(document.findings)
+  document.config = { ...document.config, docker: true, docker_updates: true, ...look }
+  return document
+}
+
+for (const [name, look] of [["Theme default", {}], ["Colorblind-safe", { palette: "colorblind" }],
+  ["High contrast with Large text and Strong borders", { palette: "contrast", text_size: "large", borders: "strong" }]]) {
+  test(`${name}: every Docker card shows its title, reason, proof and fix, its row shows its shape, and Tab reaches Dismiss`, { skip }, () => {
+    const M = require("./load-model").loadModel()
+    const document = dockerScan(look)
+    const expected = document.findings.filter((f) => f.category === "docker")
+    withBoard(document, ({ play }) => {
+      const p = play("docker-card")
+      assert.deepEqual(p.cards.map((c) => c.id), expected.map((f) => f.id), "every Docker finding is listed and picked")
+      for (const card of p.cards) {
+        const finding = expected.find((f) => f.id === card.id)
+        for (const part of ["title", "why", "guidance", "command", "proof"]) assert.equal(card[part], true, `${card.id} shows its ${part}`)
+        assert.equal(card.commandText, M.fixPlan(finding, (k) => k).command, `${card.id} offers the scanner's command to copy`)
+        assert.ok(card.row && card.row.visible, `${card.id}: its row draws a shape`)
+        assert.equal(card.row.text, M.STATUS[M.rowStatus(finding)].glyph, `${card.id}: its row's shape is its level's`)
+        assert.equal(card.acknowledge, true, `${card.id} can be acknowledged`)
+        if (finding.kind.indexOf("tool-") === 0) {
+          assert.deepEqual([card.dismiss, card.coverageNote], [false, true], `${card.id}: a check that cannot run says why it cannot be dismissed`)
+        } else {
+          assert.equal(card.dismiss, true, `${card.id} offers Dismiss as expected`)
+        }
+      }
+      assert.ok(p.cards.some((c) => c.row.text === "\u25C6"), "a year-old image is a Warning, drawn as \u25C6")
+      assert.ok(p.cards.some((c) => c.row.text === "\u25CF"), "an old image is Quiet, drawn as \u25CF")
+      assert.ok(p.focus, `Tab reaches Dismiss as expected: ${JSON.stringify(p.tabs)}`)
+      assert.equal(p.focus.ring, true, "its focus ring shows")
+      assert.ok(p.focus.ringWidth >= 2, `the ring is at least 2px: ${p.focus.ringWidth}`)
+      assert.deepEqual(p.checks, [true, true], "the Checks tab lists both Docker switches")
+      if (look.text_size === "large") {
+        const plain = withLook(null)
+        assert.equal(p.look.titlePx, Math.round(plain.titlePx * 1.25), "Large text is larger")
+        for (const width of p.look.cardBorders) assert.ok(width >= 2, `a strong border is 2px: ${width}`)
+      }
+      if (look.palette) {
+        const colors = M.statusPalette(look.palette, p.look.light)
+        assert.deepEqual(p.look.tints.slice(0, 3).map((c) => c.toLowerCase()), [colors.urgent, colors.warning, colors.quiet])
+      }
+    })
+  })
+}

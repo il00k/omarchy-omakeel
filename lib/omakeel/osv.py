@@ -135,7 +135,7 @@ def parse_batch(text, count):
     """(ids per query in order, more) from a querybatch response. Raises ParseError on any unexpected shape."""
     if not isinstance(text, str) or len(text) > MAX_RESPONSE:
         raise parse.ParseError("OSV response is larger than expected")
-    data = json.loads(text)
+    data = parse.load_json(text)
     results = data.get("results") if isinstance(data, dict) else None
     if not isinstance(results, list) or len(results) != count:
         raise parse.ParseError("OSV batch does not match the queries")
@@ -162,7 +162,7 @@ def parse_vuln(text):
     """{'ecosystem:name': first fixed version} for one advisory. Raises ParseError on a bad shape."""
     if not isinstance(text, str) or len(text) > MAX_RESPONSE:
         raise parse.ParseError("OSV advisory is larger than expected")
-    data = json.loads(text)
+    data = parse.load_json(text)
     if not isinstance(data, dict):
         raise parse.ParseError("OSV advisory is not an object")
     if data.get("withdrawn"):

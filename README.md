@@ -13,8 +13,8 @@ It also audits the AI agent setup in your home folder (Claude Code, Codex, Gemin
 | Level | Bar | Examples |
 | --- | --- | --- |
 | **Urgent** ▲ | shown | A CVE on CISA's exploited list, a vulnerable package in use by a running program, a kernel waiting for reboot, a Docker or local service on every interface that the firewall does not block, an AI agent base URL that sends requests to an unknown host |
-| **Warning** ◆ | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks, a plaintext key or risky flag in an agent setting, a hidden or injected instruction in an agent file |
-| **Quiet** ● | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed, symlinks that leave your home folder |
+| **Warning** ◆ | shown | A high-severity CVE with a pacman fix ready, the firewall (ufw) off or missing, a new port that the firewall blocks, a plaintext key or risky flag in an agent setting, a hidden or injected instruction in an agent file, a running Docker container on an image built over a year ago |
+| **Quiet** ● | board only | Unfixed or low/medium CVEs, known ports the firewall blocks, tool hints such as arch-audit not installed, symlinks that leave your home folder, a Docker container on an image over six months old or older than one already downloaded, unused Docker images filling the disk |
 
 Each level has its own shape on the bar, the card and the board, so it never depends on telling red from green. For colours made for colorblind eyes, choose **Checks** > **Display** > **Colors** > **Colorblind-safe** on the board; see [Accessibility](#accessibility). The full rules, with the reasons for each decision, are in [docs/scoring.md](docs/scoring.md).
 
@@ -35,11 +35,12 @@ Each level has its own shape on the bar, the card and the board, so it never dep
 - **Drift.** Each scan shows how many findings are new and how many resolved since the last one.
 - **Zero polling.** The widget and the board read one file and watch it for changes. The scanner runs on Rescan, on an optional daily timer, or after pacman transactions with an optional hook.
 - **AI agent and MCP audit.** Checks credential file permissions, plaintext keys in agent and MCP settings, bypass flags such as `bypassPermissions` and `--yolo`, redirected API base URLs, hidden Unicode and instruction-override text in `AGENTS.md`, `CLAUDE.md` and `SKILL.md`, and symlinks that leave your home folder. Each finding carries OWASP MCP Top 10 or Agentic Skills Top 10 tags. Secret values are never shown, stored or copied. A pinned baseline flags an MCP server or skill that changes after you accepted it, and a config that gains a bypass permission, an unpinned `npx -y` package, or a new remote server. **Pin this change** on the board accepts one reviewed change and rescans, with no terminal. See [docs/agent-audit.md](docs/agent-audit.md).
+- **Docker containers and images.** On by default, and silent when Docker is not installed or not running. With read-only Docker commands only, OmaKeel tells you when a running container uses an old copy of its software, when a newer copy is already downloaded but the container still runs the old one, and when unused images with no name take 1 GB or more of disk. It never downloads, starts, stops, removes or changes anything, and never reads a container's environment, command line or files. The fix is a command to copy, such as `docker compose -p <project> pull && docker compose -p <project> up -d` (with your project's own name filled in) or `docker image prune`, with a plain note on what it does. See [docs/scoring.md](docs/scoring.md#docker-containers-and-images-docker-).
 - **Shared MCP view.** The board's **MCP servers** tab lists each server once, with every agent that sets it up, and marks servers that are shared, drifted, or linked to a finding.
-- **Opt-in intelligence.** Five checks are off until you turn them on: OSV.dev malware and advisory lookup for AI coding tools and pinned MCP packages, CIRCL CVE details, desktop alerts for newly exploited packages, firmware updates from `fwupdmgr`, and stale user apps. Each one says what it sends. See [docs/intel.md](docs/intel.md).
+- **Opt-in intelligence.** Six checks are off until you turn them on: OSV.dev malware and advisory lookup for AI coding tools and pinned MCP packages, CIRCL CVE details, desktop alerts for newly exploited packages, firmware updates from `fwupdmgr`, stale user apps, and newer copies of your Docker images on Docker Hub (it never downloads one). Each one says what it sends. See [docs/intel.md](docs/intel.md).
 - **Prerequisite chooser.** When an enabled check needs an optional tool that is not installed, the **Checks** tab shows the package and its command. OmaKeel never runs it.
 - **Send to agent.** A finding can be handed to your default agent with a prompt that asks it to explain the risk and propose the fix, and to ask before changing any file. It runs only on your click, and only after you confirm a note that says the agent opens with its own configured tool permissions. Where the agent has a read-only or plan-mode flag, OmaKeel passes it. **Copy fix prompt** does the same without launching anything. See [docs/board.md](docs/board.md).
-- **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, and never changes the firewall.
+- **Read-only.** The scanner never runs `sudo`, never writes to `/etc`, never changes the firewall, and runs only Docker commands that read.
 - **Graceful gaps.** A missing tool, an offline KEV feed, or a failed command costs one quiet hint. The other checks still run.
 - **One hardened HTTPS client.** The KEV feed and the opt-in checks reach only fixed hosts, over HTTPS on port 443, with every redirect checked, one 15 second budget per request, and a size cap. See [docs/architecture.md](docs/architecture.md).
 
@@ -52,7 +53,7 @@ Each level has its own shape on the bar, the card and the board, so it never dep
 | **Text size** (`text_size`) | Normal | **Large** draws the board's and the card's text 1.25 times as large. The board's smallest size grows to 800×525 so a finding row still fits. |
 | **Borders** (`borders`) | Normal | **Strong** draws solid 2 px borders around tiles, cards, badges and notices. |
 
-The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. The size you drag the board to is saved in the same file, as `board_width` and `board_height`, and `board_expanded` while it is expanded. `host_cves`, `kernel`, `exposure` and `agents` are on by default. `osv`, `circl`, `kev_notify`, `firmware` and `stale_apps` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
+The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. The size you drag the board to is saved in the same file, as `board_width` and `board_height`, and `board_expanded` while it is expanded. `host_cves`, `kernel`, `exposure`, `agents` and `docker` are on by default. `osv`, `circl`, `kev_notify`, `firmware`, `stale_apps` and `docker_updates` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
 
 With the default (off), OmaKeel stays hidden while the machine is clean. To keep the icon on the bar, use the **Always show icon in bar** row on the bar card, just above **Rescan**, whose button reads **On** or **Off**, or **Checks** > **Display** > **Bar icon** on the board. Both change only OmaKeel's own `alwaysShow` key, through Omarchy's `omarchy bar set`, and never edit `shell.json` themselves. From a terminal:
 
@@ -161,7 +162,7 @@ omakeel-scan agents-pin --finding <id>         # accept one drift the board show
 omakeel-scan open-check -- <path>              # print the safe folder or text file to open
 ```
 
-Switches: `host_cves`, `kernel`, `exposure`, `agents` (on by default), and `osv`, `circl`, `kev_notify`, `firmware`, `stale_apps` (off by default).
+Switches: `host_cves`, `kernel`, `exposure`, `agents`, `docker` (on by default), and `osv`, `circl`, `kev_notify`, `firmware`, `stale_apps`, `docker_updates` (off by default).
 
 Board size: `board_width` and `board_height`, in pixels, or `default` to clear one. `board_expanded` is `on` or `off`.
 

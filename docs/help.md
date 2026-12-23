@@ -81,6 +81,22 @@ The **System posture** strip and these findings cover how the machine as a whole
 
 Make these changes one at a time, then press **Rescan**, so you can see what each one did.
 
+### Docker containers and images
+
+These findings come from the **Docker containers and images** check. They appear only when Docker is installed and running. OmaKeel looks with read-only Docker commands and never downloads, starts, stops or deletes anything.
+
+A container is a program Docker runs from an **image**, a saved copy of that program's software. A container keeps using the copy it started from, even after a newer copy is downloaded, until you start it again.
+
+- **"… runs an old copy of its software"** (`docker:image:<container>`): the image was built over six months ago (Quiet), or over a year ago (Warning). Old copies often miss security fixes. Download the newest copy and start the container again. If you started it with Docker Compose, open a terminal in the folder shown under **Proof & location** (when no folder is shown, the one that holds the project's Docker Compose file, usually `compose.yaml` or `docker-compose.yml`) and run the command shown, `docker compose -p <project> pull && docker compose -p <project> up -d`. OmaKeel fills in your project's name, so the stack you already run is the one started again, not a new one named after the folder. Otherwise, run the `docker pull` command shown, then remove the container and create it again with the same settings. If the image is pinned to one exact copy (its name ends in `@sha256:` and a long code), no download command is shown, because downloading again gives the same old copy: change the pin to a newer copy, then start the container again.
+- **"… still runs the old copy of its software"**: a newer copy is already downloaded, but the container still runs the old one. Start it again from the newer copy: the `docker compose -p <project> up -d` command shown, in its folder, or remove and recreate the container.
+- **"… runs an older copy of … than Docker Hub has"** (`docker:update:<container>`, only with **Newer Docker images online** on): Docker Hub has a newer copy than yours. Download it and start the container again, as above. You see this card only while the image is under six months old. If it is older, you see "… runs an old copy of its software" instead, and Docker Hub's answer is listed under **Proof & location**.
+- **The image's name now points at a different copy, not a newer one**: this shows on an old-copy or Docker Hub card, under **Recommended fix**, with no command. Someone gave the name the container uses to another, older copy. Starting the container again the way you did before would switch it to that other copy. First decide which copy you want. To keep the one it runs now, set the container to that exact copy by its image id (the 12-character code at the start of **Proof & location**), or give that copy its own name, and only then create the container again.
+- **"Unused Docker images are taking up disk space"** (`docker:dangling`, Quiet): old copies with no name that no container uses. `docker image prune` deletes them. It asks before it deletes anything, and keeps every image a container uses.
+- **Expected**: you keep an older version on purpose, for example a database version your app needs. Press **Dismiss as expected**. It comes back if the container gets another image, a newer copy is downloaded, or the image passes a year.
+- **"OmaKeel cannot see Docker"**: Docker said permission denied, usually because your user is not in the `docker` group. Anyone in that group can take full control of the computer through Docker, so adding yourself is a real choice. If you do not want that, switch **Docker containers and images** off on the **Checks** tab. See [Troubleshooting](troubleshooting.md#docker-containers-and-images-are-not-checked).
+
+Removing a container keeps your images, and keeps any data you stored in a Docker volume. Data stored only inside the container is lost, so check where your app keeps its data before you remove it.
+
 ### AI agents and MCP servers
 
 These findings come from the files in your home folder that set up your AI agents (Claude Code, Codex, Gemini, Cursor, and others) and their MCP servers, the add-on tools an agent can start. The scanner only reads these files. Scanning never starts an agent or an MCP server.
@@ -237,11 +253,13 @@ Each check has an **On** or **Off** switch and a hint that says what it reads or
 | **Kernel and reboot** | `kernel` | On |
 | **Firewall and ports** | `exposure` | On |
 | **AI agents and MCP servers** | `agents` | On |
+| **Docker containers and images** | `docker` | On |
 | **Malicious and vulnerable packages (OSV)** | `osv` | Off |
 | **CVE scores and summaries (CIRCL)** | `circl` | Off |
 | **Desktop alert for exploited packages** | `kev_notify` | Off |
 | **Firmware updates (fwupd)** | `firmware` | Off |
 | **Stale apps** | `stale_apps` | Off |
+| **Newer Docker images online** | `docker_updates` | Off |
 
 When a switched-on check needs a tool that is not installed, the tab also shows **Install a tool to enable a check**. **Copy command** copies the install command. OmaKeel never runs it. See [Opt-in intelligence](intel.md) for what each opt-in check sends.
 
@@ -268,7 +286,7 @@ Press the **Dismissed** filter on the **Findings** tab to list the findings you 
 
 ## Quick Start on the board
 
-Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent (▲), Warning (◆), and Quiet (●) mean, where to pick **Colorblind-safe** colours, how to move around and resize the board, what OmaKeel checks, and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
+Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent (▲), Warning (◆), and Quiet (●) mean, where to pick **Colorblind-safe** colours, how to move around and resize the board, what OmaKeel checks (Docker containers and images included, and the opt-in Newer Docker images online), and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
 
 **Open full Help** opens this page on the [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. The address is fixed in the plugin. To close the Quick Start, press **?** again, press **Back to the board**, or press `Esc`.
 
@@ -288,7 +306,7 @@ The header also shows the time of the last scan, and how many findings are new o
 
 ### Filters and search
 
-On the **Findings** tab, the filters are **All**, **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed**, each with its count. The search box narrows the current filter. It matches package names, versions, severities, CVE ids, ports, processes, containers, agents, OWASP tags, MCP servers, hosts, and finding ids.
+On the **Findings** tab, the filters are **All**, **Urgent**, **Warning**, **Quiet**, **Snoozed**, and **Dismissed**, each with its count. The search box narrows the current filter. It matches package names, versions, severities, CVE ids, ports, processes, containers, Docker image names, agents, OWASP tags, MCP servers, hosts, and finding ids.
 
 ## Actions on a finding
 
@@ -385,6 +403,7 @@ python3 bin/omakeel-scan unsnooze exposure:tcp:9000        # show a snoozed or d
 python3 bin/omakeel-scan dismiss exposure:tcp:9000         # hide one expected finding until it changes
 python3 bin/omakeel-scan config                            # show the check switches
 python3 bin/omakeel-scan config --set kernel=off           # switch a check on or off
+python3 bin/omakeel-scan config --set docker=off           # stop checking Docker containers and images
 python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  # save a board size in pixels
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded

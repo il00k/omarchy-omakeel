@@ -104,7 +104,16 @@ test("the Quick Start stays a 30-second read, not a copy of Help", () => {
   assert.ok(lines.length <= 20, `${lines.length} lines`)
   for (const key of lines) assert.ok(strings[key].length <= 160, `${key} is ${strings[key].length} characters`)
   const words = lines.reduce((sum, key) => sum + strings[key].split(/\s+/).length, 0)
-  assert.ok(words <= 300, `${words} words`)
+  // 300 words until the Docker check added its line; still well under a minute.
+  assert.ok(words <= 330, `${words} words`)
+})
+
+test("the Quick Start names the Docker check, when it warns, and the opt-in Docker Hub check", () => {
+  const text = M.QUICK_START.flatMap((card) => card.lines).map((key) => strings[key]).join("\n")
+  assert.match(text, /Docker containers and images/)
+  assert.match(text, /warning after a year/)
+  assert.match(text, /Newer Docker images online/)
+  assert.match(text, /changes Docker/)
 })
 
 // ---- keys and state
