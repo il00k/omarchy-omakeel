@@ -274,6 +274,33 @@ test("the bar label leads with the state's shape in every palette, so urgent and
   assert.equal(new Set(labels).size, labels.length)
 })
 
+test("on an opaque bar the shield and the count clear 4.5:1 in the bar's text color, and the shape alone takes the status color, at 3:1", () => {
+  const short = []
+  for (const [name, theme] of Object.entries(themes())) {
+    // An opaque bar: the theme's background behind the theme's text.
+    const bar = theme.background
+    const text = theme.foreground
+    assert.ok(contrast(text, bar) >= MIN_RATIO, `${name}: bar text ${contrast(text, bar).toFixed(2)}:1`)
+    for (const palette of ACCESSIBLE) {
+      // The bar picks its palette by its text: light text means a dark bar.
+      const row = M.statusPalette(palette, !M.isLight(...channels(text)))
+      for (const level of ["urgent", "warning"]) {
+        const ratio = contrast(row[level], bar)
+        assert.ok(ratio >= MIN_UI_RATIO, `${name} ${palette} ${level} shape: ${ratio.toFixed(2)}:1`)
+        if (ratio < MIN_RATIO) short.push(`${name} ${palette} ${level}`)
+      }
+    }
+  }
+  // Measured, and the reason the count is never drawn in the status color:
+  // as text, some of these colors fall under 4.5:1, as on Catppuccin Latte.
+  assert.ok(short.some((name) => name.startsWith("catppuccin-latte colorblind")), JSON.stringify(short))
+  // The shape is its own part; the count never shares its color.
+  const parts = M.barTextParts("alert", { urgent: 2, warning: 1 }, "S")
+  assert.deepEqual(parts, { lead: "S ", glyph: "\u25B2", tail: " 3" })
+  assert.deepEqual(M.barTextParts("clear", null, "S"), { lead: "S ", glyph: "\u2713", tail: "" })
+  assert.deepEqual(M.barTextParts("none", null, "S"), { lead: "S", glyph: "", tail: "" })
+})
+
 test("the bar label is colored for urgent, and in an accessible palette for warning too", () => {
   assert.equal(M.barAlert({ urgent: 1, warning: 0 }, "theme"), "urgent")
   assert.equal(M.barAlert({ urgent: 0, warning: 2 }, "theme"), "")

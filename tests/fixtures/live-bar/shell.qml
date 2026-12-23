@@ -44,7 +44,10 @@ ShellRoot {
 
   function label() {
     var button = find(widget.item, function(o) { return o.activeColor !== undefined })
-    return { text: button.text, active: button.active, color: String(button.activeColor), shown: widget.item.visible }
+    var parts = find(button, function(o) { return o.spacing !== undefined && o.children.length === 3 && o.children[1].textFormat !== undefined })
+    var drawn = parts && parts.visible ? [0, 1, 2].map(function(i) { return { text: parts.children[i].text, color: String(parts.children[i].color) } }) : null
+    return { text: button.text, active: button.active, color: String(button.activeColor), shown: widget.item.visible,
+      split: drawn, labelVisible: button.labelVisible, foreground: String(button.foreground) }
   }
 
   // The loaded document with only these findings and counts.

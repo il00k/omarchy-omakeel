@@ -83,6 +83,15 @@ test("with Colorblind-safe the bar shows the state's shape, colors warning too, 
   assert.deepEqual([r.urgent.active, r.urgent.color, r.urgent.shown], [true, dark.urgent, true])
   assert.match(r.warning.text, new RegExp(`^${SHIELD} \u25C6 \\d+$`, "u"))
   assert.deepEqual([r.warning.active, r.warning.color, r.warning.shown], [true, dark.warning, true], "warning is colored in an accessible palette")
+  // Only the shape takes the status color; the shield and the count keep the bar's text color.
+  for (const [state, color] of [["urgent", dark.urgent], ["warning", dark.warning]]) {
+    const l = r[state]
+    assert.equal(l.labelVisible, false, `${state}: the kit's one-color label gives way to the parts`)
+    assert.ok(l.split, `${state}: the label is drawn in parts`)
+    assert.deepEqual(l.split.map((p) => p.text).join(""), l.text, `${state}: the parts read as the label`)
+    assert.deepEqual(l.split.map((p) => p.color), [l.foreground, color, l.foreground], `${state}: only the shape is in the status color`)
+    assert.match(l.split[2].text, /^ \d+$/u)
+  }
   assert.deepEqual([r.clear.text, r.clear.active, r.clear.shown], [`${SHIELD} \u2713`, false, false], "a clean scan hides the icon")
   assert.equal(r.yes.shown, false, 'alwaysShow "yes" is not a true')
   assert.equal(r.alwaysTrue.shown, true, "alwaysShow true shows the icon while clean")
@@ -93,6 +102,7 @@ test("with Colorblind-safe the bar shows the state's shape, colors warning too, 
   // Theme default keeps the bar's colors, only urgent in its red, and still shows each state's shape.
   assert.match(r.themeUrgent.text, new RegExp(`^${SHIELD} \u25B2 \\d+$`, "u"))
   assert.deepEqual([r.themeUrgent.active, r.themeUrgent.color], [true, "#f38ba8"])
+  assert.deepEqual([r.themeUrgent.labelVisible, r.themeUrgent.split], [true, null], "Theme default keeps the kit's own label")
   assert.match(r.themeWarning.text, new RegExp(`^${SHIELD} \u25C6 \\d+$`, "u"), "warnings-only differs from urgent by its shape, not only its color")
   assert.equal(r.themeWarning.active, false)
   assert.equal(r.themeClear.text, `${SHIELD} \u2713`)

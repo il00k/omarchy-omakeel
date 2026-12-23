@@ -244,6 +244,21 @@ BarWidget {
   onPopupOpenChanged: if (popupOpen) root.readLatest()
 
   // ---- Bar
+  readonly property var barParts: Model.barTextParts(root.surface, root.summary, root.shieldIcon, Commons.I18n.formatNumber)
+  // In an accessible palette the status color goes on the shape alone: as
+  // text, the palette's amber and magenta fall under 4.5:1 on a light bar, so
+  // the shield and the count keep the bar's own text color. A vertical bar
+  // turns its label, so it keeps the kit's one label.
+  readonly property bool splitLabel: root.barColors !== null && root.barAlert !== "" && !button.vertical
+
+  component BarPart: Text {
+    textFormat: Text.PlainText
+    color: button.foreground
+    font.family: button.fontFamily
+    font.pixelSize: button.fontSize
+    renderType: Text.NativeRendering
+  }
+
   WidgetButton {
     id: button
     anchors.fill: parent
@@ -253,9 +268,28 @@ BarWidget {
     active: root.barAlert !== ""
     activeColor: root.barColors ? (root.barAlert === "warning" ? root.barColors.warning : root.barColors.urgent)
       : (root.bar ? root.bar.urgent : root.themeStatus.urgent)
-    text: Model.barText(root.surface, root.summary, root.shieldIcon, Commons.I18n.formatNumber)
+    text: root.barParts.lead + root.barParts.glyph + root.barParts.tail
+    labelVisible: !root.splitLabel
     tooltipText: Model.surfaceTooltip(root.surface, root.summary, strings.t)
     onPressed: function(mouseButton) { root.popupOpen = !root.popupOpen }
+
+    // The kit's label, drawn in parts, centered on the figures as it centers them.
+    Row {
+      id: splitRow
+      visible: root.splitLabel
+      anchors.centerIn: parent
+      anchors.verticalCenterOffset: (barMetrics.descent - barMetrics.ascent + barMetrics.tightBoundingRect("0").height) / 2
+      scale: button.pressScale
+      BarPart { text: root.barParts.lead }
+      BarPart { text: root.barParts.glyph; color: button.activeColor }
+      BarPart { text: root.barParts.tail }
+    }
+
+    FontMetrics {
+      id: barMetrics
+      font.family: button.fontFamily
+      font.pixelSize: button.fontSize
+    }
   }
 
   // ---- Card

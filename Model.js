@@ -1672,14 +1672,20 @@ function borderStyle(strong, palette) {
 // in more than color, and a clean scan shows a check mark. format writes the
 // number.
 function barText(surface, summary, icon, format) {
+  var parts = barTextParts(surface, summary, icon, format)
+  return parts.lead + parts.glyph + parts.tail
+}
+
+// The bar label in three parts: the shield, the state's shape, and the
+// count. The bar can color the shape alone, and keep the count in its own
+// text color, which is what clears 4.5:1 on the bar.
+function barTextParts(surface, summary, icon, format) {
   var fmt = typeof format === "function" ? format : String
   if (surface === "alert" && summary) {
-    return icon + " " + statusGlyph(summary.urgent > 0 ? "urgent" : "warning") + " " + fmt(summary.urgent + summary.warning)
+    return { lead: icon + " ", glyph: statusGlyph(summary.urgent > 0 ? "urgent" : "warning"), tail: " " + fmt(summary.urgent + summary.warning) }
   }
-  if (surface === "scanning") return icon + " " + statusGlyph("scanning")
-  if (surfaceMarked(surface)) return icon + " " + statusGlyph("unknown")
-  if (surface === "clear") return icon + " " + statusGlyph("ok")
-  return icon
+  var state = surface === "scanning" ? "scanning" : surfaceMarked(surface) ? "unknown" : surface === "clear" ? "ok" : ""
+  return state !== "" ? { lead: icon + " ", glyph: statusGlyph(state), tail: "" } : { lead: icon, glyph: "", tail: "" }
 }
 
 // Which level colors the bar label: urgent, as always, and in an accessible
