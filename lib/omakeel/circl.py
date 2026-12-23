@@ -8,7 +8,6 @@ any other field, so it never wakes a snooze.
 
 from __future__ import annotations
 
-import json
 import re
 
 from . import parse, state, web
@@ -102,7 +101,7 @@ def parse_cve(text):
     """{'cvss', 'summary', 'published'} from a CIRCL CVE record. Raises ParseError on a bad shape."""
     if not isinstance(text, str) or len(text) > MAX_RESPONSE:
         raise parse.ParseError("CIRCL response is larger than expected")
-    data = json.loads(text)
+    data = parse.load_json(text)
     if not isinstance(data, dict):
         raise parse.ParseError("CIRCL record is not an object")
     return {"cvss": _cvss(data), "summary": _summary(data), "published": _published(data)}

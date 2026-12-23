@@ -234,3 +234,27 @@ class ListenerLineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NestedJsonTests(unittest.TestCase):
+    """Outside JSON nested too deeply for Python's reader is a bad shape, never an uncaught RecursionError."""
+
+    DEEP = "[" * 300_000 + "]" * 300_000
+
+    def test_every_json_reader_refuses_it_as_unreadable(self):
+        from omakeel import circl, firmware, osv
+        readers = {
+            "arch-audit": parse.parse_arch_audit, "kev": parse.parse_kev, "osv batch": lambda t: osv.parse_batch(t, 1),
+            "osv advisory": osv.parse_vuln, "circl": circl.parse_cve, "fwupd": firmware.parse_updates,
+        }
+        for name, read in readers.items():
+            with self.subTest(name), self.assertRaises(parse.ParseError):
+                read(self.DEEP)
+
+    def test_a_nested_kev_feed_counts_as_unavailable(self):
+        import os
+        import tempfile
+        from omakeel import kev
+        with tempfile.TemporaryDirectory() as folder:
+            feed = kev.load(os.path.join(folder, "kev.json"), 1_800_000_000, lambda url: self.DEEP)
+        self.assertEqual(feed.status, "unavailable")

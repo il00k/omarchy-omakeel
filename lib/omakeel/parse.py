@@ -267,7 +267,7 @@ def parse_arch_audit(text):
     issues}. It already drops advisories that do not touch this system. Entries
     with no usable package names are skipped. A missing type is 'unknown'.
     """
-    data = json.loads(_text(text))
+    data = load_json(_text(text))
     if not isinstance(data, list):
         raise ParseError("expected a JSON list")
     advisories = []
@@ -433,7 +433,7 @@ def vercmp(left, right):
 
 def parse_kev(text):
     """The CVE IDs in CISA's Known Exploited Vulnerabilities feed, as a frozenset."""
-    data = json.loads(_text(text))
+    data = load_json(_text(text))
     if not isinstance(data, dict) or not isinstance(data.get("vulnerabilities"), list):
         raise ParseError("not a KEV catalog")
     cves = set()

@@ -32,7 +32,7 @@ Layered so that the logic is testable without touching the real system.
 
 | Module | Role | Side effects |
 | --- | --- | --- |
-| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, the Docker container and image listings, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests) | None |
+| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, the Docker container and image listings, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests). Every JSON answer from outside (KEV, arch-audit, OSV, CIRCL, fwupd, Docker and Docker Hub) is read with `load_json`, so JSON nested too deeply to read counts as unreadable and never stops the scan | None |
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
 | `snooze.py` | Snooze and dismissal records, expiry, auto-wake rules, and `dismiss_refusal`, the one rule for what may be dismissed | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
