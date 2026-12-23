@@ -150,7 +150,7 @@ Each kernel finding says, in words and with a shape, whether this computer is ex
 - A flaw on CISA's exploited list is **Urgent** unless its fix is already installed.
 - Only Critical and High flaws are findings. A flaw OSV lists without a range OmaKeel can read (only git commits, for example) is "could not tell", and never a finding.
 - The module table is small on purpose: a few known CVE ids, and the subsystems their summaries start with (`net/tls:`, `netfilter: nf_tables:`, `ksmbd:`, `bluetooth:` and a few more). Everything else is **Exposure unknown**.
-- OSV can take half a minute or more to answer for a kernel version, so OmaKeel reads its answer page by page (at most 4 pages, 50 seconds each) and checks the 25 most relevant flaws a scan: those in the module table first, then those on CISA's exploited list, then the newest. The answer is saved for 24 hours, so only the first scan of a day waits for it.
+- OSV can take up to about a minute to answer for a kernel version, so OmaKeel reads its answer page by page (at most 4 pages, 50 seconds each) and checks the 25 most relevant flaws a scan: those in the module table first, then those on CISA's exploited list, then the newest. The answer is saved for 24 hours, so only the first scan of a day waits for it.
 - A flaw the Arch check already lists is left to it.
 - Whether a module is loaded is not in the fingerprint, so loading or unloading it does not wake a snooze. A dismissal still ends when the flaw becomes urgent, for example when its module loads.
 
