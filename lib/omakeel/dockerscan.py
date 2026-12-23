@@ -52,8 +52,10 @@ KEPT_FAILURES = ("error", "space", "unreadable", "too-much-output", "timed-out")
 MAX_TRIVY_OUTPUT = 16 * 1024 * 1024
 MAX_IMAGES = 40
 MAX_VULNS = 150
-# Every CVE id of an image is kept, past MAX_VULNS, so a known-exploited one is never missed.
-MAX_CVE_IDS = 1000
+# Every CVE id of an image is kept for the KEV match, past MAX_VULNS. This is more than a 16 MiB Trivy report
+# can hold, so in practice none is ever dropped. A card lists at most MAX_SHOWN_CVES, KEV ones first.
+MAX_CVE_IDS = 20000
+MAX_SHOWN_CVES = 300
 MAX_SECRETS = 30
 MAX_MISCONFIGS = 30
 MAX_MOUNTS = 200
@@ -73,6 +75,7 @@ DB_ID = "tool:trivy-db"
 SCAN_FAILED_PREFIX = "tool:docker-scan:"
 PENDING_ID = "tool:docker-scan-pending"
 HOST_FAILED_ID = "tool:docker-host"
+HOST_PARTIAL_ID = "tool:docker-host-partial"
 
 # Trivy's id for "the image runs as root". Its other build checks share one card.
 ROOT_CHECKS = ("DS-0002", "DS002", "AVD-DS-0002")
@@ -648,8 +651,8 @@ def _vuln_findings(image, kev_set, folders):
     vulns = report["vulns"]
     if not vulns:
         return []
-    cves = report["cves"]
-    kev_hits = [cve for cve in cves if cve in kev_set]
+    kev_hits = [cve for cve in report["cves"] if cve in kev_set]
+    cves = kev_hits + [cve for cve in report["cves"] if cve not in kev_set][:max(0, MAX_SHOWN_CVES - len(kev_hits))]
     critical = sum(v["severity"] == "Critical" for v in vulns)
     fixable = sum(bool(v["fixed"]) for v in vulns)
     details, listed = [], set()
@@ -746,6 +749,10 @@ def findings(facts, posture):
     if host["state"] == "failed":
         out.append(_spec(HOST_FAILED_ID, "tool-docker-host-failed", {"reason": host.get("reason", "")},
                          proof=[f"docker container inspect: {host.get('reason') or 'error'}"]))
+    elif not host["complete"]:
+        # Fails closed: a running container whose settings were not read is never an all clear.
+        out.append(_spec(HOST_PARTIAL_ID, "tool-docker-host-partial", {"count": host.get("unchecked", 0)},
+                         proof=[f"{host.get('unchecked', 0)} running containers listed by Docker were not read."]))
     trivy = facts["trivy"]
     if trivy["state"] == "missing":
         out.append(_spec(TRIVY_ID, "tool-trivy-missing", fix=INSTALL_COMMAND,
@@ -772,6 +779,11 @@ def findings(facts, posture):
         out += _secret_findings(image, image_folders)
         out += _misconfig_findings(image, image_folders)
     return out
+
+
+def unproven(finding_id, settled):
+    """True for a deep scan card whose absence this scan did not prove, so drift must not call it resolved."""
+    return finding_id.startswith(IMAGE_PREFIXES + HOST_PREFIXES) and not finding_id.startswith(tuple(settled))
 
 
 def settled_prefixes(facts):

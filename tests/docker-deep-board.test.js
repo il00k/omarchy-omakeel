@@ -254,6 +254,23 @@ test("a known-exploited hole in an image no container runs says Warning, never m
   assert.match(M.describe(byId("docker:vuln:api200000000"), t).why, /most urgent kind/)
 })
 
+test("a deep scan gap is never all clear on the bar: it shows ? and names what was not checked", () => {
+  const summary = { urgent: 0, warning: 0, quiet: 1, barVisible: false }
+  const gaps = ["tool-trivy-missing", "tool-trivy-db-failed", "tool-docker-scan-failed", "tool-docker-scan-pending",
+    "tool-docker-host-failed", "tool-docker-host-partial"]
+  for (const kind of gaps) {
+    const f = sample(kind)
+    assert.equal(M.barState(summary, [f]), "unknown", kind)
+    const line = M.barHeadline(summary, [f], t)
+    assert.match(line, /^Not checked: .+\. This is not an all-clear\.$/, kind)
+    assert.doesNotMatch(line, /deep\.coverage/, kind + " has its words")
+  }
+  assert.match(M.barHeadline(summary, [sample("tool-docker-host-partial")], t), /some running containers' settings \(could not be read\)/)
+  // Older vulnerability data still covers the check, like a stale KEV copy.
+  assert.equal(M.barState(summary, [sample("tool-trivy-db-stale")]), "clear")
+  assert.equal(M.describe(sample("tool-docker-host-partial"), t).title, "Some running containers' settings were not checked: 2")
+})
+
 test("an image's CVE rows never use Arch's wording", () => {
   for (const link of M.cveLinks(sample("docker-image-vulns"), t)) {
     assert.doesNotMatch(link.description, /Arch/)

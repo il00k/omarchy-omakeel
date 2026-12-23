@@ -814,8 +814,8 @@ def level_of(finding):
         return WARNING if finding["params"].get("age") == "very-old" else QUIET
     # ---- the opt-in deep Docker scan (dockerscan.py)
     if kind == "docker-image-vulns":
-        # Like a package: known to be exploited and running is urgent. A fix waiting in a running container is a
-        # warning. Everything else, an image no container runs included, is for your awareness.
+        # Like a package: known to be exploited and running is urgent; known to be exploited in an image no
+        # container runs, or a fix waiting in a running container, is a warning. The rest is for your awareness.
         if finding["kev"]:
             return URGENT if finding["loaded"] else WARNING
         return WARNING if finding["fixable"] and finding["loaded"] else QUIET
@@ -910,9 +910,13 @@ def evaluate(facts, previous, snoozes, now):
         previous_ids = {f["id"] for f in previous["findings"]}
         previous_at = previous["scannedAt"]
     findings = build_findings(facts)
+    proven = settled(facts)
     findings, drift = mark_drift(findings, previous_ids, previous_at)
+    if drift is not None:
+        # A deep Docker card gone because its container or image was not read this scan is not resolved.
+        drift = dict(drift, resolvedIds=[i for i in drift["resolvedIds"] if not dockerscan.unproven(i, proven)])
     findings = mark_actions(score(findings))
-    findings, kept, woke = snooze.apply(findings, snoozes, now, settled(facts))
+    findings, kept, woke = snooze.apply(findings, snoozes, now, proven)
     return _document(facts, findings, drift, woke, now), kept
 
 

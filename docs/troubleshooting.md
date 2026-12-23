@@ -101,7 +101,7 @@ None of these notices lights the bar.
 
 ## The deep Docker scan did not check every image
 
-Only with **Deep Docker security scan** on (in review, coming in v1.5.0). None of these notices lights the bar, and none is ever an all clear.
+Only with **Deep Docker security scan** on (in review, coming in v1.5.0). None of these notices turns the bar red or amber, and none is ever an all clear: while one shows (other than "Using older vulnerability data") and nothing else needs attention, the bar shows **?** and names what was not checked.
 
 - **"Trivy is not installed, so images were not checked"**. Install it with `sudo pacman -Syu --needed trivy`, then rescan. OmaKeel never runs `sudo`. The check of running containers' settings still runs without Trivy.
 - **"The list of known security holes could not be downloaded"**. Trivy has no list yet and could not download one (about 50 to 80 MB). Check that you are online and rescan. To see Trivy's own error, run `trivy image --download-db-only` in a terminal.
@@ -114,6 +114,7 @@ Only with **Deep Docker security scan** on (in review, coming in v1.5.0). None o
 - **Java programs inside images were skipped**. Trivy needs its separate Java data to read `.jar` files, and without it the whole image would fail, so OmaKeel skips those files. Run `trivy image --download-java-db-only` once yourself to add it; it is much larger than the main list.
 - **The scan takes a long time, or the disk is busy**. That is Trivy reading image layers, at most once a day per image. Switch **Deep Docker security scan** off on the **Checks** tab to stop it; nothing deeper than the normal Docker check runs then.
 - **"Your running containers' settings could not be checked"**. Docker did not answer in time. Run `docker ps` to see whether it works, then rescan.
+- **"Some running containers' settings were not checked"**. Docker listed a running container OmaKeel could not read: a name longer than 128 characters, more than 200 mounts, or more than 200 running containers. Stop the ones you do not need, or give a long-named one a shorter name with `docker rename`, then rescan.
 
 ## A snooze did not hold
 

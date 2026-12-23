@@ -271,6 +271,7 @@ Each kind's `.fix` key is the Recommended fix card's guidance, filled from the s
 | `tool-docker-scan-failed` | quiet | `image`, `reason` | `deep.tool.scan-failed.*` |
 | `tool-docker-scan-pending` | quiet | `count` | `deep.tool.scan-pending.*` |
 | `tool-docker-host-failed` | quiet | `reason` | `deep.tool.host-failed.*` |
+| `tool-docker-host-partial` | quiet | `count` | `deep.tool.host-partial.*` |
 
 Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
 `intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
@@ -282,7 +283,7 @@ an id: `docker:vuln:<image id>`, `docker:secret:<image id>`,
 `tool:docker-scan:<image id>`. Its container ids name the container:
 `docker:privileged:<name>`, `docker:socket:<name>`, `docker:hostnet:<name>`.
 Its notices are `tool:trivy`, `tool:trivy-db`, `tool:docker-scan-pending` and
-`tool:docker-host`. Whether a container runs the image is kept outside
+`tool:docker-host` and `tool:docker-host-partial`. Whether a container runs the image is kept outside
 `params`, so a container stopping never wakes a snooze on its image.
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.

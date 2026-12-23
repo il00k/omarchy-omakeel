@@ -946,6 +946,53 @@ class ReviewTests(DeepCase):
         view = self.scan()["dockerDeep"]
         self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (True, 0, 2))
 
+    def test_an_incomplete_check_is_a_quiet_notice_and_never_resolves_the_cards_it_could_not_see(self):
+        # First scan: the privileged container with docker.sock is read, and its cards show.
+        self.shop(1)
+        self.shop(2, privileged=True, mounts=[("/var/run/docker.sock", "/var/run/docker.sock")])
+        self.turn_on()
+        first = self.deep(self.scan())
+        self.assertIn("docker:privileged:web2", first)
+        # Next scan it has too many mounts to read: no all clear, and nothing is called resolved.
+        self.docker.containers[-1]["mounts"] = [(f"/srv/{n}", f"/m/{n}") for n in range(dockerscan.MAX_MOUNTS + 1)]
+        doc = self.scan(now=NOW + 60)
+        notice = self.deep(doc)[dockerscan.HOST_PARTIAL_ID]
+        self.assertEqual((notice["kind"], notice["level"], notice["params"]), ("tool-docker-host-partial", "quiet", {"count": 1}))
+        self.assertEqual((notice["canDismiss"], notice["dismissBlock"]), (False, "coverage"))
+        for gone in ("docker:privileged:web2", "docker:socket:web2"):
+            self.assertNotIn(gone, self.deep(doc))
+            self.assertNotIn(gone, doc["drift"]["resolvedIds"])
+        # Read again with the socket really gone: the notice goes and the privileged card is back.
+        self.docker.containers[-1]["mounts"] = []
+        found = self.deep(self.scan(now=NOW + 120))
+        self.assertNotIn(dockerscan.HOST_PARTIAL_ID, found)
+        self.assertIn("docker:privileged:web2", found)
+        self.assertNotIn("docker:socket:web2", found)
+
+    def test_an_image_not_read_this_scan_never_resolves_its_cards(self):
+        image = self.shop()
+        self.turn_on()
+        self.assertIn(f"docker:vuln:{short(image)}", self.deep(self.scan()))
+        os.unlink(self.cache_path())
+        self.trivy.reports[image] = (1, "", "FATAL broken")
+        doc = self.scan(now=NOW + 60)
+        self.assertNotIn(f"docker:vuln:{short(image)}", doc["drift"]["resolvedIds"])
+        self.assertIn(f"tool:docker-scan:{short(image)}", self.deep(doc))
+
+    def test_a_kev_cve_is_matched_even_after_thousands_of_other_ids(self):
+        self.write_kev("CVE-2099-99999")
+        image = self.shop()
+        vulns = [{"VulnerabilityID": f"CVE-2026-{n:05d}", "PkgName": "libx", "InstalledVersion": "1", "Severity": "HIGH"}
+                 for n in range(1500)]
+        vulns.append({"VulnerabilityID": "CVE-2099-99999", "PkgName": "liby", "InstalledVersion": "1", "Severity": "HIGH"})
+        self.trivy.reports[image] = json.dumps({"Results": [{"Target": image, "Vulnerabilities": vulns}]})
+        self.turn_on()
+        card = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
+        self.assertEqual((card["level"], card["kev"]), ("urgent", ["CVE-2099-99999"]))
+        self.assertEqual(card["cves"][0], "CVE-2099-99999")
+        self.assertEqual(len(card["cves"]), dockerscan.MAX_SHOWN_CVES)
+        self.assertEqual(card["params"]["total"], 1501)
+
     def facts_now(self):
         return collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW,
                                      collect.state.Paths(self.machine.env), self.machine.deps())

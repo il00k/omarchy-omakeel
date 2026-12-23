@@ -53,7 +53,8 @@ var DEEP_KEYS = {
   "tool-trivy-db-failed": "deep.tool.db-failed",
   "tool-docker-scan-failed": "deep.tool.scan-failed",
   "tool-docker-scan-pending": "deep.tool.scan-pending",
-  "tool-docker-host-failed": "deep.tool.host-failed"
+  "tool-docker-host-failed": "deep.tool.host-failed",
+  "tool-docker-host-partial": "deep.tool.host-partial"
 }
 var DEEP_KINDS = Object.keys(DEEP_KEYS)
 // The deep kinds about one image, and about one running container's settings.
@@ -290,7 +291,7 @@ function i18nArgs(f) {
   if (kind === "docker-image-vulns") return [p.image || "", countOf(p.critical), countOf(p.high), countOf(p.fixable), countOf(p.total)]
   if (DEEP_IMAGE_KINDS.indexOf(kind) >= 0) return [p.image || "", countOf(p.count)]
   if (DEEP_CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || ""]
-  if (kind === "tool-docker-scan-pending") return [countOf(p.count)]
+  if (kind === "tool-docker-scan-pending" || kind === "tool-docker-host-partial") return [countOf(p.count)]
   return []
 }
 
@@ -375,7 +376,14 @@ function barShown(hasAlert, popupOpen, alwaysShow) {
 var COVERAGE_GAPS = {
   "tool-arch-audit-missing": "coverage.arch-audit-missing",
   "tool-arch-audit-failed": "coverage.arch-audit-failed",
-  "tool-kev-unavailable": "coverage.kev-unavailable"
+  "tool-kev-unavailable": "coverage.kev-unavailable",
+  // ---- the opt-in deep Docker scan: images or running containers it could not read
+  "tool-trivy-missing": "deep.coverage.trivy-missing",
+  "tool-trivy-db-failed": "deep.coverage.db-failed",
+  "tool-docker-scan-failed": "deep.coverage.scan-failed",
+  "tool-docker-scan-pending": "deep.coverage.scan-pending",
+  "tool-docker-host-failed": "deep.coverage.host-failed",
+  "tool-docker-host-partial": "deep.coverage.host-partial"
 }
 
 function coverageGaps(findings) {

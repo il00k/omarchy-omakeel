@@ -118,14 +118,14 @@ From the opt-in `docker_deep` switch, off by default, which needs the `docker` c
 | --- | --- | --- |
 | `docker-image-vulns` | A High or Critical CVE on CISA's exploited list (KEV), in an image a running container uses | **Urgent** |
 | `docker-image-vulns` | A KEV CVE in an image no container runs, or a High or Critical CVE with a fixed version in a running container's image | **Warning** |
-| `docker-image-vulns` | Any other High or Critical CVE (no fix yet, or an image no container runs) | **Quiet** |
+| `docker-image-vulns` | Any other High or Critical CVE: no fix yet, or an image no container runs, and none of its CVEs on the KEV list | **Quiet** |
 | `docker-image-secret` | A file in the image looks like it holds a password, token or private key (Trivy, High or Critical) | **Warning** |
 | `docker-image-root` | The image names no normal user, so it runs as root (Trivy's `DS-0002`) | **Quiet** |
 | `docker-image-misconfig` | Other High or Critical build settings in the image's own configuration | **Quiet** |
 | `docker-privileged` | A running container is privileged | **Warning** |
 | `docker-socket` | A running container has Docker's control socket (`docker.sock`), or a folder that holds it (`/`, `/run`, `/var/run`), from this computer | **Warning** |
 | `docker-host-network` | A running container uses host networking | **Quiet** |
-| `tool-trivy-missing`, `tool-trivy-db-stale`, `tool-trivy-db-failed`, `tool-docker-scan-failed`, `tool-docker-scan-pending`, `tool-docker-host-failed` | Trivy is not installed, its list is old or missing, one image could not be read, some images wait for the next scan, or the containers' settings could not be read | **Quiet** |
+| `tool-trivy-missing`, `tool-trivy-db-stale`, `tool-trivy-db-failed`, `tool-docker-scan-failed`, `tool-docker-scan-pending`, `tool-docker-host-failed`, `tool-docker-host-partial` | Trivy is not installed, its list is old or missing, one image could not be read, some images wait for the next scan, or the settings of all or some running containers could not be read | **Quiet**. Every one but the older list is a gap in what was checked, so while one shows and nothing is urgent or a warning, the bar shows **?** instead of all clear, like arch-audit missing |
 
 - It mirrors the package rules above: being exploited now (KEV) and in use (a running container, like a loaded package) is what makes a hole urgent. Most images carry many unfixed base-system holes, so those stay **Quiet** and off the bar.
 - The fix downloads the tag the running container started from. A container pinned to one exact copy (`@sha256:`) gets no download command, because downloading again gives the same copy; the card says to change the pin. An image built on this computer says to build it again.
@@ -178,4 +178,4 @@ Kernel, firewall, listening-port, and Docker findings each have a plain descript
 - Wildcard listeners behind a DROP firewall are quiet once known, and warnings while new.
 - Docker wildcard ports are always urgent.
 - A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker posture finding is urgent.
-- With the opt-in deep scan, a KEV CVE in a running container's image is urgent, a fixable High or Critical one there is a warning, and the rest are quiet. A privileged container, a shared `docker.sock` and a file that looks like a key are warnings.
+- With the opt-in deep scan, a KEV CVE in a running container's image is urgent. A KEV CVE in an image no container runs, or a fixable High or Critical one in a running container's image, is a warning, and the rest are quiet. A card the scan could not check again (an image not read, or a running container whose settings were not read) is never counted as resolved, and the bar shows **?** for it. A privileged container, a shared `docker.sock` and a file that looks like a key are warnings.
