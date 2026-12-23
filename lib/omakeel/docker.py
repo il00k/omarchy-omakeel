@@ -353,7 +353,8 @@ def _container_findings(container, hub):
     age = _age_bucket(container["ageDays"])
     latest = hub.get(container["hubKey"]) if container["hubKey"] else None
     hub_newer = bool(latest) and latest not in container["digests"] and not container["newerLocal"]
-    proof = [f"docker container inspect: {name} runs {image} (image {_short(container['imageId'])})"]
+    # The image id comes first: proof lines are cut at 240 characters, and the moved-image fix points at this id.
+    proof = [f"docker container inspect: image {_short(container['imageId'])} runs in {name} as {image}"]
     if container["built"]:
         proof.append(f"docker image inspect: built {container['built']}, {container['ageDays']} days ago")
     if container["pinned"]:

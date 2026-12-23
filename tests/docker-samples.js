@@ -9,7 +9,7 @@ function dockerFinding(kind, params, overrides) {
     blocked: false, new: false, snoozed: false, snoozeUntil: null, dismissed: false, dismissedAt: null,
     fingerprint: "fp-" + kind + "-" + (params.container || ""), canDismiss: true, dismissBlock: null, canPin: false,
     cveDetails: [], fixCheck: null,
-    evidence: { paths: [], openPath: null, openKind: null, proof: "docker container inspect: " + (params.container || "") + " runs " + (params.image || "") },
+    evidence: { paths: [], openPath: null, openKind: null, proof: "docker container inspect: image " + (params.imageId || "0123456789ab") + " runs in " + (params.container || "") + " as " + (params.image || "") },
   }, overrides || {})
 }
 
@@ -20,7 +20,7 @@ function container(name, extra) {
   }, extra || {})
 }
 
-const folder = (name) => ({ paths: ["/home/alice/site"], openPath: "/home/alice/site", openKind: "folder", proof: "docker container inspect: " + name + " runs nginx:latest" })
+const folder = (name) => ({ paths: ["/home/alice/site"], openPath: "/home/alice/site", openKind: "folder", proof: "docker container inspect: image 0123456789ab runs in " + name + " as nginx:latest" })
 
 const DOCKER_SAMPLES = [
   dockerFinding("docker-image-replaced", container("web-folder", { newer: "fedcba987654", compose: true }), { fix: "docker compose -p site up -d", evidence: folder("web-folder") }),

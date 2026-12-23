@@ -514,6 +514,19 @@ class FindingTests(DockerCase):
         self.web_container(age_days=400)
         self.assertIs(self.docker_findings(self.scan())["docker:image:web"]["params"]["moved"], False)
 
+    def test_the_image_id_survives_a_long_container_name_and_image_name(self):
+        # The moved-image fix points at this id under Proof & location, and proof lines are cut at 240 characters.
+        name = "c" * 128
+        reference = "registry.example.com/" + "/".join(["team" + "x" * 40] * 4) + ":" + "t" * 40
+        running = self.docker.image(1, [], age_days=400)
+        self.docker.image(2, [reference], age_days=800)
+        self.docker.container(1, name, running, reference)
+        finding = self.docker_findings(self.scan())["docker:image:" + name]
+        self.assertTrue(finding["params"]["moved"])
+        first = finding["evidence"]["proof"].split("\n")[0]
+        self.assertGreater(len(f"{name} {reference}"), model.MAX_PROOF_LINE_CHARS)
+        self.assertIn(image_id(1)[7:19], first)
+
     def test_a_tag_moved_to_an_image_with_no_usable_date_is_not_called_newer(self):
         running = self.docker.image(1, [], age_days=20)
         self.docker.image(2, ["nginx:latest"], created="1970-01-01T00:00:00Z")
