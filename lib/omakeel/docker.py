@@ -317,7 +317,10 @@ def _spec(finding_id, kind, params=None, fix=None, reach="none", candidates=(), 
     return {
         "id": _safe(finding_id), "category": "docker", "kind": kind,
         "params": {key: _safe(value) for key, value in (params or {}).items()},
-        "fix": _safe(fix), "reach": reach, "installed": None, "fixed": None,
+        # A command is offered whole or not at all: "[redacted]" in a shell is a
+        # pattern that can match a file name, so a half-hidden command could act
+        # on the wrong project or image.
+        "fix": fix if fix == _safe(fix) else None, "reach": reach, "installed": None, "fixed": None,
         "candidates": list(candidates), "proof": [_safe(line) for line in proof],
     }
 

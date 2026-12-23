@@ -624,6 +624,19 @@ class RedactionTests(DockerCase):
         self.assertNotIn(SECRET.lower(), text)
         self.assertIn("[redacted]", text)
 
+    def test_a_command_that_would_need_redacting_is_not_offered_at_all(self):
+        # "[redacted]" pasted into a shell is a pattern that can match a one-letter file name,
+        # so a command with a key-shaped name in it is dropped, never offered half-hidden.
+        folder = os.path.join(self.machine.home, "site")
+        os.makedirs(folder)
+        project = SECRET.lower().replace(".", "")
+        key_image = self.docker.image(1, [f"{SECRET.lower()}:latest"], age_days=400)
+        self.docker.container(1, "web", key_image, f"{SECRET.lower()}:latest")
+        self.docker.container(2, "app", key_image, "nginx", project=project, folder=folder)
+        found = self.docker_findings(self.scan())
+        self.assertEqual((found["docker:image:web"]["fix"], found["docker:image:app"]["fix"]), (None, None))
+        self.assertNotIn(SECRET.lower(), json.dumps(found))
+
 
 # ---- the opt-in Docker Hub check
 
