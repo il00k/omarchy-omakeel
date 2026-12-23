@@ -389,7 +389,7 @@ python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  #
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded
 python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers, skills and risky settings
-python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan (not if refused: exit 2 or 4)
+python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan (not if refused: exit 2, 3 or 4)
 python3 bin/omakeel-scan read-latest                       # print latest.json, for the bar and the board
 python3 bin/omakeel-scan open-check -- /etc/pacman.conf    # print the folder or text file that is safe to open
 python3 bin/omakeel-scan --help                            # list the commands
@@ -398,7 +398,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 - `exposure:tcp:9000` is an example. Take a real finding id from `status`.
 - `--days` accepts only `7` or `30`.
 - `unsnooze` does not check that the finding id exists. An unknown id also exits with `0`.
-- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself after it pins (exit `0`) or finds the drift changed (exit `5`), but not when it refuses with exit `2` (not a drift) or `4` (a server set up more than once). `dismiss` rescans by itself whenever it gets past its first checks.
+- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself after it pins (exit `0`) or finds the drift changed (exit `5`), but not when it refuses with exit `2` (not a drift), `3` (no scan yet) or `4` (a server set up more than once). That rescan is a full scan: it can also rewrite `agents-baseline.json` for a server or skill the baseline does not know yet, or the settings of a pending config, also after exit `5`, and refresh the KEV and opt-in caches. See [AI agent and MCP audit](agent-audit.md#drift-and-the-pin-workflow). `dismiss` rescans by itself whenever it gets past its first checks.
 - `open-check` only prints the answer. It opens nothing.
 - Add `--help` after a command to see its options, for example `python3 bin/omakeel-scan snooze --help`.
 
