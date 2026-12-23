@@ -101,7 +101,7 @@ None of these notices lights the bar.
 
 ## The deep Docker scan did not check every image
 
-Only with **Deep Docker security scan** on (in review for a later release, not released yet). None of these notices lights the bar, and none is ever an all clear.
+Only with **Deep Docker security scan** on (in review, coming in v1.5.0). None of these notices lights the bar, and none is ever an all clear.
 
 - **"Trivy is not installed, so images were not checked"**. Install it with `sudo pacman -Syu --needed trivy`, then rescan. OmaKeel never runs `sudo`. The check of running containers' settings still runs without Trivy.
 - **"The list of known security holes could not be downloaded"**. Trivy has no list yet and could not download one (about 50 to 80 MB). Check that you are online and rescan. To see Trivy's own error, run `trivy image --download-db-only` in a terminal.

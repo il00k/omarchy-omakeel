@@ -99,7 +99,7 @@ Removing a container keeps your images, and keeps any data you stored in a Docke
 
 ### Deep Docker security scan
 
-> In review for a later release (issue #38), not part of a released version yet.
+> In review, coming in v1.5.0 (issue #38). Not released yet.
 
 These cards appear only after you turn on **Deep Docker security scan** on the **Checks** tab. It is off by default because it costs something: Trivy, a free scanner, downloads a list of known security holes (about 50 to 80 MB, at most once a day), and reading each image keeps your disk busy for a while. On a spinning hard drive you may hear it. OmaKeel reads each image at most once a day, one at a time, and for at most a few minutes per scan; the rest wait for the next scan. It never downloads an image and never starts, stops or changes a container.
 

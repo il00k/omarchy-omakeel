@@ -127,7 +127,7 @@ proof.
 
 ### `docker_deep`: deep Docker security scan
 
-> In review for a later release (issue #38), not part of a released version yet.
+> In review, coming in v1.5.0 (issue #38). Not released yet.
 
 One switch, off by default, for two closer looks at Docker. Both only read,
 and neither uses `sudo`.

@@ -110,7 +110,7 @@ Every Docker image finding, the year-old **Warning** included, can be dismissed 
 
 ## Deep Docker security scan (`docker_deep`)
 
-> In review for a later release (issue #38), not part of a released version yet.
+> In review, coming in v1.5.0 (issue #38). Not released yet.
 
 From the opt-in `docker_deep` switch, off by default, which needs the `docker` check on. It reads images with Trivy and running containers' settings with one narrow `docker container inspect`, never with `sudo`, and changes nothing. What it sends, caches and runs is in [intel.md](intel.md#docker_deep-deep-docker-security-scan).
 
