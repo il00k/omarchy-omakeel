@@ -28,6 +28,7 @@ const DOCKER_SAMPLES = [
   dockerFinding("docker-image-old", container("db-ancient", { image: "postgres:9", built: "2019-05-06", age: "very-old" }), { level: "warning", fix: "docker pull postgres:9" }),
   dockerFinding("docker-image-old", container("db-compose", { compose: true }), { fix: "docker compose -p site pull && docker compose -p site up -d" }),
   dockerFinding("docker-image-old", container("pinned", { image: "redis@sha256:" + "a".repeat(64), pinned: true })),
+  dockerFinding("docker-image-old", container("pinned-compose", { image: "redis@sha256:" + "b".repeat(64), pinned: true, compose: true }), { fix: null }),
   dockerFinding("docker-image-update", container("cache", { image: "redis:7", age: "" }), { id: "docker:update:cache", fix: "docker pull redis:7" }),
   dockerFinding("docker-image-update", container("cache-compose", { image: "redis:7", age: "", compose: true }), { id: "docker:update:cache-compose", fix: "docker compose -p site pull && docker compose -p site up -d" }),
   // No command to copy: started from an image id, or a name shaped like a key that OmaKeel will not copy.

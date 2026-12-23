@@ -477,6 +477,15 @@ class FindingTests(DockerCase):
         self.assertTrue(finding["params"]["pinned"])
         self.assertIsNone(finding["fix"])
 
+    def test_a_pinned_compose_container_offers_no_pull_that_would_fetch_the_same_copy(self):
+        folder = os.path.join(self.machine.home, "site")
+        os.makedirs(folder)
+        old = self.docker.image(1, [], age_days=400, digests=["redis@" + image_id(1)])
+        self.docker.container(1, "cache", old, "redis@" + image_id(1), project="site", folder=folder)
+        finding = self.docker_findings(self.scan())["docker:image:cache"]
+        self.assertTrue(finding["params"]["pinned"] and finding["params"]["compose"])
+        self.assertIsNone(finding["fix"])
+
     def test_a_container_started_from_an_image_id_offers_no_pull_of_that_id(self):
         for reference in ("0123456789ab", image_id(1)):
             with self.subTest(reference):

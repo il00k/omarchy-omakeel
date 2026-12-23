@@ -326,11 +326,14 @@ def _spec(finding_id, kind, params=None, fix=None, reach="none", candidates=(), 
 
 
 def _fix(container, kind):
+    # A pinned image downloads the same old copy again, with or without Compose: the fix is to change the pin.
+    if container["pinned"]:
+        return None
     if container["compose"]:
         # The project name, so a stack started with `-p` is the one started again, not a new one named after the folder.
         project = f"docker compose -p {container['compose']}"
         return f"{project} up -d" if kind == "docker-image-replaced" else f"{project} pull && {project} up -d"
-    if kind == "docker-image-replaced" or container["pinned"] or not container["image"]:
+    if kind == "docker-image-replaced" or not container["image"]:
         return None
     return f"docker pull {container['image']}"
 

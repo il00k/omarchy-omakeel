@@ -51,6 +51,9 @@ test("the fix is a command to copy, and Compose, a pinned image and a replaced c
   const pinned = M.fixPlan(sample("docker-image-old", "pinned"), t)
   assert.equal(pinned.command, "")
   assert.match(pinned.guidance, /pinned digest/)
+  const pinnedCompose = M.fixPlan(sample("docker-image-old", "pinned-compose"), t)
+  assert.deepEqual([pinnedCompose.command, /pinned digest/.test(pinnedCompose.guidance)], ["", true],
+    "a pinned image is fixed by changing the pin, with no pull to copy, in Compose too")
   const replaced = M.fixPlan(sample("docker-image-replaced", "web"), t)
   assert.equal(replaced.command, "")
   assert.match(replaced.guidance, /create it again with the same settings/)
