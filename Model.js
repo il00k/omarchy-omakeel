@@ -200,7 +200,8 @@ function whySuffix(f) {
 
 // The fix key under a kind's prefix. A container started by Docker Compose
 // is fixed from its folder, and one pinned to an exact copy by changing the
-// pin. When the scanner offers no command where one is expected (a container
+// pin. A Compose card names "the folder shown" only when it shows one. When
+// the scanner offers no command where one is expected (a container
 // started from an image id, or a name shaped like a key that is never
 // copied), the words must not point to "the command shown".
 function fixSuffix(f) {
@@ -209,7 +210,9 @@ function fixSuffix(f) {
   if (p.pinned === true && f.kind === "docker-image-old") return "pinned.fix"
   var expected = p.compose === true || f.kind !== "docker-image-replaced"
   if (expected && copyable(f) === "") return "manual.fix"
-  return p.compose === true ? "compose.fix" : "fix"
+  if (p.compose !== true) return "fix"
+  // Point at the folder only when the card shows one.
+  return evidencePaths(f.evidence).length > 0 ? "compose.fix" : "compose.nofolder.fix"
 }
 
 // The translated text under one kind key, or "" when the catalog lacks it.

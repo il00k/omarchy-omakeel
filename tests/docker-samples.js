@@ -20,13 +20,21 @@ function container(name, extra) {
   }, extra || {})
 }
 
+const folder = (name) => ({ paths: ["/home/alice/site"], openPath: "/home/alice/site", openKind: "folder", proof: "docker container inspect: " + name + " runs nginx:latest" })
+
 const DOCKER_SAMPLES = [
+  dockerFinding("docker-image-replaced", container("web-folder", { newer: "fedcba987654", compose: true }), { fix: "docker compose -p site up -d", evidence: folder("web-folder") }),
+  dockerFinding("docker-image-update", container("cache-folder", { image: "redis:7", age: "", compose: true }), { id: "docker:update:cache-folder", fix: "docker compose -p site pull && docker compose -p site up -d", evidence: folder("cache-folder") }),
   dockerFinding("docker-image-replaced", container("web", { newer: "fedcba987654", age: "" }), { fix: null }),
   dockerFinding("docker-image-replaced", container("web-compose", { newer: "fedcba987654", compose: true }), { fix: "docker compose -p site up -d" }),
   dockerFinding("docker-image-replaced", container("web-ancient", { newer: "fedcba987654", age: "very-old" }), { level: "warning" }),
   dockerFinding("docker-image-old", container("db", { image: "postgres:16" }), { fix: "docker pull postgres:16" }),
   dockerFinding("docker-image-old", container("db-ancient", { image: "postgres:9", built: "2019-05-06", age: "very-old" }), { level: "warning", fix: "docker pull postgres:9" }),
   dockerFinding("docker-image-old", container("db-compose", { compose: true }), { fix: "docker compose -p site pull && docker compose -p site up -d" }),
+  dockerFinding("docker-image-old", container("db-folder", { compose: true }), {
+    fix: "docker compose -p site pull && docker compose -p site up -d",
+    evidence: folder("db-folder"),
+  }),
   dockerFinding("docker-image-old", container("pinned", { image: "redis@sha256:" + "a".repeat(64), pinned: true })),
   dockerFinding("docker-image-old", container("pinned-compose", { image: "redis@sha256:" + "b".repeat(64), pinned: true, compose: true }), { fix: null }),
   dockerFinding("docker-image-update", container("cache", { image: "redis:7", age: "" }), { id: "docker:update:cache", fix: "docker pull redis:7" }),

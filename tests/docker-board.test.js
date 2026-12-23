@@ -52,9 +52,16 @@ test("the fix is a command to copy, and Compose, a pinned image and a replaced c
   const plain = M.fixPlan(sample("docker-image-old", "db"), t)
   assert.equal(plain.command, "docker pull postgres:16")
   assert.match(plain.guidance, /never runs/)
-  const compose = M.fixPlan(sample("docker-image-old", "db-compose"), t)
+  const compose = M.fixPlan(sample("docker-image-old", "db-folder"), t)
   assert.equal(compose.command, "docker compose -p site pull && docker compose -p site up -d")
   assert.match(compose.guidance, /folder shown under Proof & location/)
+  // No folder shown: the words must not point at one, and must say where the command has to run.
+  for (const name of ["db-compose", "web-compose", "cache-compose"]) {
+    const plan = M.fixPlan(DOCKER_SAMPLES.find((x) => x.params.container === name), t)
+    assert.notEqual(plan.command, "", name)
+    assert.doesNotMatch(plan.guidance, /shown under Proof & location/, name)
+    assert.match(plan.guidance, /in the folder that holds this project's Docker Compose file/, name)
+  }
   const pinned = M.fixPlan(sample("docker-image-old", "pinned"), t)
   assert.equal(pinned.command, "")
   assert.match(pinned.guidance, /pinned digest/)
