@@ -143,6 +143,9 @@ def scrubbed_env(home, environ=None, private=None):
     if private:
         for name, sub in zip(MISE_PRIVATE, ("state", "cache", "tmp")):
             env[name] = os.path.join(private, sub)
+        # A mise that does not know the MISE_ names falls back to the XDG ones: they point inside too.
+        env["XDG_STATE_HOME"] = os.path.join(private, "xdg-state")
+        env["XDG_CACHE_HOME"] = os.path.join(private, "xdg-cache")
     return env
 
 

@@ -585,12 +585,27 @@ class RuntimeDiscoveryTests(BoxTestCase):
             os.environ.update(old)
         env = next(o["env"] for c, o in zip(self.box.last_run.calls, self.box.last_run.options) if c[0] == self.box.mise_path)
         cache = os.path.join(self.box.env["XDG_CACHE_HOME"], "omakeel")
-        for name in ("MISE_STATE_DIR", "MISE_CACHE_DIR", "MISE_TMP_DIR"):
+        for name in ("MISE_STATE_DIR", "MISE_CACHE_DIR", "MISE_TMP_DIR", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
             self.assertTrue(env[name].startswith(cache + os.sep), f"{name} is {env[name]}")
-        self.assertNotIn("XDG_STATE_HOME", env)
-        self.assertNotIn("XDG_CACHE_HOME", env)
         self.assertEqual((env["MISE_OFFLINE"], env["MISE_AUTO_INSTALL"], env["MISE_NOT_FOUND_AUTO_INSTALL"]), ("1", "0", "0"))
         self.assertEqual([n for n in os.listdir(cache) if n.startswith("mise-")], [], "the private folder is removed after the run")
+
+    def test_an_older_mise_that_only_knows_xdg_still_writes_inside_omakeels_cache(self):
+        self.box.mise()
+        listing = machine_fixture("mise-ls.json").replace("@HOME@", self.box.home)
+        seen = []
+
+        def old_mise(argv):
+            env = self.box.last_run.options[-1]["env"]
+            for root, sub in ((env.get("XDG_STATE_HOME"), "mise"), (env.get("XDG_CACHE_HOME"), "mise")):
+                folder = os.path.join(root or os.path.join(env["HOME"], ".local", "state"), sub)
+                seen.append(folder)
+            return 0, listing, ""
+        self.box.routes[f"{self.box.mise_path} ls"] = old_mise
+        self.box.scan()
+        cache = os.path.realpath(os.path.join(self.box.env["XDG_CACHE_HOME"], "omakeel"))
+        for folder in seen:
+            self.assertTrue(os.path.realpath(folder).startswith(cache + os.sep), folder)
 
     def test_a_mise_that_writes_its_state_never_writes_into_home(self):
         self.box.mise()
