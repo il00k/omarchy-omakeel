@@ -346,7 +346,7 @@
   "board.display": "Display",
   "board.display.intro": "How the board and the bar card are drawn. Each choice is saved at once, without a rescan.",
   "board.display.palette": "Colors",
-  "board.display.palette.hint": "Colorblind-safe and High contrast also add a shape to every status: ▲ urgent, ◆ warning, ● quiet, ✓ all clear. High contrast also draws all text in full black or white.",
+  "board.display.palette.hint": "Every status has its own shape in every palette: ▲ urgent, ◆ warning, ● quiet, ✓ all clear. Colorblind-safe and High contrast also change the colors, and High contrast draws all text in full black or white.",
   "board.display.palette.theme": "Theme default",
   "board.display.palette.colorblind": "Colorblind-safe",
   "board.display.palette.contrast": "High contrast",
