@@ -88,7 +88,15 @@ ShellRoot {
       function() { r.unknown = label(); w.load = "none"; w.doc = null; w.busy = true },
       function() { r.scanning = label(); w.busy = false; show(themed(urgentDoc)) },
       function() { r.themeUrgent = label(); show(themed(warningDoc)) },
-      function() { r.themeWarning = label(); show(urgentDoc); w.open() },
+      function() { r.themeWarning = label(); show(themed(clearDoc)); w.settings = { alwaysShow: true } },
+      function() { r.themeClear = label(); w.settings = { alwaysShow: false }; show(themed(urgentDoc)); w.open() },
+      function() {
+        var rows = findAll(card(), function(o) { return o.visible && o.textFormat !== undefined && ["\u25B2", "\u25C6"].indexOf(o.text) >= 0 })
+        r.themePreviewGlyphs = rows.map(function(o) { return o.text })
+        w.close()
+        show(urgentDoc)
+        w.open()
+      },
       function() {
         var content = card()
         r.cardFound = content !== null

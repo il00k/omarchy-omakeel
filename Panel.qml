@@ -106,8 +106,8 @@ Item {
   }
 
   // The look picked under Checks > Display, parsed once from the document.
-  // The default is today's look: the theme's own colors, no shapes, normal
-  // text and borders.
+  // The default is the theme's own colors with normal text and borders; every
+  // status shows its shape in every palette.
   readonly property var look: Model.displaySettings(root.config)
   readonly property real textScale: root.look.textScale
   // Light or dark, from the popup background, picks each palette's colors.
@@ -728,11 +728,11 @@ Item {
     font.pixelSize: root.px(Style.font.bodySmall)
   }
 
-  // A state's shape, in its status color, shown only while the palette adds
-  // shapes. The words beside it stay in the text color.
+  // A state's shape, in its status color, in every palette. The words beside
+  // it stay in the text color.
   component StatusGlyph: Text {
     property string status: ""
-    visible: root.look.shapes && text !== ""
+    visible: text !== ""
     textFormat: Text.PlainText
     text: Model.statusGlyph(status)
     color: root.statusColor(status)
@@ -757,7 +757,11 @@ Item {
 
   // Every board button. In keyboard mode Tab reaches it, Enter or Space
   // presses it, and it draws the ring; until then it is the plain Omarchy
-  // button, which a click never focuses.
+  // button, which a click never focuses. Only a tap with the pointer ends
+  // keyboard mode: the button's hover says where the pointer rests, not what
+  // pressed it, so Enter with the pointer over the button keeps the ring. The
+  // press is seen above the button's own mouse area and passed on to it
+  // unaccepted, so the button's click is untouched.
   component KeyButton: Button {
     id: keyButton
     focusable: root.keyboardFocus
@@ -833,7 +837,7 @@ Item {
   }
 
   // A count tile for the header: a bold number over its label, tinted by level,
-  // and led by the level's shape while the palette adds shapes.
+  // and led by the level's shape.
   component CountTile: BorderSurface {
     id: tile
     property string label: ""
@@ -910,7 +914,7 @@ Item {
   }
 
   // A small tag: foreground text on a tint of its color, never colored text.
-  // A badge for a state leads with its shape while the palette adds shapes.
+  // A badge for a state leads with its shape.
   component Badge: Rectangle {
     id: badge
     property string text: ""
@@ -1501,23 +1505,8 @@ Item {
                       ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
                       : "transparent"
 
-                    Rectangle {
-                      id: rowDot
-                      visible: !root.look.shapes
-                      anchors.left: parent.left
-                      anchors.leftMargin: Style.space(10)
-                      anchors.top: parent.top
-                      anchors.topMargin: Style.space(12)
-                      width: Style.space(8)
-                      height: Style.space(8)
-                      radius: width / 2
-                      // A dismissed row is a hollow ring, so its state is a shape and not only a color.
-                      readonly property bool hollow: row.modelData.dismissed === true
-                      color: hollow ? "transparent" : root.levelColor(Model.shownLevel(row.modelData))
-                      border.color: root.levelColor(Model.shownLevel(row.modelData))
-                      border.width: hollow ? Math.max(1, Style.space(2)) : 0
-                    }
-                    // With shapes on, the row's state as its glyph in place of the dot.
+                    // The row's state as its shape, in its level's color: a dismissed
+                    // row is the hollow ○, so its state is a shape and not only a color.
                     StatusGlyph {
                       id: rowGlyph
                       status: Model.rowStatus(row.modelData)
@@ -1529,7 +1518,7 @@ Item {
                       horizontalAlignment: Text.AlignHCenter
                     }
                     Column {
-                      anchors.left: root.look.shapes ? rowGlyph.right : rowDot.right
+                      anchors.left: rowGlyph.right
                       anchors.leftMargin: Style.space(8)
                       anchors.right: parent.right
                       anchors.rightMargin: Style.space(8)

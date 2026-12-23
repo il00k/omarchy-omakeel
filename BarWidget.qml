@@ -35,7 +35,7 @@ BarWidget {
   readonly property var defaultConfig: ({ host_cves: true, kernel: true, exposure: true })
 
   // The look picked on the board under Checks > Display, from the document.
-  // The default is today's look: the theme's colors, no shapes, normal text.
+  // The default is the theme's colors and normal text, with each status's shape.
   readonly property var look: Model.displaySettings(doc ? doc.config : null)
   readonly property var themeStatus: ({ urgent: Commons.Color.urgent, warning: Commons.Color.warning, ok: Commons.Color.accent, quiet: Commons.Color.muted })
   // The card picks its palette colors by the popup background. The bar can be
@@ -253,7 +253,7 @@ BarWidget {
     active: root.barAlert !== ""
     activeColor: root.barColors ? (root.barAlert === "warning" ? root.barColors.warning : root.barColors.urgent)
       : (root.bar ? root.bar.urgent : root.themeStatus.urgent)
-    text: Model.barText(root.surface, root.summary, root.look.shapes, root.shieldIcon, Commons.I18n.formatNumber)
+    text: Model.barText(root.surface, root.summary, root.shieldIcon, Commons.I18n.formatNumber)
     tooltipText: Model.surfaceTooltip(root.surface, root.summary, strings.t)
     onPressed: function(mouseButton) { root.popupOpen = !root.popupOpen }
   }
@@ -286,22 +286,9 @@ BarWidget {
     width: parent ? parent.width : 0
     implicitHeight: title.implicitHeight
 
-    Rectangle {
-      id: dot
-      visible: !root.look.shapes
-      width: Style.space(8)
-      height: Style.space(8)
-      radius: width / 2
-      anchors.left: parent.left
-      anchors.top: parent.top
-      anchors.topMargin: Style.space(5)
-      color: root.levelColor(row.finding.level)
-    }
-
-    // With shapes on, the level's glyph in place of the dot.
+    // The level's shape, in its color, so urgent and warning differ in more than color.
     Text {
       id: glyph
-      visible: root.look.shapes
       anchors.left: parent.left
       anchors.top: parent.top
       width: Math.max(implicitWidth, Style.space(10))
@@ -316,7 +303,7 @@ BarWidget {
 
     Label {
       id: title
-      anchors.left: root.look.shapes ? glyph.right : dot.right
+      anchors.left: glyph.right
       anchors.leftMargin: Style.space(8)
       anchors.right: parent.right
       anchors.top: parent.top

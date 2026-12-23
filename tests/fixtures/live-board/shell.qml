@@ -663,10 +663,10 @@ ShellRoot {
         p.tilesRow = row ? Math.round(row.width) : 0
         p.tab = find(content(), function(o) { return o.tooltipText !== undefined && o.text === "Dismissed (1)" && o.visible }) !== null
         var list = findingList()
-        var ring = find(list, function(o) { return o.hollow === true })
-        var dot = find(list, function(o) { return o.hollow === false })
-        p.ring = ring ? { fill: ring.color.a, border: ring.border.width } : null
-        p.dot = dot ? { fill: dot.color.a, border: dot.border.width } : null
+        var ring = find(list, function(o) { return o.status === "dismissed" && o.font !== undefined })
+        var dot = find(list, function(o) { return o.status !== undefined && o.status !== "dismissed" && o.font !== undefined })
+        p.ring = ring ? { text: ring.text, visible: ring.visible } : null
+        p.dot = dot ? dot.text : null
         p.card = shown()
         pick("agent-mcp-drift-1")
       },
@@ -784,14 +784,14 @@ ShellRoot {
     var where = function(test) { return glyphs.filter(function(g) { return inside(g, test) !== null }).map(function(g) { return g.text }) }
     var tiles = findAll(content(), function(o) { return o.tally !== undefined })
     var cards = findAll(content(), function(o) { return o.heading !== undefined && o.width > 0 })
-    var dots = findAll(content(), function(o) { return o.hollow !== undefined })
+    var urgentGlyph = glyphs.filter(function(g) { return g.text === "\u25B2" })[0]
     var title = find(content(), function(o) { return o.text === "OmaKeel" && o.font !== undefined })
     var caption = find(content(), function(o) { return typeof o.text === "string" && o.text.indexOf("Last scan") === 0 })
     return {
       rows: where(function(o) { return o.positionViewAtIndex !== undefined }),
       tiles: where(function(o) { return o.tally !== undefined }),
       posture: where(function(o) { return o.modelData !== undefined && o.modelData !== null && o.modelData.tone !== undefined }),
-      dots: dots.length,
+      urgentGlyphColor: urgentGlyph ? String(urgentGlyph.color) : "",
       titlePx: title.font.pixelSize, captionPx: caption.font.pixelSize,
       tileBorders: tiles.map(function(t) { return t.border.width }),
       cardBorders: cards.map(function(c) { return c.border.width }),

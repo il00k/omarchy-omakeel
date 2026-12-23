@@ -90,11 +90,13 @@ test("with Colorblind-safe the bar shows the state's shape, colors warning too, 
   assert.equal(r.alwaysString.shown, true, 'the string "true" that omarchy bar set writes without --json counts')
   assert.equal(r.unknown.text, `${SHIELD} ?`)
   assert.equal(r.scanning.text, `${SHIELD} \u2026`)
-  // The theme's own look is today's: no shapes, and only urgent in the bar's red.
-  assert.match(r.themeUrgent.text, new RegExp(`^${SHIELD} \\d+$`, "u"))
+  // Theme default keeps the bar's colors, only urgent in its red, and still shows each state's shape.
+  assert.match(r.themeUrgent.text, new RegExp(`^${SHIELD} \u25B2 \\d+$`, "u"))
   assert.deepEqual([r.themeUrgent.active, r.themeUrgent.color], [true, "#f38ba8"])
-  assert.match(r.themeWarning.text, new RegExp(`^${SHIELD} \\d+$`, "u"))
+  assert.match(r.themeWarning.text, new RegExp(`^${SHIELD} \u25C6 \\d+$`, "u"), "warnings-only differs from urgent by its shape, not only its color")
   assert.equal(r.themeWarning.active, false)
+  assert.equal(r.themeClear.text, `${SHIELD} \u2713`)
+  assert.ok(r.themePreviewGlyphs.length > 0 && r.themePreviewGlyphs.every((g) => g === "\u25B2" || g === "\u25C6"), "the card's rows show their shapes in Theme default")
   assert.equal(r.cardFound, true)
   assert.ok(r.previewGlyphs.length > 0 && r.previewGlyphs.every((g) => g === "\u25B2" || g === "\u25C6"), JSON.stringify(r.previewGlyphs))
   assert.equal(r.previewGlyphs[0], "\u25B2", "the card lists urgent first, with its shape")

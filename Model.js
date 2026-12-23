@@ -1562,8 +1562,9 @@ function prereqRows(doc, t) {
 
 // The look a colorblind or low-vision user can pick on the board, read from
 // document.config, where the scanner copies it from config.json. The default
-// is today's look: the theme's own colors, no shapes, normal text and borders.
-var DISPLAY_DEFAULT = { palette: "theme", shapes: false, textScale: 1, strongBorders: false }
+// is the theme's own colors with normal text and borders. Every status shows
+// its shape in every palette, so color is never the only cue.
+var DISPLAY_DEFAULT = { palette: "theme", textScale: 1, strongBorders: false }
 var PALETTE_CHOICES = ["theme", "colorblind", "contrast"]
 var TEXT_SCALES = { normal: 1, large: 1.25 }
 
@@ -1577,14 +1578,12 @@ function displayValue(config, key) {
 }
 
 // Parsed once where the document comes in, so the QML trusts it: anything
-// missing, misspelled or of another type is the default. Every palette but
-// the theme's adds a shape to each status, so color is never the only cue.
+// missing, misspelled or of another type is the default.
 function displaySettings(config) {
   var palette = displayValue(config, "palette")
   if (PALETTE_CHOICES.indexOf(palette) < 0) palette = DISPLAY_DEFAULT.palette
   return {
     palette: palette,
-    shapes: palette !== "theme",
     textScale: displayValue(config, "text_size") === "large" ? TEXT_SCALES.large : TEXT_SCALES.normal,
     strongBorders: displayValue(config, "borders") === "strong"
   }
@@ -1607,8 +1606,8 @@ function statusGlyph(state) {
   return Object.prototype.hasOwnProperty.call(STATUS, state) ? STATUS[state].glyph : ""
 }
 
-// The state a board row shows: dismissed has its own ring, and a snoozed row
-// reads as quiet, as its dot already does.
+// The state a board row shows: dismissed has its own hollow shape, and a
+// snoozed row reads as quiet.
 function rowStatus(f) {
   return f && f.dismissed === true ? "dismissed" : shownLevel(f)
 }
@@ -1668,19 +1667,18 @@ function borderStyle(strong, palette) {
   return { width: style.width, alpha: style.alpha, tint: statusPalette(palette, false) !== null }
 }
 
-// The bar's label: the shield, then the state. With shapes on, an alert
-// leads its count with the shape of the worst level and a clean scan shows a
-// check mark. "?" and "…" are shapes already. format writes the number.
-function barText(surface, summary, shapes, icon, format) {
+// The bar's label: the shield, then the state's shape. An alert leads its
+// count with the shape of the worst level, so urgent and warnings-only differ
+// in more than color, and a clean scan shows a check mark. format writes the
+// number.
+function barText(surface, summary, icon, format) {
   var fmt = typeof format === "function" ? format : String
   if (surface === "alert" && summary) {
-    var count = fmt(summary.urgent + summary.warning)
-    if (shapes !== true) return icon + " " + count
-    return icon + " " + statusGlyph(summary.urgent > 0 ? "urgent" : "warning") + " " + count
+    return icon + " " + statusGlyph(summary.urgent > 0 ? "urgent" : "warning") + " " + fmt(summary.urgent + summary.warning)
   }
   if (surface === "scanning") return icon + " " + statusGlyph("scanning")
   if (surfaceMarked(surface)) return icon + " " + statusGlyph("unknown")
-  if (surface === "clear" && shapes === true) return icon + " " + statusGlyph("ok")
+  if (surface === "clear") return icon + " " + statusGlyph("ok")
   return icon
 }
 

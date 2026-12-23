@@ -219,9 +219,9 @@ test("a row shows dismissed as its own state, a snoozed one as quiet, and a post
 
 test("displaySettings reads each choice and falls back to the default on anything else", () => {
   assert.deepEqual(M.displaySettings({ palette: "colorblind", text_size: "large", borders: "strong" }),
-    { palette: "colorblind", shapes: true, textScale: 1.25, strongBorders: true })
-  assert.deepEqual(M.displaySettings({ palette: "contrast" }), { palette: "contrast", shapes: true, textScale: 1, strongBorders: false })
-  const fallback = { palette: "theme", shapes: false, textScale: 1, strongBorders: false }
+    { palette: "colorblind", textScale: 1.25, strongBorders: true })
+  assert.deepEqual(M.displaySettings({ palette: "contrast" }), { palette: "contrast", textScale: 1, strongBorders: false })
+  const fallback = { palette: "theme", textScale: 1, strongBorders: false }
   const huge = "colorblind".repeat(10000)
   const hostile = [null, undefined, "", "COLORBLIND", 42, [], {}, huge, [["palette", "contrast"]],
     { palette: "COLORBLIND", text_size: "LARGE", borders: "Strong" },
@@ -238,9 +238,8 @@ test("displaySettings reads each choice and falls back to the default on anythin
   assert.deepEqual(M.DISPLAY_DEFAULT, fallback)
 })
 
-test("with default settings the board keeps today's look: the theme's own colors and no shapes", () => {
+test("with default settings the board keeps the theme's own colors, normal text and borders", () => {
   const display = M.displaySettings(null)
-  assert.equal(display.shapes, false)
   assert.equal(M.statusPalette(display.palette, false), null)
   assert.equal(M.statusPalette(display.palette, true), null)
   assert.equal(M.secondaryAlpha(display.palette), M.SECONDARY_ALPHA)
@@ -258,25 +257,21 @@ test("with default settings the board keeps today's look: the theme's own colors
 
 // ---- Bar label
 
-test("the bar label adds the state's shape only when shapes are on", () => {
+test("the bar label leads with the state's shape in every palette, so urgent and warnings-only differ in more than color", () => {
   const icon = "S"
   const urgent = { urgent: 2, warning: 1 }
   const warning = { urgent: 0, warning: 2 }
-  // Today's labels, with shapes off.
-  assert.equal(M.barText("alert", urgent, false, icon), "S 3")
-  assert.equal(M.barText("alert", warning, false, icon), "S 2")
-  assert.equal(M.barText("clear", null, false, icon), "S")
-  assert.equal(M.barText("none", null, false, icon), "S")
-  assert.equal(M.barText("scanning", null, false, icon), "S \u2026")
-  for (const state of ["unknown", "load-error", "reader-error", "scan-error"]) assert.equal(M.barText(state, null, false, icon), "S ?")
-  // With shapes on.
-  assert.equal(M.barText("alert", urgent, true, icon), "S \u25B2 3")
-  assert.equal(M.barText("alert", warning, true, icon), "S \u25C6 2")
-  assert.equal(M.barText("clear", null, true, icon), "S \u2713")
-  assert.equal(M.barText("none", null, true, icon), "S")
-  assert.equal(M.barText("scanning", null, true, icon), "S \u2026")
-  assert.equal(M.barText("unknown", null, true, icon), "S ?")
-  assert.equal(M.barText("alert", urgent, true, icon, (n) => "#" + n), "S \u25B2 #3")
+  assert.equal(M.barText("alert", urgent, icon), "S \u25B2 3")
+  assert.equal(M.barText("alert", warning, icon), "S \u25C6 2")
+  assert.equal(M.barText("clear", null, icon), "S \u2713")
+  assert.equal(M.barText("none", null, icon), "S")
+  assert.equal(M.barText("scanning", null, icon), "S \u2026")
+  for (const state of ["unknown", "load-error", "reader-error", "scan-error"]) assert.equal(M.barText(state, null, icon), "S ?")
+  assert.equal(M.barText("alert", urgent, icon, (n) => "#" + n), "S \u25B2 #3")
+  // Every bar state has its own label, so none is told apart by color alone.
+  const labels = [M.barText("alert", urgent, icon), M.barText("alert", warning, icon), M.barText("clear", null, icon),
+    M.barText("scanning", null, icon), M.barText("unknown", null, icon)]
+  assert.equal(new Set(labels).size, labels.length)
 })
 
 test("the bar label is colored for urgent, and in an accessible palette for warning too", () => {
