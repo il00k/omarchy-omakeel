@@ -129,7 +129,7 @@ def parse_docker_ps(text):
     port, and last (equal to port unless this is a wide range).
     """
     published = []
-    for line in docker_lines(text):
+    for line in lines(text):
         if not line.strip():
             continue
         name, _, ports = line.partition("\t")
@@ -159,7 +159,7 @@ def parse_docker_ids(text):
     raises ParseError: Docker never prints one, so the output is not Docker's.
     """
     ids = []
-    for line in docker_lines(text):
+    for line in lines(text):
         line = line.strip()
         if not line:
             continue
@@ -170,12 +170,12 @@ def parse_docker_ids(text):
     return ids
 
 
-def docker_lines(text):
-    """The records of docker output. Only "\n" ends one, with a trailing "\r" dropped.
+def lines(text):
+    """The records of a command's output. Only "\n" ends one, with a trailing "\r" dropped.
 
-    Docker's json escapes "\n" inside a value, but not every character
-    str.splitlines() breaks on, such as U+0085, so splitlines() could split
-    one record into two.
+    str.splitlines() also breaks on U+2028, U+0085, \x0b, \x0c, \x1c and
+    others, which Docker's json and a version string can hold, so it could
+    split one record into two. Every new reader of command output uses this.
     """
     return [line.removesuffix("\r") for line in _text(text).split("\n")]
 
@@ -186,14 +186,14 @@ def _each_line(text, read):
     One odd line (one container or image) must never hide the rest. Only
     output with no readable line at all raises ParseError.
     """
-    lines = [line for line in docker_lines(text) if line.strip()]
+    records = [line for line in lines(text) if line.strip()]
     out = []
-    for line in lines:
+    for line in records:
         try:
             out.append(read(line))
         except ValueError:
             continue
-    if lines and not out:
+    if records and not out:
         raise ParseError("no readable line")
     return out
 
@@ -323,7 +323,7 @@ def parse_arch_audit(text):
 def parse_pacman_q(text):
     """`pacman -Q` output ('name version' per line) as {name: version}."""
     installed = {}
-    for line in _text(text).splitlines():
+    for line in lines(text):
         name, _, version = line.strip().partition(" ")
         if PACKAGE_NAME.match(name) and version:
             installed[name] = version.strip()
