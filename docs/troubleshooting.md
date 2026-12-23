@@ -86,7 +86,7 @@ OmaKeel reads `/etc/ufw/ufw.conf` and `/etc/default/ufw`. If those files are mis
 
 ## Docker ports are not reported
 
-The Docker check runs `docker ps`. It needs your user to reach the Docker daemon (usually membership in the `docker` group). Without access, the check adds no findings, and nothing is reported as wrong.
+The ports check runs `docker ps`. It needs your user to reach the Docker daemon (usually membership in the `docker` group). Without access it adds no port findings. With **Docker containers and images** on (the default), Docker saying permission denied also shows one quiet note, "OmaKeel cannot see Docker". See [Docker containers and images are not checked](#docker-containers-and-images-are-not-checked) before you add yourself to the `docker` group.
 
 ## Docker containers and images are not checked
 
