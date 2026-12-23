@@ -692,10 +692,14 @@ function deepScan(look) {
   const { DEEP_SAMPLES, DEEP_VIEW } = require("./docker-deep-samples")
   const { DOCKER_SAMPLES } = require("./docker-samples")
   const document = lastScan()
+  // One card per kind, plus the known-exploited one for its Urgent shape: the scenario must finish
+  // inside the harness's 20 second watchdog, and docker-deep-board.test.js checks every card's words.
   // The scanner never writes both database notes at once, and they share an id. The year-old
   // image is the card the scenario tabs to Dismiss as expected on.
   const ancient = DOCKER_SAMPLES.filter((f) => f.params.container === "db-ancient")
-  document.findings = DEEP_SAMPLES.filter((f) => f.kind !== "tool-trivy-db-failed").concat(ancient, document.findings)
+  const picked = DEEP_SAMPLES.filter((f, i, all) => f.kind !== "tool-trivy-db-failed"
+    && (all.findIndex((g) => g.kind === f.kind) === i || f.id === "docker:vuln:api200000000"))
+  document.findings = picked.concat(ancient, document.findings)
   document.config = { ...document.config, docker: true, docker_deep: true, ...look }
   document.dockerDeep = DEEP_VIEW
   return document
@@ -722,7 +726,7 @@ for (const [name, look] of LOOKS) {
         else if (finding.level !== "urgent") assert.equal(card.dismiss, true, `${card.id} offers Dismiss as expected`)
       }
       assert.ok(p.cards.some((c) => c.row.text === "\u25B2"), "known-exploited is Urgent, drawn as \u25B2")
-      assert.ok(p.focus && p.focus.ring, `Tab reaches Dismiss as expected and draws its ring: ${p.tabs.length} stops, ${JSON.stringify(p.tabs.slice(0, 12))} … ${JSON.stringify(p.tabs.slice(-8))}`)
+      assert.ok(p.focus && p.focus.ring, `Tab reaches Dismiss as expected and draws its ring: ${p.tabs.length} stops, at the start ${JSON.stringify(p.atTab)}, ${JSON.stringify(p.tabs.slice(0, 12))} … ${JSON.stringify(p.tabs.slice(-8))}`)
       const deep = p.deep
       assert.ok(deep, "the Checks tab shows the Deep Docker security scan card")
       assert.equal(deep.toggle, true, "its switch is listed")

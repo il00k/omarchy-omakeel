@@ -716,6 +716,12 @@ ShellRoot {
     harness.steps = harness.steps.concat([
       function() { p.look = lookState(); pick("docker:image:db-ancient") },
       function() { grab("docker-old-card", function() { harness.stage = nextStep }) },
+      // The first scan's end reloads the document and can move the selection, and the card's buttons are off
+      // while the scanner runs, so the walk starts once it is done and the old-image card is selected again.
+      waitUntil(function() { return !board.item.busy }),
+      function() { pick("docker:image:db-ancient") },
+      waitUntil(function() { return board.item.selected && board.item.selected.id === "docker:image:db-ancient" }),
+      function() { p.atTab = { selected: board.item.selected.id, view: board.item.view, busy: board.item.busy } },
       function() { mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
       tab,
       function() { board.item.setView("checks") },
