@@ -673,6 +673,16 @@ class CacheTests(DeepCase):
         self.assertEqual(self.trivy.downloads(), [])
         self.assertTrue(all("--skip-db-update" in a for a in self.trivy.scans()))
 
+    def test_every_trivy_call_in_a_scan_carries_config_dev_null(self):
+        self.trivy.downloaded_at = NOW - 2 * DAY
+        self.shop()
+        self.turn_on()
+        self.scan()
+        kinds = {("db" if "--download-db-only" in a else a[1]) for a in self.trivy.calls}
+        self.assertEqual(kinds, {"version", "db", "image"})
+        for argv in self.trivy.calls:
+            self.assertEqual(argv[argv.index("--config") + 1], "/dev/null", argv)
+
     def test_old_data_is_refreshed_once_a_day_before_any_image_is_read(self):
         self.trivy.downloaded_at = NOW - 2 * DAY
         self.shop()
@@ -1646,6 +1656,18 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--secret-config=", argv)
         self.assertLess(argv.index("--secret-config="), argv.index("--"))
         self.assertTrue(all(isinstance(word, str) for word in argv))
+
+    def test_every_trivy_command_ignores_a_stray_trivy_yaml(self):
+        commands = [dockerscan.scan_command(image_id(1), 240), dockerscan.scan_command(image_id(1), 240, java=True),
+                    dockerscan.db_command(240), dockerscan.VERSION_COMMAND]
+        self.assertEqual(len(dockerscan.TRIVY_COMMANDS), 3)
+        for argv in commands:
+            self.assertEqual(argv[0], "trivy")
+            at = argv.index("--config")
+            self.assertEqual(argv[at + 1], "/dev/null", argv)
+        # Nothing else in the module builds a trivy argv.
+        with open(os.path.join(LIB, "dockerscan.py"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().count('["trivy", '), 3)
 
     def test_anything_but_a_full_image_id_is_refused(self):
         for bad in ("-v/:/host", "a;b", "$(x)", "`x`", image_id(1) + "\n", "nginx:latest", "--server=x", "",

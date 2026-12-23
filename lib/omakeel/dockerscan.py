@@ -169,7 +169,11 @@ def db_command(timeout):
     return ["trivy", "image", *_common(timeout), "--download-db-only"]
 
 
-VERSION_COMMAND = ["trivy", "version", "--format", "json"]
+# --config /dev/null here too: a trivy.yaml in the working folder could point at another cache, so the age of the
+# data read here would not be the age of the data the scan uses.
+VERSION_COMMAND = ["trivy", "version", "--config", "/dev/null", "--format", "json"]
+# Every Trivy command OmaKeel runs. Each one carries --config /dev/null (tests/test_dockerscan.py checks).
+TRIVY_COMMANDS = ("scan_command", "db_command", "VERSION_COMMAND")
 
 
 def _run(run, argv, timeout):

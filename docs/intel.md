@@ -178,7 +178,7 @@ environment variables included, is dropped as it is parsed.
 **Daily, and bounded.** Each image's result is cached for 24 hours by image
 id, so a rescan the same day reads no image and runs no Trivy, and a new copy
 of an image is read at once. Before reading any image, OmaKeel asks
-`trivy version --format json` how old Trivy's list is, and runs
+`trivy version --config /dev/null --format json` how old Trivy's list is, and runs
 `trivy image --download-db-only` only when it is over a day old and no
 download was tried in the last day, or when there is none. Offline with an
 older list, images are still read with it and the board says "Using older
