@@ -158,7 +158,7 @@ python3 ~/.config/omarchy/plugins/io.github.il00k.omakeel/bin/omakeel-scan agent
 
 Take the finding id from `omakeel-scan status`, and keep the quotes. Without `--finding`, `agents-pin` accepts everything as it is on disk right now: every skill, MCP server, and config, also changes the board does not show you. It does not rescan, so press **Rescan** afterwards. Before you run it, press **Rescan**, press the **All** filter, clear the search box, and review every drift finding, snoozed ones too.
 
-On the board, the finding's **Recommended fix** says to press **Pin this change**, which is the safe way. Do not paste a bare `omakeel-scan agents-pin` from anywhere to pin one finding: without `--finding` it accepts every drift at once. After a normal install, a terminal does not know the short name `omakeel-scan`, so use the full path above.
+On the board, the finding's **Recommended fix** says to press **Pin this change**, which is the safe way. The one exception is an MCP server that one file sets up more than once, for example under both `mcpServers` and `mcp`: its card has no **Pin this change**, and its **Recommended fix** says to remove or rename the copy you do not use, then pin the one you keep. Do not paste a bare `omakeel-scan agents-pin` from anywhere to pin one finding: without `--finding` it accepts every drift at once. After a normal install, a terminal does not know the short name `omakeel-scan`, so use the full path above.
 
 ### Dismiss a finding you expect
 
@@ -176,12 +176,12 @@ A dismissed finding comes back by itself, with a note on the board, when:
 
 To bring it back yourself, select it under **Dismissed** and press **Restore finding**.
 
-Some findings cannot be dismissed for good. For a key or password in a file, a check that cannot run, and an urgent finding, the board says why in place of the button. A drift shows **Pin this change** instead:
+Some findings cannot be dismissed for good. For a key or password in a file, a check that cannot run, and an urgent finding, the board says why in place of the button. A drift shows **Pin this change** instead, except an MCP server that one file sets up more than once, which shows no **Pin this change** and says why:
 
 - **A key or password in a file** (`agent-plaintext-secret`, `agent-credential-perms`): move it out of the file. You can acknowledge it for 7 or 30 days while you do.
 - **A check that cannot run** (`tool-*`, such as `ss` unavailable or arch-audit failed): fix the cause, or switch the check off on the **Checks** tab if you do not need it. You can acknowledge it for 7 or 30 days meanwhile.
 - **An urgent finding**: fix it, or acknowledge it for 7 or 30 days.
-- **AI agent drift**: use **Pin this change** instead.
+- **AI agent drift**: use **Pin this change** instead. If one file sets up the same MCP server more than once, remove or rename the copy you do not use first, because that card has no **Pin this change**. See [A server set up more than once in one file](agent-audit.md#a-server-set-up-more-than-once-in-one-file).
 
 See [Snoozes](snoozes.md#dismiss-as-expected).
 
@@ -374,7 +374,7 @@ python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  #
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded
 python3 bin/omakeel-scan agents-pin                        # accept the current MCP servers, skills and risky settings
-python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan
+python3 bin/omakeel-scan agents-pin --finding ID           # accept one drift the board shows, then rescan (not if refused: exit 2 or 4)
 python3 bin/omakeel-scan read-latest                       # print latest.json, for the bar and the board
 python3 bin/omakeel-scan open-check -- /etc/pacman.conf    # print the folder or text file that is safe to open
 python3 bin/omakeel-scan --help                            # list the commands
@@ -383,7 +383,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 - `exposure:tcp:9000` is an example. Take a real finding id from `status`.
 - `--days` accepts only `7` or `30`.
 - `unsnooze` does not check that the finding id exists. An unknown id also exits with `0`.
-- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` and `dismiss` rescan by themselves.
+- `config --set` and `agents-pin` without `--finding` do not rescan. Run `scan` afterwards to update the bar and the board. `agents-pin --finding` rescans by itself after it pins (exit `0`) or finds the drift changed (exit `5`), but not when it refuses with exit `2` (not a drift) or `4` (a server set up more than once). `dismiss` rescans by itself whenever it gets past its first checks.
 - `open-check` only prints the answer. It opens nothing.
 - Add `--help` after a command to see its options, for example `python3 bin/omakeel-scan snooze --help`.
 

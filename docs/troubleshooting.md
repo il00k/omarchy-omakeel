@@ -165,7 +165,7 @@ OmaKeel reports the setting name and the line number, never the value. Move the 
 
 ## An MCP server or skill is marked as changed
 
-The scanner pins each server and skill the first time it sees it. A change after that is drift. If you made the change on purpose, press **Pin this change** on the finding, or run `omakeel-scan agents-pin` to accept the whole current state. Otherwise restore the previous version. If the board says "It changed again since the board showed it", the file changed after the scan it showed: look at the new change, then pin again.
+The scanner pins each server and skill the first time it sees it. A change after that is drift. If you made the change on purpose, press **Pin this change** on the finding, or run `omakeel-scan agents-pin` to accept the whole current state. If one file sets up the same MCP server more than once, for example under both `mcpServers` and `mcp`, its card has no **Pin this change**, and `agents-pin --finding` refuses it with exit code 4: remove or rename the copy you do not use, then pin the one you keep. Otherwise restore the previous version. If the board says "It changed again since the board showed it", the file changed after the scan it showed: look at the new change, then pin again.
 
 ## A config "gained a riskier setting"
 

@@ -151,10 +151,14 @@ nothing. It stays a drift. Remove or rename the copy you do not use, then pin
 the one you keep. `agents-pin` without `--finding` still accepts everything,
 and the copy it did not keep shows as drift again on the next scan.
 
-Both write only `agents-baseline.json` in the OmaKeel state folder, and never
-an agent file. `agents-pin` prints one line per server or skill it accepted,
-and one per config with risky settings. Without `--finding` it does not rescan
-and does not change `latest.json`.
+Neither ever writes an agent file, and both write only in the OmaKeel state
+folder. `agents-pin` without `--finding` writes only `agents-baseline.json`,
+does not rescan, and does not change `latest.json`. It prints one line per
+server or skill it accepted, and one per config with risky settings.
+`agents-pin --finding` writes `agents-baseline.json` only when it pins (exit
+0). After exit 0 or 5 it rescans, and that scan writes `latest.json` and
+`previous.json`, and `snoozes.json` when the snoozes it keeps change. When it
+refuses with exit 2, 3 or 4, it writes nothing and does not rescan.
 
 A drift cannot be dismissed as expected: pinning is the way to trust a change.
 A key in a file (`agent-plaintext-secret`, `agent-credential-perms`) cannot be

@@ -142,7 +142,7 @@ omakeel-scan dismiss <finding-id>              # hide one expected finding until
 omakeel-scan config --set kernel=off           # switch a category on or off
 omakeel-scan config --set board_width=default  # forget the saved board width
 omakeel-scan agents-pin                        # accept the current agent and MCP baseline
-omakeel-scan agents-pin --finding <id>         # accept one drift the board shows, then rescan
+omakeel-scan agents-pin --finding <id>         # accept one drift the board shows, then rescan (not if refused: exit 2 or 4)
 omakeel-scan open-check -- <path>              # print the safe folder or text file to open
 ```
 
