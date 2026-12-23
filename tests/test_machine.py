@@ -745,20 +745,49 @@ class RuntimeDiscoveryTests(BoxTestCase):
         finding = self.finding(self.box.scan(NOW + 60), "runtime:node:26.13.1")
         self.assertEqual(finding["fixed"], "26.15.1")
 
-    def test_nvm_asdf_and_pyenv_defaults_are_read_from_their_settings_files(self):
+    def nvm(self, alias, *found):
         nvm = os.path.join(self.box.home, ".nvm")
-        os.makedirs(os.path.join(nvm, "versions", "node", "v26.13.1"))
-        os.makedirs(os.path.join(nvm, "versions", "node", "v26.12.0"))
-        write(os.path.join(nvm, "alias", "default"), "26\n")
-        os.makedirs(os.path.join(self.box.home, ".asdf", "installs", "nodejs", "26.15.0"))
-        write(os.path.join(self.box.home, ".tool-versions"), "nodejs 26.15.0 # mine\npython 3.12.1\n")
+        for version in found:
+            os.makedirs(os.path.join(nvm, "versions", "node", "v" + version))
+        write(os.path.join(nvm, "alias", "default"), alias + "\n")
+
+    def test_nvm_asdf_and_pyenv_defaults_are_read_from_their_settings_files(self):
+        self.nvm("26", "26.13.1", "26.12.0")
         doc = self.box.scan()
         nvm_finding = self.finding(doc, "runtime:node:26.13.1")
         self.assertEqual((nvm_finding["reach"], nvm_finding["level"], nvm_finding["fix"]),
                          ("runtime-active", "urgent", "nvm install 26.15.1"), "nvm's default 26 is 26.13.1, the newest 26")
-        asdf_finding = self.finding(doc, "runtime:node:26.15.0")
-        self.assertEqual(asdf_finding["reach"], "runtime-active")
-        self.assertFalse(self.finding(doc, "runtime:node:26.12.0")["loaded"])
+        self.assertEqual(self.finding(doc, "runtime:node:26.12.0")["reach"], "runtime-installed")
+
+    def test_asdfs_global_default_is_read_from_tool_versions(self):
+        os.makedirs(os.path.join(self.box.home, ".asdf", "installs", "nodejs", "26.15.0"))
+        write(os.path.join(self.box.home, ".tool-versions"), "nodejs 26.15.0 # mine\npython 3.12.1\n")
+        self.assertEqual(self.finding(self.box.scan(), "runtime:node:26.15.0")["reach"], "runtime-active")
+
+    def test_a_partial_nvm_alias_picks_the_newest_matching_version(self):
+        self.nvm("26.13", "26.13.0", "26.13.1")
+        doc = self.box.scan()
+        self.assertEqual(self.finding(doc, "runtime:node:26.13.1")["reach"], "runtime-active")
+        self.assertEqual(self.finding(doc, "runtime:node:26.13.0")["reach"], "runtime-installed")
+
+    def test_a_leftover_default_of_another_manager_is_unsure_not_in_use(self):
+        self.nvm("26", "26.13.1")
+        self.box.mise(json.dumps({"node": [{"version": "26.15.1", "install_path": f"{self.box.home}/m/26.15.1",
+                                            "installed": True, "active": True}]}))
+        finding = self.finding(self.box.scan(), "runtime:node:26.13.1")
+        self.assertEqual((finding["reach"], finding["level"], finding["fix"]), ("runtime-unsure", "warning", None))
+
+    def test_the_manager_on_path_keeps_its_default_and_the_other_is_unsure(self):
+        self.nvm("26", "26.13.1")
+        os.makedirs(os.path.join(self.box.home, ".asdf", "installs", "nodejs", "26.15.0"))
+        write(os.path.join(self.box.home, ".tool-versions"), "nodejs 26.15.0\n")
+        shim = os.path.join(self.box.home, ".asdf", "shims", "node")
+        write(shim, "#!/bin/sh\n", 0o755)
+        self.box.tools["node"] = shim
+        doc = self.box.scan()
+        self.assertEqual(self.finding(doc, "runtime:node:26.15.0")["reach"], "runtime-active")
+        self.assertEqual(self.finding(doc, "runtime:node:26.13.1")["reach"], "runtime-unsure")
+        self.assertNotIn(shim, [c[0] for c in self.box.last_run.calls])
 
     def test_an_alias_omakeel_cannot_resolve_is_unsure_and_offers_no_removal(self):
         nvm = os.path.join(self.box.home, ".nvm")

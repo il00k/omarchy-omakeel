@@ -238,7 +238,7 @@ function fixSuffix(f) {
   var p = f && f.params ? f.params : {}
   if (f && f.kind === "runtime-cve") {
     // OmaKeel could not tell whether this is the default, so it offers no command and says why.
-    if (f.reach === "runtime-unsure") return "unsure.fix"
+    if (f.reach === "runtime-unsure") return isText(f.fixed) ? "unsure.fix" : "unsure.nofix.fix"
     if (!isText(f.fixed) && f.reach !== "runtime-installed") return "nofix.fix"
     if (copyable(f) === "") return "manual.fix"
     if (f.reach === "runtime-installed") return "installed.fix"
@@ -844,7 +844,9 @@ function machinePosture(doc, t) {
   var parts = []
   if (m.runtimes) {
     var count = checkedTools(m).length
-    parts.push(count > 0 ? fill(t("posture.machine.tools"), [count]) : t("posture.machine.notools"))
+    var found = machineTools(m).length
+    parts.push(count > 0 ? fill(t("posture.machine.tools"), [count])
+      : found > 0 ? fill(t("posture.machine.found"), [found]) : t("posture.machine.notools"))
   }
   var kernel = machineKernel(m)
   if (kernel) parts.push(fill(t("posture.machine.kernel"), [kernel]))
@@ -896,8 +898,10 @@ function machineCard(doc, t, when) {
   var day = clip(when || "", 60)
   var summary
   if (m.runtimes && checked > 0 && kernelVersion) summary = fill(tr("machine.card.summary"), [checked, kernelVersion, day])
+  else if (m.runtimes && tools.length > 0 && kernelVersion) summary = fill(tr("machine.card.summary.unchecked.kernel"), [tools.length, kernelVersion, day])
   else if (m.runtimes && kernelVersion) summary = fill(tr("machine.card.summary.notools"), [kernelVersion, day])
   else if (checked > 0) summary = fill(tr("machine.card.summary.tools"), [checked, day])
+  else if (tools.length > 0) summary = fill(tr("machine.card.summary.unchecked"), [tools.length, day])
   else if (kernelVersion) summary = fill(tr("machine.card.summary.kernel"), [kernelVersion, day])
   else summary = fill(tr("machine.card.summary.none"), [day])
   var lines = tools.slice(0, MACHINE_TOOL_LINES).map(function (tool) {

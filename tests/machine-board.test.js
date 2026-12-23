@@ -72,6 +72,22 @@ test("a version whose default OmaKeel could not tell says so and offers no comma
   assert.equal(M.rowContext(f, t), "26.12.0 · nvm · default unknown")
 })
 
+test("tools that were found but could not be checked are never called none found", () => {
+  const machine = { runtimes: { tools: [{ label: "Ruby", version: "3.4.1", manager: "path", active: true, status: "no-feed" }] },
+    kernel: null, feeds: { state: "fresh" } }
+  assert.equal(M.machineCard(doc({ machine }), t, "today").summary, "Found 1 developer tools on today, but none could be checked against a security list.")
+  assert.equal(M.postureRows(doc({ machine }), t).find((r) => r.key === "machine").value, "1 dev tools found, not checked")
+  const withKernel = Object.assign({}, machine, { kernel: MACHINE_SUMMARY.kernel })
+  assert.match(M.machineCard(doc({ machine: withKernel }), t, "today").summary, /^Found 1 developer tools, none of which could be checked/)
+})
+
+test("default unknown with no fix yet never points at a fixed release", () => {
+  const plan = M.fixPlan(runtime("u", { fixed: null }, { reach: "runtime-unsure" }), t)
+  assert.equal(plan.command, "")
+  assert.doesNotMatch(plan.guidance, /fixed release named/)
+  assert.match(plan.guidance, /No fixed release is out yet/)
+})
+
 test("a kernel issue OmaKeel could not read is named on the card", () => {
   const kernel = Object.assign({}, MACHINE_SUMMARY.kernel, { flagged: 0, listed: 3, checked: 3, unreadable: 1 })
   const card = M.machineCard(doc({ machine: Object.assign({}, MACHINE_SUMMARY, { kernel }) }), t, "x")
@@ -276,6 +292,7 @@ test("every catalog key the machine kinds can ask for exists", () => {
     kernelFlaw("exposure-active", { fixed: null }),
     runtime("b", { fixed: "20.18.2", newLine: true }, { reach: "runtime-active", fix: "mise use -g node@20.18.2" }),
     runtime("c", { fixed: null }, { reach: "runtime-unsure" }),
+    runtime("d", { fixed: "26.15.1" }, { reach: "runtime-unsure" }),
   ])
   for (const f of samples) {
     const base = M.keyBase(f)

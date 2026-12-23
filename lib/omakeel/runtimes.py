@@ -276,7 +276,8 @@ def _nvm_default(home, found):
     alias = lines[0] if lines else ""
     if alias == "":
         return ""
-    parsed = versions.parse(alias)
+    # Only a full version is exact. "26" or "26.13" means the newest installed 26.x or 26.13.x, as nvm reads it.
+    parsed = versions.parse(alias) if re.fullmatch(r"v?\d{1,9}\.\d{1,9}\.\d{1,9}", alias, re.ASCII) else None
     if parsed is not None:
         return versions.text(parsed)
     if alias in ("node", "stable"):
@@ -314,7 +315,43 @@ def _pyenv_default(home):
 def _install(tool, name, version, manager, path, default):
     """One install found in a folder. default is the manager's default version, "" for none, None when unknown."""
     return {"tool": tool, "name": name, "version": version, "manager": manager, "path": path,
-            "active": default is not None and version == default, "sure": default is not None}
+            "active": default is not None and version == default, "sure": default is not None, "fromDefault": True}
+
+
+def path_owner(tool, which, realpath=os.path.realpath):
+    """Which manager gives you the tool when you type its name: nvm, asdf, pyenv, mise, other, or None when it is not on PATH."""
+    path = which(tool.binary)
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return None
+    real = realpath(path)
+    for manager, marker in (("nvm", "/.nvm/"), ("asdf", "/.asdf/"), ("pyenv", "/.pyenv/"), ("mise", "/mise/")):
+        if marker in path or marker in real:
+            return manager
+    return "mise" if os.path.basename(real) == "mise" else "other"
+
+
+def settle_defaults(installs, owners):
+    """A manager's saved default counts as in use only when that manager gives you the tool.
+
+    When PATH points at another manager, or mise says another version is in
+    use, a leftover nvm alias or ~/.tool-versions line is only a maybe: the
+    install is marked not sure, so it is a Warning with no command.
+    """
+    mise_active = {i["tool"] for i in installs if i["manager"] == "mise" and i["active"]}
+    claims = {}
+    for item in installs:
+        if item.get("fromDefault") and item["active"]:
+            claims.setdefault(item["tool"], set()).add(item["manager"])
+    for item in installs:
+        if not (item.get("fromDefault") and item["active"] and item["manager"] in ("nvm", "asdf", "pyenv")):
+            continue
+        owner = owners.get(item["tool"])
+        # Not on PATH: the one manager with a default wins, unless mise or a second manager says otherwise.
+        alone = len(claims[item["tool"]]) == 1 and item["tool"] not in mise_active
+        if owner == item["manager"] or (owner is None and alone):
+            continue
+        item["active"], item["sure"] = False, False
+    return installs
 
 
 def folder_installs(home, mise_listed):
@@ -473,7 +510,8 @@ def discover(run, home, which, realpath=os.path.realpath):
         elif status != "missing":
             state = "mise-failed"
     mise_ok = state == "ok" and isinstance(mise, str)
-    installs = listed + folder_installs(home, mise_ok) + path_installs(run, home, which)
+    owners = {tool.key: path_owner(tool, which, realpath) for tool in TOOLS}
+    installs = settle_defaults(listed + folder_installs(home, mise_ok), owners) + path_installs(run, home, which)
     return {"state": state, "installs": installs, "dropped": dropped}
 
 

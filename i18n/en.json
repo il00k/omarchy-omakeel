@@ -545,5 +545,9 @@
   "machine.card.kernel.unreadable": "could not tell for %1",
   "machine.runtime.unsure.why": "%1 %2 is installed. OmaKeel could not tell whether it is your default version, because its version manager's setting is one OmaKeel does not read. A serious security flaw is known in it, and %3 fixes it.",
   "machine.runtime.unsure.nofix.why": "%1 %2 is installed. OmaKeel could not tell whether it is your default version, because its version manager's setting is one OmaKeel does not read. A serious security flaw is known in it, and no fixed release is out yet.",
-  "machine.runtime.unsure.fix": "Check whether you still use %1 %2. If you do, install the fixed release named under Proof & location and switch to it with the tool that installed it. If you do not, remove it. OmaKeel shows no command, because it could not tell whether this is your default."
+  "machine.runtime.unsure.fix": "Check whether you still use %1 %2. If you do, install the fixed release named under Proof & location and switch to it with the tool that installed it. If you do not, remove it. OmaKeel shows no command, because it could not tell whether this is your default.",
+  "machine.runtime.unsure.nofix.fix": "Check whether you still use %1 %2. No fixed release is out yet, so if you do not need it, remove it with the tool that installed it; OmaKeel shows the fix here once one is out. OmaKeel shows no command, because it could not tell whether this is your default.",
+  "posture.machine.found": "%1 dev tools found, not checked",
+  "machine.card.summary.unchecked": "Found %1 developer tools on %2, but none could be checked against a security list.",
+  "machine.card.summary.unchecked.kernel": "Found %1 developer tools, none of which could be checked against a security list, and checked your running kernel (%2) on %3."
 }
