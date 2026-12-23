@@ -806,6 +806,9 @@ ShellRoot {
     return {
       rows: where(function(o) { return o.positionViewAtIndex !== undefined }),
       tiles: where(function(o) { return o.tally !== undefined }),
+      // Each tile's shape and the color it is drawn in, as rendered.
+      tileShapes: glyphs.filter(function(g) { return inside(g, function(o) { return o.tally !== undefined }) !== null })
+        .map(function(g) { return { text: g.text, status: g.status, color: String(g.color) } }),
       posture: where(function(o) { return o.modelData !== undefined && o.modelData !== null && o.modelData.tone !== undefined }),
       urgentGlyphColor: urgentGlyph ? String(urgentGlyph.color) : "",
       titlePx: title.font.pixelSize, captionPx: caption.font.pixelSize,

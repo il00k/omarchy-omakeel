@@ -104,7 +104,12 @@ function withBoard(document, use) {
     const barSlow = (what) => fs.writeFileSync(at("bar-slow-" + what), "")
     const barSaved = () => { try { return fs.readFileSync(at("bar-always"), "utf8").trim() } catch { return null } }
     const scanSlow = () => fs.writeFileSync(at("scan-slow"), "")
-    use({ play, config, barLog, barFails, barSlow, barSaved, scanSlow })
+    // The shell reads the current theme's colors.toml from the home it runs in.
+    const theme = (name) => {
+      fs.mkdirSync(at(".local", "state", "omarchy", "current", "theme"), { recursive: true })
+      fs.copyFileSync(path.join("/usr/share/omarchy/themes", name, "colors.toml"), at(".local", "state", "omarchy", "current", "theme", "colors.toml"))
+    }
+    use({ play, config, barLog, barFails, barSlow, barSaved, scanSlow, theme })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -421,6 +426,42 @@ test("with the default look the board draws every status's shape in the theme's 
     for (const width of look.tileBorders.concat(look.cardBorders)) assert.equal(width, 1)
     assert.deepEqual(barLog(), ["[get][io.github.il00k.omakeel][alwaysShow]"], "the board reads the bar icon setting, and only through omarchy-bar")
   })
+})
+
+// The tile shapes the board drew on an installed theme, by status, with what the theme gives them.
+function themedShapes(name) {
+  let out = null
+  withBoard(lastScan(), ({ play, theme }) => {
+    theme(name)
+    const { look } = play("display-look")
+    out = { look, byStatus: Object.fromEntries(look.tileShapes.map((s) => [s.status, s.color])) }
+  })
+  return out
+}
+
+const hasThemes = ["rose-pine", "catppuccin"].every((name) => fs.existsSync(`/usr/share/omarchy/themes/${name}/colors.toml`))
+
+test("on a real theme, Theme default draws faint status shapes in the text color and keeps the readable ones in the theme's", { skip: skip || (!hasThemes && "the stock themes are not installed") }, () => {
+  const M = require("./load-model").loadModel()
+  const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 })
+  // Rosé Pine Dawn's warning #ea9d34 and muted #cecacd are faint on #faf4ed.
+  // Catppuccin Mocha's urgent #f38ba8 is readable on #1e1e2e.
+  const dawn = themedShapes("rose-pine")
+  const mocha = themedShapes("catppuccin")
+  assert.equal(dawn.look.background, "#faf4ed", "the board ran on Rosé Pine Dawn")
+  assert.equal(mocha.look.background, "#1e1e2e", "the board ran on Catppuccin Mocha")
+  for (const { look, byStatus } of [dawn, mocha]) {
+    const token = { urgent: look.theme.urgent, warning: look.theme.warning, quiet: look.theme.quiet, snoozed: look.theme.quiet, dismissed: look.theme.quiet }
+    assert.deepEqual(Object.keys(byStatus).sort(), ["dismissed", "quiet", "snoozed", "urgent", "warning"])
+    for (const [status, color] of Object.entries(byStatus)) {
+      const readable = M.shapeReadable(rgb(token[status]), rgb(look.background), rgb(look.foreground))
+      assert.equal(color, readable ? token[status] : look.foreground, `${look.background} ${status}: drawn ${color}, theme ${token[status]}`)
+    }
+  }
+  // Both ways happen on screen: the fallback, and the theme's own color.
+  assert.equal(dawn.byStatus.warning, dawn.look.foreground, "Dawn's faint amber gives way to the text color")
+  assert.equal(dawn.byStatus.quiet, dawn.look.foreground, "Dawn's faint gray gives way to the text color")
+  assert.equal(mocha.byStatus.urgent, mocha.look.theme.urgent, "Mocha's readable red keeps the theme's color")
 })
 
 test("Colorblind-safe, Large text and Strong borders draw shapes on rows, tiles and posture, larger text and 2px borders", { skip }, () => {
