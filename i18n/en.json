@@ -457,7 +457,7 @@
   "deep.card.trivy-missing": "Images were not checked, because Trivy is not installed. The command to install it is below.",
   "deep.card.vulns.urgent": "Urgent: images a running container uses, with a security hole attackers use right now: %1.",
   "deep.card.vulns.warning": "Warning: images with a security hole you should fix soon: %1.",
-  "deep.card.vulns.quiet": "For your awareness: images with security holes that have no fix yet, or that no container runs: %1.",
+  "deep.card.vulns.quiet": "For your awareness: images whose security holes have no fix yet, or that no container runs, with none on the exploited list: %1.",
   "deep.cve.description": "A published security hole in software inside this image. Open NVD for details.",
   "deep.card.no-vulns": "No known serious security holes in the images checked (%1 of %2).",
   "deep.card.secrets": "Images with files that look like passwords or keys: %1.",

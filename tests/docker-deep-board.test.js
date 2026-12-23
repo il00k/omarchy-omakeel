@@ -224,7 +224,7 @@ test("the card's security-hole lines take the level, shape and count of the imag
   const hidden = vulns.map((f) => (f.level === "urgent" ? { ...f, dismissed: true } : f))
   assert.ok(!M.deepScanView(doc(hidden), false, t).lines.some((l) => l.status === "urgent"))
   // Quiet holes alone never borrow the warning shape.
-  const quiet = M.deepScanView(doc(vulns.filter((f) => f.level === "quiet")), false, t).lines.filter((l) => /images with security holes/.test(l.text))
+  const quiet = M.deepScanView(doc(vulns.filter((f) => f.level === "quiet")), false, t).lines.filter((l) => /^For your awareness: images/.test(l.text))
   assert.deepEqual(quiet.map((l) => l.status), ["quiet"])
 })
 
