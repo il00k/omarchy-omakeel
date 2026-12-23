@@ -16,7 +16,7 @@ function dockerFinding(kind, params, overrides) {
 function container(name, extra) {
   return Object.assign({
     container: name, image: "nginx:latest", built: "2025-01-02", age: "old", imageId: "0123456789ab",
-    newer: "", compose: false, pinned: false,
+    newer: "", compose: false, pinned: false, moved: false,
   }, extra || {})
 }
 
@@ -39,6 +39,9 @@ const DOCKER_SAMPLES = [
   dockerFinding("docker-image-old", container("pinned-compose", { image: "redis@sha256:" + "b".repeat(64), pinned: true, compose: true }), { fix: null }),
   dockerFinding("docker-image-update", container("cache", { image: "redis:7", age: "" }), { id: "docker:update:cache", fix: "docker pull redis:7" }),
   dockerFinding("docker-image-update", container("cache-compose", { image: "redis:7", age: "", compose: true }), { id: "docker:update:cache-compose", fix: "docker compose -p site pull && docker compose -p site up -d" }),
+  // The image's name now points at a different copy, not a newer one: no command, and never "recreate as before".
+  dockerFinding("docker-image-old", container("moved-old", { moved: true }), { fix: null }),
+  dockerFinding("docker-image-update", container("moved-update", { image: "redis:7", age: "", moved: true }), { id: "docker:update:moved-update", fix: null }),
   // No command to copy: started from an image id, or a name shaped like a key that OmaKeel will not copy.
   dockerFinding("docker-image-old", container("by-id", { image: "image 0123456789ab" }), { fix: null }),
   dockerFinding("docker-image-replaced", container("hidden-compose", { newer: "fedcba987654", compose: true }), { fix: null }),

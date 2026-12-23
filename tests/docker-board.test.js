@@ -73,6 +73,17 @@ test("the fix is a command to copy, and Compose, a pinned image and a replaced c
   assert.match(replaced.guidance, /create it again with the same settings/)
 })
 
+test("when the image's name points at a different copy, the fix says to choose and pin first, never to recreate as before", () => {
+  for (const name of ["moved-old", "moved-update"]) {
+    const plan = M.fixPlan(DOCKER_SAMPLES.find((x) => x.params.container === name), t)
+    assert.equal(plan.command, "", name)
+    assert.match(plan.guidance, /not a newer one/, name)
+    assert.match(plan.guidance, /image id/, name)
+    assert.doesNotMatch(plan.guidance, /same settings/, name)
+    assert.doesNotMatch(plan.guidance, /command shown/, name)
+  }
+})
+
 test("a finding with no command to copy never tells you to run the command shown", () => {
   for (const name of ["by-id", "hidden-compose", "hidden-update"]) {
     const f = DOCKER_SAMPLES.find((x) => x.params.container === name)

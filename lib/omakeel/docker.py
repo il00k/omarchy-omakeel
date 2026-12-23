@@ -372,6 +372,7 @@ def _container_findings(container, hub):
         "container": name, "image": image, "built": container["built"] or "", "age": age,
         "imageId": _short(container["imageId"]), "newer": _short(container["newerLocal"]),
         "compose": bool(container["compose"]), "pinned": container["pinned"],
+        "moved": bool(container["movedLocal"]),
     }
     candidates = [container["composeDir"]]
     if container["newerLocal"]:

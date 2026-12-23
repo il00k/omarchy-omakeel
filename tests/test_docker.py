@@ -499,6 +499,20 @@ class FindingTests(DockerCase):
         self.assertIsNone(finding["fix"], "restarting or pulling could switch it to the other, older image")
         self.assertIn("now points at a different image", finding["evidence"]["proof"])
         self.assertIn("not a newer one", finding["evidence"]["proof"])
+        self.assertIs(finding["params"]["moved"], True, "the board needs to know, so it never says to recreate it as before")
+
+    def test_a_moved_name_with_a_newer_copy_on_docker_hub_is_marked_moved_too(self):
+        self.set_switches("docker_updates")
+        running = self.docker.image(1, [], age_days=20, digests=["nginx@" + image_id(1)])
+        self.docker.image(2, ["nginx:latest"], age_days=800)
+        self.docker.container(1, "web", running, "nginx")
+        self.hub[HubTests.URL] = hub_page(image_id(9))
+        finding = self.docker_findings(self.scan())["docker:update:web"]
+        self.assertEqual((finding["params"]["moved"], finding["fix"]), (True, None))
+
+    def test_an_image_whose_name_did_not_move_is_not_marked_moved(self):
+        self.web_container(age_days=400)
+        self.assertIs(self.docker_findings(self.scan())["docker:image:web"]["params"]["moved"], False)
 
     def test_a_tag_moved_to_an_image_with_no_usable_date_is_not_called_newer(self):
         running = self.docker.image(1, [], age_days=20)
