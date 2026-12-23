@@ -13,7 +13,7 @@ OmaKeel never changes anything on its own. It looks, tells you what it found, an
 5. **Pick a finding.** Click it, or press `j` and `k`. Its detail on the right has these cards:
    - **Overview** says what was found and why it matters.
    - **Proof & location** shows what OmaKeel saw and where, such as a file and line. A key or password is always shown as `[redacted]`.
-   - **CVEs** (package findings only) lists each known flaw, with links to the Arch Security Tracker and NVD.
+   - **CVEs** (package findings, and image findings from the deep Docker scan) lists each known flaw. A package's CVE links to the Arch Security Tracker and NVD; a CVE inside a Docker image links to NVD only.
    - **Recommended fix** says what to do.
 6. **Choose how to fix it.** OmaKeel never runs a fix for you:
    - **Copy fix** copies a command. It shows only when the fix has a command. Paste it into a terminal, read it, and run it yourself. Some findings have no command. For drift you reviewed and trust, press **Pin this change** instead. See [Pin a change you trust](#pin-a-change-you-trust).
@@ -105,7 +105,12 @@ These cards appear only after you turn on **Deep Docker security scan** on the *
 
 A **CVE** is a security hole that has been published, with an id such as `CVE-2026-1111`. **Trivy** is the tool that reads your images and lists them. Install it with `sudo pacman -Syu --needed trivy` (OmaKeel shows the command and never runs it).
 
-- **"… has known security holes: N critical, N high"** (`docker:vuln:<image id>`): software inside the image has published security holes. The **CVEs** card lists each one, the software it is in, and the version that fixes it. **Urgent** ▲ means one of them is on the US government's list of holes attackers use right now (KEV) and a running container uses the image. **Warning** ◆ means a fix exists and a running container uses the image. **Quiet** ● means there is no fix yet, or no container runs the image. To fix it, download the newest copy of the image (`docker pull <name>`, the command shown) and start its containers again from it, the same way as for an old image above. If the image was built on this computer, build it again instead, for example with `docker compose build --pull`. If the newest copy still has the hole, its makers have not fixed it yet.
+- **"… has known security holes: N critical, N high"** (`docker:vuln:<image id>`): software inside the image has published security holes. The **CVEs** card lists each one, the software it is in, and the version that fixes it. **Urgent** ▲ means one of them is on the US government's list of holes attackers use right now (KEV) and a running container uses the image. **Warning** ◆ means a KEV hole in an image no container runs, or a hole with a fix in an image a running container uses. **Quiet** ● means everything else: no fix yet, or no container runs the image. The fix depends on the image:
+  - Usually: download the newest copy (`docker pull <name>`, the command shown) and start its containers again from it, the same way as for an old image above.
+  - Built on this computer: build it again, for example with `docker compose build --pull`. No download command is shown.
+  - A running container pinned to one exact copy (`@sha256:` in its name): no download command is shown, because downloading again gives the same copy. Change the pin to a newer copy.
+  - No fix yet: no command is shown. Check again later; the card wakes up when a fix appears.
+  - If the newest copy still has the hole, its makers have not fixed it yet.
 - **"… holds files that look like passwords or keys"** (Warning): Trivy found a file inside the image that looks like it holds a password, token or private key. Anyone with a copy of the image can read it. OmaKeel shows only where the file is and what kind of key it looks like, never the key. If it is a real key, change it where it is used and remove the file from the image. Public images sometimes ship harmless test keys: if so, choose **Dismiss as expected**.
 - **"… is built to run as root, the all-powerful user"** (Quiet): the image does not name a normal user. Many official images work this way. Prefer a version that runs as a normal user, or start the container with `--user 1000:1000` if the program still works.
 - **"… has risky build settings"** (Quiet): other settings in how the image was built go against common safety advice. They are listed under **Proof & location**.
@@ -281,6 +286,7 @@ Each check has an **On** or **Off** switch and a hint that says what it reads or
 | **Firmware updates (fwupd)** | `firmware` | Off |
 | **Stale apps** | `stale_apps` | Off |
 | **Newer Docker images online** | `docker_updates` | Off |
+| **Deep Docker security scan** (in review, coming in v1.5.0) | `docker_deep` | Off |
 
 When a switched-on check needs a tool that is not installed, the tab also shows **Install a tool to enable a check**. **Copy command** copies the install command. OmaKeel never runs it. See [Opt-in intelligence](intel.md) for what each opt-in check sends.
 
@@ -349,7 +355,7 @@ A button appears only when it applies to the selected finding. The copy buttons 
 
 Under these buttons, the board says what the last pin, dismissal, or restore did, in words: for example "Pinning…", "Dismissed as expected.", "Restored.", or "Could not pin:" followed by the reason.
 
-In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. An underlined OWASP tag opens its reference page.
+In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. For a CVE inside a Docker image there is no Arch link: the id and **NVD** both open NVD. An underlined OWASP tag opens its reference page.
 
 ### Send to agent
 
@@ -466,7 +472,7 @@ If you set `XDG_STATE_HOME` or `XDG_CONFIG_HOME`, OmaKeel uses those folders ins
 - [Installation](installation.md): requirements, the daily timer, the pacman hook, updating, and removing
 - [Scoring rules](scoring.md): what each level means and why
 - [AI agent and MCP audit](agent-audit.md): what is read, and the pinned baseline
-- [Opt-in intelligence](intel.md): the five checks that are off by default
+- [Opt-in intelligence](intel.md): the seven checks that are off by default
 - [The board](board.md): how the board works in detail
 - [Snoozes](snoozes.md): when a snooze or a dismissal wakes early
 - [Architecture](architecture.md): the scanner, the bar widget, the board, and the data files

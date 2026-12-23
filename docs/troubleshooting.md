@@ -150,7 +150,7 @@ A click on the bar icon still opens the compact peek. The shell summon command o
 
 ## A CVE link does not open
 
-The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** and **NVD** links beside it do the same. Ids that fail that check are left off the list.
+The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** link beside it does the same, and **NVD** opens NVD. A CVE inside a Docker image, from the deep Docker scan, has no Arch link: its id and **NVD** open NVD. Ids that fail that check are left off the list.
 
 A CVE whose description says "Arch did not list a type. Open the tracker for details." means arch-audit did not report an advisory type for it. That is a gap in the advisory data, not a problem on your machine.
 

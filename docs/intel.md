@@ -237,7 +237,10 @@ OmaKeel never runs it, and it never installs anything.
 
 Each intelligence finding has the usual fields (`id`, `kind`, `level`, `params`,
 `installed`, `fixed`, `fix`, `reach`, `candidates`, `evidence`). `reach` is
-always `none`, and `fix` is only set on the two tool notices. `params` lists
+`none`, except for the deep Docker scan's cards, where it is `container` (a
+running container uses the image) or `image`. `fix` is set only on the tool
+notices with an install command and on the deep scan's image cards that offer
+a download. `params` lists
 the values the i18n strings fill, in order: `%1`, `%2`, `%3`.
 
 Each kind's `.fix` key is the Recommended fix card's guidance, filled from the same `params`.

@@ -722,7 +722,7 @@ for (const [name, look] of LOOKS) {
         else if (finding.level !== "urgent") assert.equal(card.dismiss, true, `${card.id} offers Dismiss as expected`)
       }
       assert.ok(p.cards.some((c) => c.row.text === "\u25B2"), "known-exploited is Urgent, drawn as \u25B2")
-      assert.ok(p.focus && p.focus.ring, "Tab reaches Dismiss as expected and draws its ring")
+      assert.ok(p.focus && p.focus.ring, `Tab reaches Dismiss as expected and draws its ring: ${p.tabs.length} stops, ${JSON.stringify(p.tabs.slice(0, 12))} … ${JSON.stringify(p.tabs.slice(-8))}`)
       const deep = p.deep
       assert.ok(deep, "the Checks tab shows the Deep Docker security scan card")
       assert.equal(deep.toggle, true, "its switch is listed")

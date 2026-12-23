@@ -534,7 +534,8 @@ function cveLinks(finding, t) {
       advisory: typeof detail.advisory === "string" ? detail.advisory : "",
       fixed: typeof detail.fixed === "string" && detail.fixed !== "" ? detail.fixed : null,
       status: typeof detail.status === "string" ? detail.status : "",
-      description: typeText(detail.type, tr),
+      // An image's CVE is not an Arch advisory, so it never borrows Arch's wording.
+      description: finding.kind === "docker-image-vulns" ? tr("deep.cve.description") : typeText(detail.type, tr),
       cvss: typeof circl.cvss === "number" && isFinite(circl.cvss) && circl.cvss >= 0 && circl.cvss <= 10
         ? Math.round(circl.cvss * 10) / 10 : null,
       circlSummary: typeof circl.summary === "string" ? clip(circl.summary, 240) : "",
@@ -1665,8 +1666,13 @@ function deepScanView(doc, busy, t) {
     if (raw.host !== "failed" && n("hostNetwork") > 0) line("quiet", "deep.card.host-network", [n("hostNetwork")])
     if (raw.trivy === "missing") line("unknown", "deep.card.trivy-missing")
     else {
-      if (n("withVulns") > 0) line("warning", "deep.card.vulns", [n("withVulns"), n("read"), n("images")])
-      else if (n("read") > 0) line("ok", "deep.card.no-vulns", [n("read"), n("images")])
+      // One line per level the image cards really have, with that level's shape, counted from the cards.
+      var holes = deepHoleLevels(doc)
+      if (holes.urgent > 0) line("urgent", "deep.card.vulns.urgent", [holes.urgent])
+      if (holes.warning > 0) line("warning", "deep.card.vulns.warning", [holes.warning])
+      if (holes.quiet > 0) line("quiet", "deep.card.vulns.quiet", [holes.quiet])
+      if (holes.urgent + holes.warning + holes.quiet === 0 && n("withVulns") === 0 && n("read") > 0)
+        line("ok", "deep.card.no-vulns", [n("read"), n("images")])
       if (n("withSecrets") > 0) line("warning", "deep.card.secrets", [n("withSecrets")])
       if (n("pending") > 0) line("unknown", "deep.card.pending", [n("pending")])
       if (n("failed") > 0) line("unknown", "deep.card.failed", [n("failed")])
@@ -1684,6 +1690,20 @@ function deepScanView(doc, busy, t) {
     lastRead: on && typeof last === "number" && isFinite(last) && last > 0 ? last : 0,
     covers: tr("deep.card.covers")
   }
+}
+
+// How many image security-hole cards are shown at each level. Snoozed and
+// dismissed cards are hidden on purpose, so they are left out.
+function deepHoleLevels(doc) {
+  var out = { urgent: 0, warning: 0, quiet: 0 }
+  var list = doc && Array.isArray(doc.findings) ? doc.findings : []
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i]
+    if (!f || f.kind !== "docker-image-vulns") continue
+    var status = rowStatus(f)
+    if (out.hasOwnProperty(status)) out[status]++
+  }
+  return out
 }
 
 // ---- end of the deep Docker scan card

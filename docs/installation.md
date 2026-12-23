@@ -13,6 +13,7 @@ OmaKeel needs Omarchy 4.6.1 or later. Its scanner uses only the Python 3 standar
 | Firewall state | `ufw` | Optional. Without it, OmaKeel reports the firewall as not installed |
 | Docker ports, and Docker containers and images (on by default), plus Newer Docker images online (off by default, needs the internet) | `docker`, already there if you use Docker (your user must reach the daemon, usually through the `docker` group) | Optional. Without Docker, these checks say nothing. Do not install Docker just for OmaKeel |
 | Copy-to-clipboard for fixes | `wl-clipboard` (`wl-copy`) | Optional |
+| Deep Docker security scan, images part (off by default; in review, coming in v1.5.0) | `trivy` (`sudo pacman -Syu --needed trivy`) | Optional. Without it, that scan still checks running containers' settings and shows a quiet note with the install command |
 
 Install the optional package checker and the mirror check with:
 

@@ -190,15 +190,16 @@ test("the Checks card says off, scanning, or what was found, each line with a sh
   assert.match(off.lines[0].text, /^Off\./)
   assert.equal(off.lastRead, 0)
   assert.deepEqual(card({ docker_deep: true }, DEEP_VIEW, true).lines, [{ status: "scanning", text: en["deep.card.scanning"] }])
-  const on = card({ docker_deep: true }, DEEP_VIEW, false)
-  assert.deepEqual(on.lines.map((l) => l.status), ["warning", "warning", "warning", "unknown", "unknown"])
+  const on = M.deepScanView({ config: { docker_deep: true }, dockerDeep: DEEP_VIEW, findings: DEEP_SAMPLES }, false, t)
+  assert.deepEqual(on.lines.map((l) => l.status), ["warning", "urgent", "warning", "quiet", "warning", "unknown", "unknown"])
   assert.equal(on.lines[0].text, "Running containers with settings that give them power over your computer: 2 of 3.")
-  assert.equal(on.lines[1].text, "Images with known security holes: 2 of the 3 checked.")
+  assert.match(on.lines[1].text, /^Urgent: .*attackers use right now: 1\.$/)
   assert.equal(on.lastRead, DEEP_VIEW.lastRead)
   assert.match(on.covers, /does not cover what programs inside a running container are doing right now/)
   assert.match(on.covers, /software outside Docker/)
   for (const line of on.lines) assert.ok(M.statusGlyph(line.status), line.status)
   const clean = card({ docker_deep: true }, { ...DEEP_VIEW, risky: 0, withVulns: 0, withSecrets: 0, pending: 0, failed: 0 }, false)
+  assert.match(clean.lines[1].text, /^No known serious security holes/)
   assert.deepEqual(clean.lines.map((l) => l.status), ["ok", "ok"])
   const missing = card({ docker_deep: true }, { ...DEEP_VIEW, trivy: "missing" }, false)
   assert.match(missing.lines[1].text, /Trivy is not installed/)
@@ -209,6 +210,30 @@ test("the Checks card says off, scanning, or what was found, each line with a sh
   assert.match(card({ docker_deep: true, docker: false }, DEEP_VIEW, false).lines[0].text, /Turn on Docker containers and images/)
   assert.match(card({ docker_deep: true }, { state: "no-docker" }, false).lines[0].text, /Docker is not installed/)
   assert.match(card({ docker_deep: true }, undefined, false).lines[0].text, /Not scanned yet/)
+})
+
+test("the card's security-hole lines take the level, shape and count of the image cards themselves", () => {
+  const vulns = DEEP_SAMPLES.filter((f) => f.kind === "docker-image-vulns")
+  const doc = (findings) => ({ config: { docker_deep: true }, dockerDeep: DEEP_VIEW, findings })
+  const lines = M.deepScanView(doc(vulns), false, t).lines.filter((l) => /^(Urgent|Warning|For your awareness): images/.test(l.text))
+  const count = (level) => vulns.filter((f) => f.level === level).length
+  assert.deepEqual(lines.map((l) => [l.status, l.text.endsWith(": " + count(l.status) + ".")]),
+    [["urgent", true], ["warning", true], ["quiet", true]])
+  assert.equal(M.statusGlyph(lines[0].status), "\u25B2", "Urgent is drawn as \u25B2, never as a warning")
+  // A dismissed card is hidden on purpose, so it is not counted.
+  const hidden = vulns.map((f) => (f.level === "urgent" ? { ...f, dismissed: true } : f))
+  assert.ok(!M.deepScanView(doc(hidden), false, t).lines.some((l) => l.status === "urgent"))
+  // Quiet holes alone never borrow the warning shape.
+  const quiet = M.deepScanView(doc(vulns.filter((f) => f.level === "quiet")), false, t).lines.filter((l) => /images with security holes/.test(l.text))
+  assert.deepEqual(quiet.map((l) => l.status), ["quiet"])
+})
+
+test("an image's CVE rows never use Arch's wording", () => {
+  for (const link of M.cveLinks(sample("docker-image-vulns"), t)) {
+    assert.doesNotMatch(link.description, /Arch/)
+    assert.match(link.description, /inside this image\. Open NVD/)
+  }
+  assert.match(M.cveLinks({ kind: "cve-package", cves: ["CVE-2026-1111"] }, t)[0].description, /Arch/)
 })
 
 test("a corrupt summary never prints NaN, a negative or a raw value", () => {
