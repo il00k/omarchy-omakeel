@@ -910,6 +910,32 @@ class ReviewTests(DeepCase):
         # Proves nothing: a snooze on a risky-settings card under it is kept.
         self.assertNotIn(dockerscan.PRIVILEGED_PREFIX, model.settled(self.facts_now()))
 
+    def test_a_privileged_container_with_a_name_too_long_to_read_is_counted_never_all_clear(self):
+        # Docker allows names past the 128 characters OmaKeel reads, so that container is left out.
+        self.shop(1)
+        image = self.docker.image(2, ["tools:latest"])
+        self.docker.container(2, "x" * 129, image, "tools:latest")
+        self.docker.containers[-1].update(privileged=True, mounts=[("/var/run/docker.sock", "/var/run/docker.sock")])
+        self.turn_on()
+        view = self.scan()["dockerDeep"]
+        self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (False, 1, 1))
+        self.assertNotIn(dockerscan.PRIVILEGED_PREFIX, model.settled(self.facts_now()))
+
+    def test_running_containers_past_the_cap_are_counted_never_all_clear(self):
+        for n in (1, 2, 3):
+            self.shop(n)
+        self.turn_on()
+        with mock.patch.object(docker, "MAX_CONTAINERS", 2):
+            view = self.scan()["dockerDeep"]
+        self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (False, 1, 2))
+
+    def test_when_every_running_container_is_read_the_check_is_complete(self):
+        self.shop(1)
+        self.shop(2)
+        self.turn_on()
+        view = self.scan()["dockerDeep"]
+        self.assertEqual((view["hostComplete"], view["hostUnchecked"], view["containers"]), (True, 0, 2))
+
     def facts_now(self):
         return collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW,
                                      collect.state.Paths(self.machine.env), self.machine.deps())

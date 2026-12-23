@@ -152,7 +152,7 @@ def run_read_only(run, *words):
 
 def off(state="off", reason=""):
     return {"state": state, "reason": reason, "complete": False, "containers": [], "dangling": {"count": 0, "bytes": 0},
-            "images": {}, "hub": {"state": "off", "complete": False, "latest": {}}}
+            "images": {}, "running": 0, "hub": {"state": "off", "complete": False, "latest": {}}}
 
 
 def split_reference(reference):
@@ -274,6 +274,8 @@ def gather(run, now):
         except parse.ParseError:
             return off("failed", "unreadable")
     ids = list(dict.fromkeys(listings[0] + listings[1]))
+    # Every running container Docker listed, also one whose details are later left out.
+    running = len(listings[0])
     complete = len(ids) <= MAX_CONTAINERS
     state, reason, containers, whole = inspect(run, "container", CONTAINER_FORMAT, parse.parse_docker_containers, ids[:MAX_CONTAINERS])
     if state != "ok":
@@ -311,6 +313,7 @@ def gather(run, now):
     # The images the opt-in deep scan may read: every one a container uses or a name points at.
     facts["images"] = {image_id: {"tags": image["tags"], "digests": image["digests"]}
                        for image_id, image in images.items() if image["tags"] or image_id in used}
+    facts["running"] = running
     return facts
 
 

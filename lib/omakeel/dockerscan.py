@@ -470,15 +470,22 @@ def _targets(posture):
 
 
 def _host(run, posture):
+    """The risky settings of every running container posture could read.
+
+    unchecked counts the running containers Docker listed whose settings were
+    not read: a name or line posture could not read, past its cap, more than
+    MAX_MOUNTS mounts, or gone. Any of them makes the check incomplete.
+    """
     ids = [c["id"] for c in posture.get("containers") or [] if c.get("id")]
-    if not ids:
-        return {"state": "ok", "complete": posture.get("complete", False), "containers": []}
-    state_name, reason, found, whole = docker.inspect(run, "container", docker.HOST_FORMAT, parse_host, ids)
-    if state_name != "ok":
-        return {"state": "failed", "reason": reason or state_name, "complete": False, "containers": []}
-    return {"state": "ok", "complete": bool(whole and posture.get("complete")),
-            # Running containers whose settings could not be read (too many mounts, gone, or odd output).
-            "unchecked": max(0, len(ids) - len(found)),
+    listed = max(posture.get("running", 0), len(ids))
+    found = []
+    if ids:
+        state_name, reason, found, whole = docker.inspect(run, "container", docker.HOST_FORMAT, parse_host, ids)
+        if state_name != "ok":
+            return {"state": "failed", "reason": reason or state_name, "complete": False, "unchecked": listed,
+                    "containers": []}
+    unchecked = max(0, listed - len(found))
+    return {"state": "ok", "complete": unchecked == 0 and bool(posture.get("complete")), "unchecked": unchecked,
             "containers": sorted(found, key=lambda c: c["name"])}
 
 

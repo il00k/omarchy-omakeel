@@ -464,7 +464,7 @@
   "deep.card.pending": "Images waiting for the next scan, because they did not fit in this one's time: %1.",
   "deep.card.failed": "Images that could not be checked: %1. Their cards say why.",
   "deep.card.host-unchecked": "Running containers whose settings could not be read, so this is not an all clear: %1.",
-  "deep.card.host-partial": "Not every running container could be checked for risky settings (more than 200 are running), so this is not an all clear.",
+  "deep.card.host-partial": "Not every running container could be checked for risky settings, so this is not an all clear.",
   "deep.card.host-network": "Running containers sharing your computer's network directly: %1. This is for your awareness.",
   "deep.card.over": "Images not checked, because OmaKeel reads at most 40 (running containers' images first): %1.",
   "deep.card.no-kev": "CISA's list of exploited security holes could not be read, so no image card could be marked Urgent on this scan.",
