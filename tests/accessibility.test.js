@@ -238,6 +238,36 @@ test("displaySettings reads each choice and falls back to the default on anythin
   assert.deepEqual(M.DISPLAY_DEFAULT, fallback)
 })
 
+test("in Theme default every status shape clears 3:1: the theme's color where it can, else the text color", () => {
+  const rgb = (hex) => { const [r, g, b] = channels(hex); return { r, g, b } }
+  const hex = (c) => "#" + [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")
+  const fallbacks = []
+  for (const [name, theme] of Object.entries(themes())) {
+    const bg = rgb(theme.background)
+    const fg = rgb(theme.foreground)
+    for (const token of ["urgent", "warning", "accent", "muted"]) {
+      const color = rgb(theme[token])
+      const readable = M.shapeReadable(color, bg, fg)
+      const shape = readable ? color : fg
+      if (!readable) fallbacks.push(`${name} ${token}`)
+      // The shape on the background, on its own tint, and on a selected row.
+      for (const [where, surface] of [["background", bg], ["tint", M.blend(color, bg, M.SHAPE_TINT)], ["selected row", M.blend(fg, bg, M.SHAPE_ROW)]]) {
+        const ratio = contrast(hex(shape), hex(surface))
+        assert.ok(ratio >= MIN_UI_RATIO, `${name} ${token} shape on the ${where}: ${ratio.toFixed(2)}:1`)
+      }
+    }
+  }
+  // The faint tokens the reviews measured take the text color: muted on every
+  // stock theme, and rose-pine-dawn's and catppuccin-latte's warning.
+  for (const name of ["catppuccin-mocha muted", "matte-black muted", "rose-pine-dawn muted", "rose-pine-dawn warning", "catppuccin-latte warning"]) {
+    assert.ok(fallbacks.includes(name), `${name} falls back: ${JSON.stringify(fallbacks)}`)
+  }
+  // The helpers agree with the test's own WCAG math.
+  assert.ok(Math.abs(M.contrastRatio(rgb("#000000"), rgb("#ffffff")) - 21) < 0.01)
+  const pair = ["#56b4e9", "#1e1e2e"]
+  assert.ok(Math.abs(M.contrastRatio(rgb(pair[0]), rgb(pair[1])) - contrast(...pair)) < 0.01)
+})
+
 test("with default settings the board keeps the theme's own colors, normal text and borders", () => {
   const display = M.displaySettings(null)
   assert.equal(M.statusPalette(display.palette, false), null)

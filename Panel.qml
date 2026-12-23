@@ -763,6 +763,13 @@ Item {
     return root.statusColor(level === "urgent" || level === "warning" ? level : "quiet")
   }
 
+  // A state's shape color: the palette's, measured to clear 3:1, or the
+  // theme's where it clears 3:1 here, else the text color.
+  function shapeColor(state) {
+    var color = root.statusColor(state)
+    return root.statusColors !== null || Model.shapeReadable(color, root.background, root.foreground) ? color : root.foreground
+  }
+
   function toneColor(tone) {
     return root.statusColor(Model.toneStatus(tone))
   }
@@ -814,7 +821,7 @@ Item {
     visible: text !== ""
     textFormat: Text.PlainText
     text: Model.statusGlyph(status)
-    color: root.statusColor(status)
+    color: root.shapeColor(status)
     font.family: Style.font.family
     font.pixelSize: root.px(Style.font.body)
     font.bold: true

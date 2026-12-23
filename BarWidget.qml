@@ -197,12 +197,20 @@ BarWidget {
     readonly property color urgent: root.statusColors ? root.statusColors.urgent : root.themeStatus.urgent
     readonly property color warning: root.statusColors ? root.statusColors.warning : root.themeStatus.warning
     readonly property color quiet: root.statusColors ? root.statusColors.quiet : root.themeStatus.quiet
+    readonly property color ok: root.statusColors ? root.statusColors.ok : root.themeStatus.ok
   }
 
   function levelColor(level) {
     if (level === "urgent") return statusPaint.urgent
     if (level === "warning") return statusPaint.warning
     return statusPaint.quiet
+  }
+
+  // A shape's color: the palette's, or the theme's where it clears 3:1 on
+  // the card, else the card's text color.
+  function shapeColor(state) {
+    var color = state === "ok" ? statusPaint.ok : root.levelColor(state)
+    return root.statusColors !== null || Model.shapeReadable(color, Commons.Color.popups.background, root.textColor) ? color : root.textColor
   }
 
   // A pixel size at the picked text size.
@@ -329,7 +337,7 @@ BarWidget {
       horizontalAlignment: Text.AlignHCenter
       textFormat: Text.PlainText
       text: Model.statusGlyph(row.finding.level)
-      color: root.levelColor(row.finding.level)
+      color: root.shapeColor(row.finding.level)
       font.family: Style.font.family
       font.pixelSize: root.px(Style.font.body)
       font.bold: true

@@ -411,7 +411,11 @@ test("with the default look the board draws every status's shape in the theme's 
     assert.ok(look.rows.includes("\u25B2"), "an urgent row shows \u25B2 in Theme default too")
     assert.deepEqual(look.tiles, ["\u25B2", "\u25C6", "\u25CF", "\u25CF", "\u25CB"], "each count tile leads with its level's shape")
     assert.equal(look.posture.length, 3, "each posture item shows its shape")
-    assert.equal(look.urgentGlyphColor, look.theme.urgent, "the shape is drawn in the theme's own urgent color")
+    // The theme's own urgent where it clears 3:1 for a shape, else the text color.
+    const M = require("./load-model").loadModel()
+    const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 })
+    const readable = M.shapeReadable(rgb(look.theme.urgent), rgb(look.background), rgb(look.foreground))
+    assert.equal(look.urgentGlyphColor, readable ? look.theme.urgent : look.foreground, `the urgent shape: ${JSON.stringify(look.theme)} on ${look.background}`)
     assert.deepEqual(look.tints.slice(0, 3), [look.theme.urgent, look.theme.warning, look.theme.quiet], "the tiles keep the theme's colors")
     assert.equal(look.foreground, look.themeForeground)
     for (const width of look.tileBorders.concat(look.cardBorders)) assert.equal(width, 1)

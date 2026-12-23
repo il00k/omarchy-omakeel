@@ -814,7 +814,8 @@ ShellRoot {
       tints: tiles.map(function(t) { return String(t.tint) }),
       theme: { urgent: String(Commons.Color.urgent), warning: String(Commons.Color.warning), quiet: String(Commons.Color.muted) },
       light: board.item.lightSurface,
-      foreground: String(board.item.foreground), themeForeground: String(Commons.Color.popups.text)
+      foreground: String(board.item.foreground), themeForeground: String(Commons.Color.popups.text),
+      background: String(board.item.background)
     }
   }
 

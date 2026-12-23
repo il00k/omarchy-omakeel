@@ -1621,8 +1621,43 @@ function toneStatus(tone) {
 // channels 0 to 1 as a Qt color gives them. A light surface takes the darker
 // colors of each palette.
 function isLight(r, g, b) {
+  return luminance(r, g, b) > 0.179
+}
+
+// WCAG relative luminance of sRGB channels 0 to 1.
+function luminance(r, g, b) {
   var lin = function (c) { return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.179
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+// The WCAG contrast ratio of two colors given as { r, g, b }, 0 to 1.
+function contrastRatio(a, b) {
+  var la = luminance(a.r, a.g, a.b)
+  var lb = luminance(b.r, b.g, b.b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+// fg at alpha over bg, as Qt draws a tint.
+function blend(fg, bg, alpha) {
+  return { r: fg.r * alpha + bg.r * (1 - alpha), g: fg.g * alpha + bg.g * (1 - alpha), b: fg.b * alpha + bg.b * (1 - alpha) }
+}
+
+// The tints a shape sits on: its own status tint, at most 0.2, and a
+// selected row, the text color at 0.12.
+var SHAPE_TINT = 0.2
+var SHAPE_ROW = 0.12
+// 3:1 with a little room, since Qt draws the tints in 8-bit color, which can
+// round a pair that is just over 3:1 to just under it.
+var SHAPE_MIN = 3.1
+
+// Whether a theme's status color can draw a status shape: it must clear 3:1
+// (WCAG 1.4.11) on the background, on its own tint and on a selected row. A
+// faint theme color, such as a muted gray, cannot carry a status alone, so
+// the shape then takes the text color and the tint keeps the theme's color.
+function shapeReadable(color, background, text) {
+  var surfaces = [background, blend(color, background, SHAPE_TINT), blend(text, background, SHAPE_ROW)]
+  for (var i = 0; i < surfaces.length; i++) if (contrastRatio(color, surfaces[i]) < SHAPE_MIN) return false
+  return true
 }
 
 // The status colors of the accessible palettes, for dark and light surfaces.
