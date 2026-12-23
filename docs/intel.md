@@ -31,7 +31,7 @@ prints them all. The same file holds the saved board size (see
 | `firmware` | off | Nothing leaves the machine. It runs `fwupdmgr get-updates --json`. | Nothing | One quiet notice, `tool-fwupd-missing` or `tool-fwupd-failed`. |
 | `stale_apps` | off | Nothing leaves the machine. It reads files only. | Nothing | Nothing to show when a folder is missing. |
 | `docker_updates` | off | The name and tag of each image your running containers follow on Docker Hub (for example `library/nginx:latest`), at most 20 per scan, to `hub.docker.com`. | 24 hours, `~/.cache/omakeel/dockerhub.json` | One quiet notice, `tool-docker-hub-unavailable`. Local Docker findings stay as they were. |
-| `docker_deep` | off | Nothing of yours. Trivy downloads its own list of known security holes (about 50 to 80 MB) at most once a day, and reads your images from Docker on this computer. | 24 hours per image id, `~/.cache/omakeel/docker-deep.json`; Trivy keeps its list in `~/.cache/trivy` | One quiet notice each: `tool-trivy-missing`, `tool-trivy-db-stale` or `tool-trivy-db-failed`, `tool-docker-scan-failed` for one image, `tool-docker-scan-pending`, `tool-docker-host-failed`. |
+| `docker_deep` | off | Nothing of yours. Trivy downloads its own list of known security holes (about 50 to 80 MB) at most once a day, and reads your images from Docker on this computer. | 24 hours per image id, `~/.cache/omakeel/docker-deep.json`; Trivy keeps its list in `~/.cache/trivy` | One quiet notice each: `tool-trivy-missing`, `tool-trivy-db-stale` or `tool-trivy-db-failed`, `tool-docker-scan-failed` for one image, `tool-docker-scan-pending`, `tool-docker-scan-over`, `tool-docker-images-unread`, `tool-docker-host-failed`, `tool-docker-host-partial`, `tool-docker-kev-unavailable` (Host CVEs off) and `tool-docker-deep-blocked`. All but `tool-trivy-db-stale` turn the bar to **?**. |
 
 The local Docker check, `docker`, is not one of these switches: it is on by
 default, sends nothing, and runs only read-only Docker commands. See
@@ -291,8 +291,8 @@ an id: `docker:vuln:<image id>`, `docker:secret:<image id>`,
 `docker:root:<image id>`, `docker:misconfig:<image id>`, and
 `tool:docker-scan:<image id>`. Its container ids name the container:
 `docker:privileged:<name>`, `docker:socket:<name>`, `docker:hostnet:<name>`.
-Its notices are `tool:trivy`, `tool:trivy-db`, `tool:docker-scan-pending` and
-`tool:docker-host`, `tool:docker-host-partial`, `tool:docker-scan-over`, `tool:docker-kev`, `tool:docker-images-unread` and `tool:docker-deep`. Whether a container runs the image is kept outside
+Its notices are `tool:trivy-missing`, `tool:trivy-db`, `tool:docker-scan-pending` and
+`tool:docker-host-failed`, `tool:docker-host-partial`, `tool:docker-scan-over`, `tool:docker-kev`, `tool:docker-images-unread` and `tool:docker-deep`. Whether a container runs the image is kept outside
 `params`, so a container stopping never wakes a snooze on its image.
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.

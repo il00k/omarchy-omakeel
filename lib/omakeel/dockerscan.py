@@ -71,19 +71,22 @@ SOCKET_PREFIX = "docker:socket:"
 HOSTNET_PREFIX = "docker:hostnet:"
 IMAGE_PREFIXES = (VULN_PREFIX, SECRET_PREFIX, ROOT_PREFIX, MISCONFIG_PREFIX)
 HOST_PREFIXES = (PRIVILEGED_PREFIX, SOCKET_PREFIX, HOSTNET_PREFIX)
-TRIVY_ID = "tool:trivy"
+TRIVY_ID = "tool:trivy-missing"
 DB_ID = "tool:trivy-db"
 SCAN_FAILED_PREFIX = "tool:docker-scan:"
 PENDING_ID = "tool:docker-scan-pending"
-HOST_FAILED_ID = "tool:docker-host"
+HOST_FAILED_ID = "tool:docker-host-failed"
 HOST_PARTIAL_ID = "tool:docker-host-partial"
 OVER_ID = "tool:docker-scan-over"
 KEV_ID = "tool:docker-kev"
 BLOCKED_ID = "tool:docker-deep"
 UNREAD_IMAGES_ID = "tool:docker-images-unread"
+# Every notice id (NOTICE_IDS, below). None is a prefix of another, so a settled id never settles a different one.
 # Docker answered, but refused or failed: the deep scan could not run, which is a gap, never an all clear.
 # Docker not installed or not running is not: no container runs and no image can be used.
 BLOCKED_STATES = ("denied", "failed")
+NOTICE_IDS = (TRIVY_ID, DB_ID, PENDING_ID, HOST_FAILED_ID, HOST_PARTIAL_ID, OVER_ID, KEV_ID, BLOCKED_ID,
+              UNREAD_IMAGES_ID)
 
 # Trivy's id for "the image runs as root". Its other build checks share one card.
 ROOT_CHECKS = ("DS-0002", "DS002", "AVD-DS-0002")
@@ -266,6 +269,16 @@ def _rank(vuln):
     return (-SEVERITY_RANK[vuln["severity"]], vuln["fixed"] == "", vuln["id"], vuln["pkg"])
 
 
+def _entries(result, key):
+    """A result's list of entries for key: absent or null is none; anything but a list of objects is refused."""
+    value = result.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        raise parse.ParseError(f"Trivy's {key} are not a list of objects")
+    return value
+
+
 def parse_report(text, image_id):
     """The allowlisted findings of one Trivy JSON report. Raises ParseError for anything that is not one.
 
@@ -282,37 +295,44 @@ def parse_report(text, image_id):
         raise parse.ParseError("Trivy did not print JSON") from None
     if not isinstance(data, dict):
         raise parse.ParseError("Trivy's report is not an object")
-    # Fails closed: only Trivy's own report for this image counts as read. Trivy leaves out an empty Results list,
-    # so a clean image is a report that names the image and has none; {} or a report for another image is not.
+    # Fails closed: only Trivy's own report for this image counts as read. Real Trivy 0.77 always writes a Results
+    # list, also for a clean image (an os-pkgs entry with no holes, and the image config entry), so a report with
+    # no Results, an entry that is not an object, or a field of the wrong type is "could not check", never clean.
     metadata = data.get("Metadata") if isinstance(data.get("Metadata"), dict) else {}
     if data.get("SchemaVersion") != 2 or image_id not in (data.get("ArtifactName"), metadata.get("ImageID")):
         raise parse.ParseError("not Trivy's report for this image")
     results = data.get("Results")
-    if results is None:
-        results = []
-    if not isinstance(results, list):
-        raise parse.ParseError("Trivy's results are not a list")
+    if not isinstance(results, list) or not results:
+        raise parse.ParseError("Trivy's report has no results")
     vulns, secrets, misconfigs, seen = [], [], [], set()
     total_vulns = total_secrets = 0
     for result in results:
-        if not isinstance(result, dict):
-            continue
-        target = result.get("Target")
-        for raw in result.get("Vulnerabilities") or []:
-            vuln = _vuln(raw) if isinstance(raw, dict) else None
-            if vuln and (vuln["id"], vuln["pkg"]) not in seen:
+        if not isinstance(result, dict) or not isinstance(result.get("Target"), str):
+            raise parse.ParseError("a Trivy result is not an object with a target")
+        target = result["Target"]
+        for raw in _entries(result, "Vulnerabilities"):
+            vuln = _vuln(raw)
+            if vuln is None:
+                if SEVERITIES.get(raw.get("Severity")):
+                    raise parse.ParseError("a serious hole OmaKeel cannot read")
+                continue
+            if (vuln["id"], vuln["pkg"]) not in seen:
                 seen.add((vuln["id"], vuln["pkg"]))
                 vulns.append(vuln)
                 total_vulns += 1
-        for raw in result.get("Secrets") or []:
-            secret = _secret(target, raw) if isinstance(raw, dict) else None
-            if secret:
-                total_secrets += 1
-                if len(secrets) < MAX_SECRETS:
-                    secrets.append(secret)
-        own = isinstance(target, str) and target.split(" ", 1)[0] == image_id
-        for raw in (result.get("Misconfigurations") or []) if own else []:
-            found = _misconfig(raw) if isinstance(raw, dict) else None
+        for raw in _entries(result, "Secrets"):
+            secret = _secret(target, raw)
+            if secret is None:
+                if SEVERITIES.get(raw.get("Severity")):
+                    raise parse.ParseError("a serious secret OmaKeel cannot read")
+                continue
+            total_secrets += 1
+            if len(secrets) < MAX_SECRETS:
+                secrets.append(secret)
+        misconfig_entries = _entries(result, "Misconfigurations")
+        own = target.split(" ", 1)[0] == image_id
+        for raw in misconfig_entries if own else []:
+            found = _misconfig(raw)
             if found and found["id"] not in {m["id"] for m in misconfigs} and len(misconfigs) < MAX_MISCONFIGS:
                 misconfigs.append(found)
     vulns.sort(key=_rank)
@@ -327,38 +347,50 @@ def parse_report(text, image_id):
 
 
 def _report_from_cache(raw):
-    """A cached report, checked again field by field, or None. A cache file is never trusted."""
+    """A cached report, or None. A cache file is never trusted: every row is checked again, and an entry whose
+    counts, rows and ids do not agree with each other, as parse_report would have written them, is a miss.
+    """
     if not isinstance(raw, dict):
         return None
-    lists = [raw.get(key) for key in ("vulns", "secrets", "misconfigs")]
+    lists = [raw.get(key) for key in ("vulns", "secrets", "misconfigs", "cves")]
     counts = [raw.get(key) for key in ("vulnCount", "secretCount", "critical", "fixable")]
-    if not all(isinstance(item, list) for item in lists) or not all(
-            isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts):
-        return None
-    # A cache is never trusted: more critical or fixable holes than holes in all is not a report Trivy made.
-    if counts[2] > counts[0] or counts[3] > counts[0]:
-        return None
-    vulns = [v for v in (_vuln({"VulnerabilityID": x.get("id"), "PkgName": x.get("pkg"),
-                                "InstalledVersion": x.get("installed"), "FixedVersion": x.get("fixed"),
-                                "Severity": str(x.get("severity", "")).upper()})
-                         for x in lists[0][:MAX_VULNS] if isinstance(x, dict)) if v]
-    secrets = [s for s in (_secret(x.get("path"), {"RuleID": x.get("rule"), "Category": x.get("category"),
-                                                   "Severity": str(x.get("severity", "")).upper()})
-                           for x in lists[1][:MAX_SECRETS] if isinstance(x, dict)) if s]
-    misconfigs = [m for m in (_misconfig({"ID": x.get("id"), "Title": x.get("title"),
-                                          "Severity": str(x.get("severity", "")).upper()})
-                              for x in lists[2][:MAX_MISCONFIGS] if isinstance(x, dict)) if m]
-    ids = raw.get("cves") if isinstance(raw.get("cves"), list) else []
-    cves = sorted({c for c in ids if isinstance(c, str) and parse.CVE_ID.match(c)}
-                  | {v["id"] for v in vulns if parse.CVE_ID.match(v["id"])})
     holes = raw.get("holes")
-    if not isinstance(holes, str) or not re.fullmatch(r"[0-9a-f]{16}", holes):
+    if (not all(isinstance(item, list) for item in lists) or not isinstance(holes, str)
+            or not re.fullmatch(r"[0-9a-f]{16}", holes)
+            or not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts)):
         return None
-    total = max(counts[0], len(vulns))
-    return {"vulns": vulns, "vulnCount": total, "cves": cves, "holes": holes,
-            "critical": min(total, max(counts[2], sum(v["severity"] == "Critical" for v in vulns))),
-            "fixable": min(total, max(counts[3], sum(bool(v["fixed"]) for v in vulns))),
-            "secrets": secrets, "secretCount": max(counts[1], len(secrets)), "misconfigs": misconfigs}
+    total, secret_total, critical, fixable = counts
+    rows, secret_rows, misconfig_rows, ids = lists
+
+    def again(entries, read):
+        out = [read(x) if isinstance(x, dict) else None for x in entries]
+        return None if None in out else out
+    vulns = again(rows, lambda x: _vuln({"VulnerabilityID": x.get("id"), "PkgName": x.get("pkg"),
+                                          "InstalledVersion": x.get("installed"), "FixedVersion": x.get("fixed"),
+                                          "Severity": str(x.get("severity", "")).upper()}))
+    secrets = again(secret_rows, lambda x: _secret(x.get("path"), {
+        "RuleID": x.get("rule"), "Category": x.get("category"), "Severity": str(x.get("severity", "")).upper()}))
+    misconfigs = again(misconfig_rows, lambda x: _misconfig({
+        "ID": x.get("id"), "Title": x.get("title"), "Severity": str(x.get("severity", "")).upper()}))
+    if vulns is None or secrets is None or misconfigs is None or len(misconfigs) > MAX_MISCONFIGS:
+        return None
+    if not all(isinstance(c, str) and parse.CVE_ID.match(c) for c in ids) or ids != sorted(set(ids)):
+        return None
+    listed = {v["id"] for v in vulns if parse.CVE_ID.match(v["id"])}
+    consistent = (
+        len(vulns) == min(total, MAX_VULNS) and len(secrets) == min(secret_total, MAX_SECRETS)
+        and critical <= total and fixable <= total
+        and critical >= sum(v["severity"] == "Critical" for v in vulns)
+        and fixable >= sum(bool(v["fixed"]) for v in vulns)
+        and listed <= set(ids) and len(ids) <= total
+        # With every hole listed, the ids, the critical count and the fixable count are exactly the rows'.
+        and (total > MAX_VULNS or (set(ids) == listed and critical == sum(v["severity"] == "Critical" for v in vulns)
+                                    and fixable == sum(bool(v["fixed"]) for v in vulns)))
+    )
+    if not consistent:
+        return None
+    return {"vulns": vulns, "vulnCount": total, "cves": ids, "holes": holes, "critical": critical,
+            "fixable": fixable, "secrets": secrets, "secretCount": secret_total, "misconfigs": misconfigs}
 
 
 def _host_line(line):
@@ -369,7 +401,7 @@ def _host_line(line):
     if not isinstance(cid, str) or not parse.DOCKER_ID.fullmatch(cid) or not isinstance(name, str):
         raise parse.ParseError("unexpected container field")
     name = name[1:] if name.startswith("/") else name
-    if not parse.CONTAINER_NAME.fullmatch(name) or not isinstance(privileged, bool):
+    if not parse.CONTAINER_NAME.fullmatch(name) or not isinstance(privileged, bool) or not isinstance(network, str):
         raise parse.ParseError("unexpected container field")
     if not isinstance(mounts, list) or len(mounts) > MAX_MOUNTS:
         raise parse.ParseError("unexpected mounts")
@@ -843,11 +875,9 @@ def unproven(finding_id, settled):
         return not proven(finding_id)
     if finding_id.startswith(SCAN_FAILED_PREFIX):
         return not proven(VULN_PREFIX + finding_id[len(SCAN_FAILED_PREFIX):])
-    if finding_id in (HOST_FAILED_ID, HOST_PARTIAL_ID):
-        return not proven(PRIVILEGED_PREFIX)
     # Every other notice is proven gone only when this scan settled its own id (see settled_prefixes).
-    if finding_id.startswith((TRIVY_ID, PENDING_ID, OVER_ID, KEV_ID, BLOCKED_ID, UNREAD_IMAGES_ID)):
-        return not proven(finding_id)
+    if finding_id in NOTICE_IDS:
+        return finding_id not in settled
     return False
 
 
@@ -855,7 +885,15 @@ def settled_prefixes(facts):
     """Finding-id prefixes whose absence this scan proves. An image not read this scan proves nothing."""
     if facts["state"] != "ok":
         return []
-    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, HOST_FAILED_ID, BLOCKED_ID]
+    out = [TRIVY_ID, PENDING_ID, SCAN_FAILED_PREFIX, BLOCKED_ID]
+    # "Could not be checked" is gone once the inspect ran; "not all checked" once every container was read.
+    if facts["host"]["state"] == "ok":
+        out.append(HOST_FAILED_ID)
+        if facts["host"]["complete"]:
+            out.append(HOST_PARTIAL_ID)
+    # Trivy's data was checked only when Trivy was there to check it.
+    if facts["trivy"]["state"] == "ok":
+        out.append(DB_ID)
     if not facts.get("imagesUnread"):
         out.append(UNREAD_IMAGES_ID)
     # Nothing past the cap only when the image list was whole; the exploited list only when it was read.

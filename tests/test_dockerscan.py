@@ -38,7 +38,10 @@ def report(image, planted=PLANTED, key=KEY):
 
 
 def empty_report(image):
-    return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": []})
+    """A clean image as real Trivy 0.77 reports it: an os-pkgs entry with no holes, and the image config entry."""
+    return json.dumps({"SchemaVersion": 2, "ArtifactName": image, "Results": [
+        {"Target": f"{image} (debian 13.8)", "Class": "os-pkgs", "Type": "debian"},
+        {"Target": image, "Class": "config", "Type": "dockerfile", "MisconfSummary": {"Successes": 20, "Failures": 0}}]})
 
 
 def short(image):
@@ -131,11 +134,9 @@ class DeepCase(DockerCase):
 
     def deep(self, doc=None):
         doc = doc or self.machine.document()
-        prefixes = dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES + (
-            dockerscan.TRIVY_ID, dockerscan.DB_ID, dockerscan.SCAN_FAILED_PREFIX, dockerscan.PENDING_ID,
-            dockerscan.HOST_FAILED_ID, dockerscan.OVER_ID, dockerscan.KEV_ID, dockerscan.BLOCKED_ID,
-            dockerscan.UNREAD_IMAGES_ID)
-        return {f["id"]: f for f in doc["findings"] if f["id"].startswith(prefixes)}
+        prefixes = dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES + (dockerscan.SCAN_FAILED_PREFIX,)
+        return {f["id"]: f for f in doc["findings"]
+                if f["id"].startswith(prefixes) or f["id"] in dockerscan.NOTICE_IDS}
 
     def cache_path(self):
         return os.path.join(self.machine.env["XDG_CACHE_HOME"], "omakeel", dockerscan.CACHE_FILE)
@@ -1115,14 +1116,13 @@ class ReviewTests(DeepCase):
 
     def test_a_cache_too_big_to_read_back_drops_its_oldest_reports(self):
         cache = {"dbAttemptAt": None, "java": False, "db": "fresh", "dbUpdatedAt": None, "images": {
-            image_id(n): {"scannedAt": NOW - n, "report": {"vulns": [], "vulnCount": 0, "critical": 0, "fixable": 0, "holes": "0" * 16,
-                                                          "cves": [f"CVE-2026-{c:05d}" for c in range(50)],
-                                                          "secrets": [], "secretCount": 0, "misconfigs": []}}
+            image_id(n): {"scannedAt": NOW - n, "report": cached_report(50)}
             for n in range(1, 6)}}
         path = self.cache_path()
-        with mock.patch.object(dockerscan.state, "MAX_LATEST_BYTES", 2500):
+        limit = 3 * len(dockerscan.state.encode_json(cached_report(50))) + 400
+        with mock.patch.object(dockerscan.state, "MAX_LATEST_BYTES", limit):
             dockerscan._write_cache(path, cache)
-            self.assertLessEqual(os.path.getsize(path), 2500)
+            self.assertLessEqual(os.path.getsize(path), limit)
             kept = dockerscan._read_cache(path, NOW)["images"]
         self.assertTrue(kept)
         self.assertIn(image_id(1), kept)
@@ -1148,6 +1148,14 @@ def trivy_report(image, vulns):
 def high(cve, fixed=""):
     return {"VulnerabilityID": cve, "PkgName": "libx", "InstalledVersion": "1", "FixedVersion": fixed,
             "Severity": "HIGH"}
+
+
+def cached_report(n):
+    """A consistent cached report of n High holes, as parse_report writes one."""
+    vulns = [{"id": f"CVE-2026-{c:05d}", "pkg": "libx", "installed": "1", "fixed": "", "severity": "High"}
+             for c in range(n)]
+    return {"vulns": vulns, "vulnCount": n, "critical": 0, "fixable": 0, "holes": "0" * 16,
+            "cves": [v["id"] for v in vulns], "secrets": [], "secretCount": 0, "misconfigs": []}
 
 
 def model_words(card):
@@ -1263,12 +1271,43 @@ class FailClosedTests(DeepCase):
             kept = dockerscan._read_cache(self.cache_path(), NOW)["images"]
         self.assertEqual(sorted(kept), [image_id(1), image_id(3)])
 
-    def test_cached_counts_larger_than_the_holes_are_refused(self):
-        base = {"vulns": [], "vulnCount": 2, "critical": 0, "fixable": 0, "holes": "0" * 16, "cves": [],
-                "secrets": [], "secretCount": 0, "misconfigs": []}
-        self.assertIsNotNone(dockerscan._report_from_cache(base))
-        for bad in ({"critical": 3}, {"fixable": 5}):
-            self.assertIsNone(dockerscan._report_from_cache(dict(base, **bad)), bad)
+    def test_a_cache_entry_whose_counts_rows_and_ids_disagree_is_a_miss(self):
+        good = cached_report(2)
+        self.assertIsNotNone(dockerscan._report_from_cache(good))
+        secret = {"path": "/app/.env", "rule": "aws-secret-access-key", "category": "AWS", "severity": "Critical"}
+        self.assertIsNotNone(dockerscan._report_from_cache(dict(good, secrets=[secret], secretCount=1)))
+        hollow = {"vulns": [], "vulnCount": 2, "critical": 0, "fixable": 0, "holes": "0" * 16,
+                  "cves": ["CVE-2026-00000"], "secrets": [], "secretCount": 2, "misconfigs": []}
+        bad_shapes = {
+            "hollow: counts with no rows": hollow,
+            "more critical than holes": dict(good, critical=3),
+            "more fixable than holes": dict(good, fixable=5),
+            "fewer critical than the rows show": dict(good, vulns=[dict(good["vulns"][0], severity="Critical"),
+                                                                   good["vulns"][1]], critical=0),
+            "an id with no row while every hole is listed": dict(good, cves=good["cves"] + ["CVE-2099-99999"]),
+            "a row whose id is missing from the ids": dict(good, cves=good["cves"][:1]),
+            "a row OmaKeel cannot read": dict(good, vulns=good["vulns"][:1] + [{"id": "x y", "severity": "High"}]),
+            "secrets counted with no rows": dict(good, secretCount=1),
+            "a secret row it cannot read": dict(good, secrets=[{"path": "/x", "severity": "Low"}], secretCount=1),
+            "ids out of order": dict(good, cves=list(reversed(good["cves"]))),
+        }
+        for why, entry in bad_shapes.items():
+            self.assertIsNone(dockerscan._report_from_cache(entry), why)
+
+    def test_a_hollow_cache_entry_planted_after_a_real_scan_is_read_again_and_resolves_nothing(self):
+        image = self.shop()
+        self.turn_on()
+        before = set(self.deep(self.scan()))
+        with open(self.cache_path(), encoding="utf-8") as handle:
+            cache = json.load(handle)
+        cache["images"][image]["report"].update(vulns=[], secrets=[], misconfigs=[])
+        self.machine.write(self.cache_path(), json.dumps(cache))
+        self.trivy.calls.clear()
+        doc = self.scan(now=NOW + 60)
+        self.assertTrue(self.trivy.scans(), "the hollow entry is a cache miss, so the image is read again")
+        self.assertEqual(before & {i for i in before if i.startswith(dockerscan.IMAGE_PREFIXES)},
+                         {i for i in self.deep(doc) if i.startswith(dockerscan.IMAGE_PREFIXES)})
+        self.assertFalse(set(doc["drift"]["resolvedIds"]) & before)
 
     def test_an_empty_or_foreign_report_is_never_a_clean_read(self):
         image = self.shop()
@@ -1284,11 +1323,74 @@ class FailClosedTests(DeepCase):
         self.assertEqual(self.deep(doc)[f"tool:docker-scan:{short(image)}"]["params"]["reason"], "unreadable")
         self.assertEqual(doc["dockerDeep"]["read"], 0)
 
-    def test_a_real_clean_report_with_no_results_is_a_clean_read(self):
+    def test_a_real_clean_report_is_clean_and_every_malformed_shape_is_could_not_check(self):
         image = image_id(1)
-        for text in (json.dumps({"SchemaVersion": 2, "ArtifactName": image}),
-                     json.dumps({"SchemaVersion": 2, "ArtifactName": "shop:latest", "Metadata": {"ImageID": image}})):
-            self.assertEqual(dockerscan.parse_report(text, image)["vulnCount"], 0)
+        clean = json.loads(empty_report(image))
+        self.assertEqual(dockerscan.parse_report(json.dumps(clean), image)["vulnCount"], 0)
+        self.assertEqual(dockerscan.parse_report(json.dumps(dict(clean, ArtifactName="shop:latest",
+                                                                 Metadata={"ImageID": image})), image)["vulnCount"], 0)
+        os_pkgs = clean["Results"][0]
+        malformed = {
+            "no Results at all": {"SchemaVersion": 2, "ArtifactName": image},
+            "an empty Results list": dict(clean, Results=[]),
+            "a null entry": dict(clean, Results=[None]),
+            "an empty entry": dict(clean, Results=[{}]),
+            "an entry with no target": dict(clean, Results=[{"Class": "os-pkgs"}]),
+            "Vulnerabilities as an object": dict(clean, Results=[dict(os_pkgs, Vulnerabilities={"a": 1})]),
+            "Vulnerabilities as a string": dict(clean, Results=[dict(os_pkgs, Vulnerabilities="CVE-2026-1111")]),
+            "a null vulnerability": dict(clean, Results=[dict(os_pkgs, Vulnerabilities=[None])]),
+            "Secrets as an object": dict(clean, Results=[dict(os_pkgs, Secrets={"a": 1})]),
+            "Misconfigurations as a string": dict(clean, Results=[dict(os_pkgs, Misconfigurations="DS-0002")]),
+            "a serious hole with a bad id": dict(clean, Results=[dict(os_pkgs, Vulnerabilities=[
+                {"VulnerabilityID": "not an id!", "PkgName": "x", "InstalledVersion": "1", "Severity": "CRITICAL"}])]),
+        }
+        for why, data in malformed.items():
+            with self.subTest(why):
+                with self.assertRaises(parse.ParseError):
+                    dockerscan.parse_report(json.dumps(data), image)
+        # And in a scan: could not check, never read and clean.
+        shop = self.shop()
+        self.trivy.reports[shop] = json.dumps(malformed["an empty entry"] | {"ArtifactName": shop})
+        self.turn_on()
+        doc = self.scan()
+        self.assertEqual((doc["dockerDeep"]["read"], doc["dockerDeep"]["failed"]), (0, 1))
+
+    def test_a_container_line_with_a_network_mode_that_is_not_text_is_not_read(self):
+        bad = go_json([container_id(1), "/web", "nginx", False, None, []])
+        good = go_json([container_id(2), "/db", "x", False, "host", []])
+        found = dockerscan.parse_host(bad + "\n" + good + "\n")
+        self.assertEqual([(c["name"], c["hostNetwork"]) for c in found], [("db", True)])
+
+    def test_a_failed_inspect_keeps_a_snooze_on_the_not_all_checked_notice(self):
+        self.shop(1)
+        self.shop(2, mounts=[(f"/srv/{n}", f"/m/{n}") for n in range(dockerscan.MAX_MOUNTS + 1)])
+        self.turn_on()
+        self.assertIn(dockerscan.HOST_PARTIAL_ID, self.deep(self.scan()))
+        self.machine.invoke("snooze", dockerscan.HOST_PARTIAL_ID, "--days", "7")
+        real = self.docker
+        self.machine.routes["docker container"] = lambda argv: (0, "garbage\n", "") if docker.HOST_FORMAT in argv else real(argv)
+        self.scan(now=NOW + 60)
+        self.assertIn(dockerscan.HOST_PARTIAL_ID, self.stored_snoozes())
+
+    def test_no_notice_id_is_a_prefix_of_another_or_of_a_card_id(self):
+        ids = list(dockerscan.NOTICE_IDS) + [dockerscan.SCAN_FAILED_PREFIX + "0" * 12]
+        cards = [p + "x" for p in dockerscan.IMAGE_PREFIXES + dockerscan.HOST_PREFIXES]
+        for a in ids:
+            for b in ids + cards:
+                if a != b:
+                    self.assertFalse(b.startswith(a), (a, b))
+
+    def test_trivy_missing_never_settles_the_vulnerability_data_notice(self):
+        self.trivy.downloaded_at = None
+        self.trivy.download = (1, "", "offline")
+        self.shop()
+        self.turn_on()
+        self.assertIn(dockerscan.DB_ID, self.deep(self.scan()))
+        self.machine.invoke("snooze", dockerscan.DB_ID, "--days", "7")
+        del self.machine.tools["trivy"]
+        doc = self.scan(now=NOW + 60)
+        self.assertNotIn(dockerscan.DB_ID, doc["drift"]["resolvedIds"])
+        self.assertIn(dockerscan.DB_ID, self.stored_snoozes())
 
 
 # ---- the commands themselves
