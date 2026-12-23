@@ -1,6 +1,6 @@
 # Opt-in intelligence checks
 
-These five checks add outside data or extra local reads, and each one is
+These six checks add outside data or extra local reads, and each one is
 **off by default**. A switch that is off sends nothing, runs nothing and proves
 nothing.
 
@@ -30,6 +30,12 @@ prints them all. The same file holds the saved board size (see
 | `kev_notify` | off | Nothing leaves the machine. It sends a desktop notification. | `~/.local/state/omakeel/notified.json` (CVE ids already notified) | One quiet notice, `tool-notify-missing`, when no notification tool is installed. |
 | `firmware` | off | Nothing leaves the machine. It runs `fwupdmgr get-updates --json`. | Nothing | One quiet notice, `tool-fwupd-missing` or `tool-fwupd-failed`. |
 | `stale_apps` | off | Nothing leaves the machine. It reads files only. | Nothing | Nothing to show when a folder is missing. |
+| `docker_updates` | off | The name and tag of each image your running containers follow on Docker Hub (for example `library/nginx:latest`), at most 20 per scan, to `hub.docker.com`. | 24 hours, `~/.cache/omakeel/dockerhub.json` | One quiet notice, `tool-docker-hub-unavailable`. Local Docker findings stay as they were. |
+
+The local Docker check, `docker`, is not one of these switches: it is on by
+default, sends nothing, and runs only read-only Docker commands. See
+[scoring.md](scoring.md#docker-containers-and-images-docker-) for what it
+reports. `docker_updates` needs it on.
 
 ### `osv`: malware and advisories for AI tools
 
@@ -91,6 +97,30 @@ Read only, and limited to your own folders:
 Both lists are quiet and capped at 50 entries. A capped or partial listing
 proves nothing about the rest, so snoozes under it stay.
 
+### `docker_updates`: newer images on Docker Hub
+
+For each running container that follows a tag on Docker Hub, such as
+`nginx:latest` or `grafana/grafana:11`, OmaKeel reads Docker Hub's public tag
+page (`https://hub.docker.com/v2/repositories/<name>/tags/<tag>`) and compares
+the copy it names with the one on this computer. When they differ, the board
+shows a quiet `docker-image-update` finding. An image that is already over
+180 days old shows as an old image instead, with the Docker Hub answer in its
+proof.
+
+- Only Docker Hub images are asked about. An image from another registry, one
+  built on this computer, one pinned to an exact copy (`@sha256:…`), or one
+  whose newer copy is already downloaded is never sent.
+- A tag page is not a download. OmaKeel never runs `docker pull` and never
+  asks the registry for an image.
+- The host list for this check is `hub.docker.com` only, apart from the KEV
+  host and the other opt-in hosts, with the same HTTPS rules, 15 second budget
+  and 1 MiB cap. A private or deleted repository has no public page (404) and
+  is skipped.
+- When Docker Hub cannot be reached, the update findings are left out of that
+  scan and their snoozes are kept, because a failed check proves nothing.
+  Local Docker findings never depend on Docker Hub, so they do not change or
+  wake.
+
 ## Prerequisite chooser
 
 Every scan writes `prereqs` to `latest.json`. It lists the optional tools that
@@ -140,10 +170,13 @@ Each kind's `.fix` key is the Recommended fix card's guidance, filled from the s
 | `tool-fwupd-missing` | quiet | none, `fix` is the install command | `intel.tool.fwupd-missing.*` |
 | `tool-fwupd-failed` | quiet | `error` | `intel.tool.fwupd-failed.*` |
 | `tool-notify-missing` | quiet | none, `fix` is the install command | `intel.tool.notify-missing.*` |
+| `docker-image-update` | quiet | `container`, `image`, `built`, `age`, `imageId`, `newer`, `compose`, `pinned` | `docker.update.*` |
+| `tool-docker-hub-unavailable` | quiet | none | `docker.tool.hub-unavailable.*` |
 
 Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
-`intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`, and
-`intel:stale:appimage:<file name>`.
+`intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
+`intel:stale:appimage:<file name>`, `docker:update:<container name>`, and
+`tool:docker-hub`.
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.
 An OSV advisory that OSV lists no fix for, or whose fix could not be read this
@@ -160,6 +193,7 @@ switch is off, because it only reads `PATH` and the config.
 
 - Nothing is installed, updated or refreshed.
 - No binary, `npx`, `uvx`, MCP server or package manager is executed.
+- No Docker image is pulled, and no container is started, stopped or changed.
 - No request carries a key, a token, a home-folder path, or anything beyond
-  package names, versions and CVE ids.
+  package names, versions, CVE ids, and public Docker Hub image names and tags.
 - With every switch off, a scan makes the same calls as before this feature.

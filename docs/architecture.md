@@ -32,21 +32,23 @@ Layered so that the logic is testable without touching the real system.
 
 | Module | Role | Side effects |
 | --- | --- | --- |
-| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests) | None |
+| `parse.py` | Parses every external format at the boundary: `ss`, `docker ps`, the Docker container and image listings, arch-audit JSON (including each advisory's type), `pacman -Q`/`-Ql`/`-Qmq`, `checkupdates`, `/proc` maps, ufw config, KEV JSON, and version compare (a port of pacman's `vercmp`, checked against the stock binary in the tests) | None |
 | `model.py` | Turns facts into findings with levels, fingerprints, and drift. Holds the scoring rules | None |
 | `snooze.py` | Snooze and dismissal records, expiry, auto-wake rules, and `dismiss_refusal`, the one rule for what may be dismissed | None |
 | `kev.py` | KEV cache with a 24-hour TTL and stale fallback | Reads and writes the cache through `state` |
 | `agents.py` | Static audit of the AI agent and MCP setup under your home folder: rules, redaction, symlink checks, shared-server view, and the pinned drift baseline. Reads text only and executes nothing (see [agent-audit.md](agent-audit.md)) | Reads the agent folders with `lstat`, writes the baseline through `state` |
+| `docker.py` | The Docker posture check (see [scoring.md](scoring.md#docker-containers-and-images-docker-)). `command` builds every docker argv OmaKeel runs, the ports check's `docker ps` included, and raises `Refused` for any subcommand, flag, format or argument outside `READ_ONLY`: `ps`, `container ls`, `container inspect`, `image ls` and `image inspect`, each with OmaKeel's own format. The formats name ids, names, image references, build dates, sizes and the two Docker Compose project labels only, so environment variables, command lines, mounts and other labels are never read. Every value is checked against Docker's own shapes in `parse.py`, and anything shaped like a key is redacted. Each command has an 8 second timeout and a 4 MiB output cap. Docker missing or stopped is silent; permission denied or unreadable output is one quiet `tool:docker-cli` notice | Runs read-only `docker` commands through the injected runner |
+| `dockerhub.py` | The opt-in `docker_updates` lookup: the digest a Docker Hub tag points at, from its public tag page, cached for 24 hours, at most 20 a scan | Network only through `web.py` (`hub.docker.com`), and only when its switch is on |
 | `intel.py`, `osv.py`, `circl.py`, `notify.py`, `firmware.py`, `stale.py`, `prereq.py` | The opt-in checks and the prerequisite chooser (see [intel.md](intel.md)). Each one is off by default, takes injected run and fetch functions, and never installs or refreshes anything | Network only through `web.py`, and only when its switch is on |
-| `web.py` | The one HTTP path, for the CISA KEV feed and the opt-in checks. HTTPS only, on port 443, with no user name or password in the URL. Each caller has its own fixed host list: `www.cisa.gov` for KEV, and `api.osv.dev` and `vulnerability.circl.lu` for the opt-in checks, so neither can reach the other's hosts. Every redirect is checked the same way, and more than 5 redirects is refused. One wall-clock budget of 15 seconds covers the name lookup, connecting, the TLS handshake, the response headers, every redirect, and the body. Each socket is tracked from the moment it is created, and a timer shuts it down when the budget runs out, so a slow-drip server cannot hold a scan open. Every response, a redirect's body included, is capped at 1 MiB (8 MiB for the KEV feed, which is about 2 MB), and environment proxies are not used | Network |
-| `collect.py` | Runs `arch-audit`, `ss`, `docker`, `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, the agent folders, checks which evidence paths exist, and fetches KEV through `web.py`. The opt-in checks run only when their switch is on | Reads the system (read-only, never with `sudo`) |
+| `web.py` | The one HTTP path, for the CISA KEV feed and the opt-in checks. HTTPS only, on port 443, with no user name or password in the URL. Each caller has its own fixed host list: `www.cisa.gov` for KEV, `api.osv.dev` and `vulnerability.circl.lu` for the opt-in checks, and `hub.docker.com` for `docker_updates`, so none can reach another's hosts. Every redirect is checked the same way, and more than 5 redirects is refused. One wall-clock budget of 15 seconds covers the name lookup, connecting, the TLS handshake, the response headers, every redirect, and the body. Each socket is tracked from the moment it is created, and a timer shuts it down when the budget runs out, so a slow-drip server cannot hold a scan open. Every response, a redirect's body included, is capped at 1 MiB (8 MiB for the KEV feed, which is about 2 MB), and environment proxies are not used | Network |
+| `collect.py` | Runs `arch-audit`, `ss`, read-only `docker` commands (through `docker.command`), `pacman` (`-Q`, `-Ql`, `-Qmq`), and `checkupdates` (only when an advisory has a fix), reads `/proc`, `/usr/lib/modules`, ufw files, the agent folders, checks which evidence paths exist, and fetches KEV through `web.py`. The opt-in checks run only when their switch is on | Reads the system (read-only, never with `sudo`) |
 | `state.py` | Paths from XDG variables, atomic JSON writes, file lock | Writes only under the state and config directories |
 | `cli.py` | `scan`, `status`, `snooze`, `unsnooze`, `dismiss`, `config`, `agents-pin` (all, or one drift with `--finding`). Wires everything together | Writes state |
 
 Each scan follows the same steps:
 
 1. Read config and snoozes.
-2. Collect facts. Each source has its own timeout and failure notice (`ARCH_AUDIT_TIMEOUT`, `SS_TIMEOUT`, and so on), and a failure only adds a quiet notice.
+2. Collect facts. Each source has its own timeout and failure notice (`ARCH_AUDIT_TIMEOUT`, `SS_TIMEOUT`, and so on), and a failure only adds a quiet notice. `collect.run_command` runs every command without a shell, with stdin closed, and kills it once its timeout passes or it prints more than 16 MiB on either stream.
 3. Build findings and levels (`model.evaluate`), mark drift against the previous scan, mark what each finding may offer (`canPin`, `canDismiss`, `dismissBlock`), and apply snoozes and dismissals.
 4. Save the old document as `previous.json`, update snoozes if they changed, then write the new `latest.json` atomically. All of this happens under the scan lock.
 
@@ -120,7 +122,7 @@ Scans, snoozes, dismissals, pins, and switch changes go through one queue on eac
 | `~/.cache/omakeel/kev.json` | scanner | scanner | CISA KEV cache (24 hours) |
 | `~/.local/state/omakeel/agents-baseline.json` | scanner, `agents-pin`, `agents-pin --finding` | scanner | Pinned hashes of MCP servers and skills, and fingerprints of each config's risky settings, for drift. Read without following a symlink |
 | `~/.local/state/omakeel/notified.json` | scanner (`kev_notify`) | scanner | CVE ids already sent as desktop alerts |
-| `~/.cache/omakeel/osv.json`, `circl.json` | scanner (`osv`, `circl`) | scanner | Opt-in lookup caches (24 hours) |
+| `~/.cache/omakeel/osv.json`, `circl.json`, `dockerhub.json` | scanner (`osv`, `circl`, `docker_updates`) | scanner | Opt-in lookup caches (24 hours) |
 
 Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 
@@ -131,6 +133,6 @@ Every path honours `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 ## Why it is built this way
 
 - **Zero polling.** The UI watches one file. The scan cost is paid only when you ask for it or when a timer or hook fires.
-- **Read-only by default.** The scanner never runs `sudo`, never writes under `/etc`, and never changes the firewall. Fixes are copied to the clipboard for you to run.
+- **Read-only by default.** The scanner never runs `sudo`, never writes under `/etc`, never changes the firewall, and never runs a Docker command that changes anything. Fixes are copied to the clipboard for you to run.
 - **Minimal blast radius.** A failed source costs one notice, not the whole scan.
 - **Short bar, full board.** The bar card stays scannable. The review board holds the long list, search, and CVE links.

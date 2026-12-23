@@ -82,6 +82,30 @@ A container port published on every interface (`0.0.0.0` or `::`). Docker writes
 - Always **Urgent**. Publish the port on `127.0.0.1` instead, or put it behind a reverse proxy.
 - A published range of up to 256 ports gives one finding per port. A wider range is one finding for the whole range, with an id such as `exposure:udp:30000-40000`. The per-port `docker-proxy` listeners Docker starts for that range are part of the same finding, including those `ss` shows without a process name because they run as root. A named program listening inside the range is still its own finding.
 
+## Docker containers and images (`docker-*`)
+
+From the `docker` check, on by default. It reads your containers and images with read-only Docker commands and never downloads, stops, removes or changes anything. It looks only at containers that are running.
+
+| Finding | Condition | Level |
+| --- | --- | --- |
+| `docker-image-old` | The image a running container uses was built 180 to 364 days ago | **Quiet** |
+| `docker-image-old` | Built 365 days ago or more | **Warning** |
+| `docker-image-replaced` | A newer copy of the container's image is already downloaded, but the container still runs the old one | **Quiet**, or **Warning** when the old copy was built 365 days ago or more |
+| `docker-image-update` | Opt-in `docker_updates` only: Docker Hub lists a newer copy than the one on this computer | **Quiet** |
+| `docker-dangling-images` | Images with no name that no container uses take 1 GB or more | **Quiet** |
+| `tool-docker-denied`, `tool-docker-failed`, `tool-docker-hub-unavailable` | Docker refused this user, did not answer in time or answered with something OmaKeel could not read, or Docker Hub could not be reached | **Quiet** |
+
+- An old image alone is for your awareness, so it stays **Quiet** and off the bar. Past a year it very likely misses security fixes, so it becomes a **Warning**.
+- No Docker finding is ever **Urgent**. OmaKeel does not scan images for CVEs: it has no local list of which image holds which CVE, and it does not add a network lookup for one. A container is called vulnerable only by its age.
+- Some images are built with a fixed placeholder date, such as 1970-01-01, so that two builds are byte for byte the same. A build date before 2013, or in the future, says nothing about age, and such an image is never called old.
+- An image pinned to one exact copy (a reference ending in `@sha256:…`) is never called replaced, and its fix does not suggest downloading it again.
+- Docker not installed, or its daemon not running, adds nothing. There is nothing to check, so there is nothing to say. The ports check behaves the same way.
+- Unused images below 1 GB add nothing. The size is the sum of the images, and images share parts, so deleting them may free less.
+
+Each finding's level, fingerprint and id stay the same from one day to the next. The age in days is in the proof only, so a snooze does not wake every day. It wakes when the image changes, when a newer copy is downloaded, or when the image passes a year. Unused images wake a snooze only when they grow past the next step: 1, 2, 5, 10, 20, 50, 100, 200 or 500 GB.
+
+Every Docker image finding, the year-old **Warning** included, can be dismissed as expected, because keeping an older image on purpose (for example a database version your app needs) is your choice. A dismissal ends when the container gets another image, when a newer copy is downloaded, or when the image passes a year. The three notices cannot be dismissed for good, like every check that cannot run. See [snoozes.md](snoozes.md#what-cannot-be-dismissed).
+
 ## Drift
 
 Each scan is compared with the previous one, by finding id.
@@ -123,3 +147,4 @@ Kernel, firewall, listening-port, and Docker findings each have a plain descript
 - Unknown firewall state is treated as not blocking.
 - Wildcard listeners behind a DROP firewall are quiet once known, and warnings while new.
 - Docker wildcard ports are always urgent.
+- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker image finding is urgent.

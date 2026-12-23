@@ -56,8 +56,10 @@ A dismissal must never bury a real risk, so some findings can only be fixed, pin
 | --- | --- | --- |
 | A key or password in a file (`agent-plaintext-secret`, `agent-credential-perms`) | A leaked key stays leaked | Move it out of the file. **Acknowledge 7d** or **30d** while you do |
 | AI agent drift (`agent-mcp-drift`, `agent-skill-drift`, `agent-config-drift`) | Pinning is the way to trust a change | Press **Pin this change** after you review it. If one file sets up the same MCP server more than once, its card has no **Pin this change**: remove or rename the copy you do not use, then pin |
-| A check that cannot run (`tool-*`, such as `tool-ss-unavailable` or `tool-arch-audit-failed`) | Part of this computer would go unchecked, without a word | Fix the cause, switch the check off on the **Checks** tab if you do not need it, or acknowledge it for 7 or 30 days |
+| A check that cannot run (`tool-*`, such as `tool-ss-unavailable`, `tool-arch-audit-failed` or `tool-docker-denied`) | Part of this computer would go unchecked, without a word | Fix the cause, switch the check off on the **Checks** tab if you do not need it, or acknowledge it for 7 or 30 days |
 | Any urgent finding | It needs action now | Fix it, or acknowledge it for 7 or 30 days |
+
+Docker image findings (`docker-image-old`, `docker-image-replaced`, `docker-image-update`, `docker-dangling-images`) can be dismissed, the year-old **Warning** included: keeping an older image on purpose, such as a database version your app needs, is your call, and none of them is ever urgent. A dismissal ends when the container gets another image, a newer copy is downloaded, the image passes a year, or unused images grow past the next size step.
 
 For a key or password in a file, a check that cannot run, and an urgent finding, the board shows the reason in place of the button. A drift shows **Pin this change** instead, except an MCP server that one file sets up more than once, which shows no **Pin this change** and says to remove or rename the extra copy. The scanner checks the same rule on every scan, so a dismissal written into `snoozes.json` by hand for one of these findings ends at once. For a key, a check that cannot run, or a drift, the reason is "it cannot be dismissed for good" (`cannot-dismiss`). For an urgent finding, it is "it became urgent" (`urgent`).
 
