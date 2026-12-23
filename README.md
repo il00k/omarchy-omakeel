@@ -47,11 +47,14 @@ The full rules, with the reasons for each decision, are in [docs/scoring.md](doc
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. |
+| **Always show icon in bar** (`alwaysShow`) | Off | Keeps the icon on the bar while nothing is urgent or a warning. It shows the shield with no count and no alert color. A click still opens the card. Turn it on or off from the bar card, or from **Checks** > **Display** > **Bar icon** on the board. |
+| **Colors** (`palette`) | Theme default | **Colorblind-safe** or **High contrast** recolour every status with blue, amber and vermilion-magenta, never red against green, and add a shape to each one. |
+| **Text size** (`text_size`) | Normal | **Large** makes the board's and the card's text a quarter bigger. |
+| **Borders** (`borders`) | Normal | **Strong** draws solid 2 px borders around tiles, cards, badges and notices. |
 
 The scanner's category switches are in `~/.config/omakeel/config.json`, and `omakeel-scan config` lists them. The size you drag the board to is saved in the same file, as `board_width` and `board_height`, and `board_expanded` while it is expanded. `host_cves`, `kernel`, `exposure` and `agents` are on by default. `osv`, `circl`, `kev_notify`, `firmware` and `stale_apps` are off by default. See [docs/intel.md](docs/intel.md) for what each opt-in sends.
 
-With the default (off), OmaKeel stays hidden while the machine is clean. To look at the icon on a clean machine, turn the setting on, then off again when you are done:
+With the default (off), OmaKeel stays hidden while the machine is clean. To keep the icon on the bar, use the **Always show icon in bar** row on the bar card, just above **Rescan**, whose button reads **On** or **Off**, or **Checks** > **Display** > **Bar icon** on the board. Both change only OmaKeel's own `alwaysShow` key, through Omarchy's `omarchy bar set`, and never edit `shell.json` themselves. From a terminal:
 
 ```bash
 omarchy bar set io.github.il00k.omakeel alwaysShow true --json    # show the icon while clean
@@ -65,6 +68,18 @@ Keep `--json`, so the value is saved as a boolean. The change applies to the run
 ```
 
 If the bar does not update after an edit, run `omarchy-shell shell reloadPlugins`.
+
+## Accessibility
+
+On the board, open **Checks** and scroll to **Display**. Each choice applies to the board and the bar card at once, and the defaults keep the usual look.
+
+- **Colors**: **Colorblind-safe** uses blue for all clear, amber for warnings, and vermilion-magenta for urgent, with no green. **High contrast** uses brighter colours and pure black or white text. Both are measured against WCAG on dark and light Omarchy themes.
+- **Shapes**: with either palette, every status also has a shape. ▲ urgent, ◆ warning, ● quiet, ✓ all clear, ○ dismissed, ? not checked, … scanning. The bar shows it beside the count, for example `▲ 3`.
+- **Text size** and **Borders**: **Large** text and **Strong** 2 px borders.
+- **Keyboard**: `Tab` reaches every button, link and chip on the board and draws a clear ring around it. `Enter` or `Space` presses it.
+- **Calm**: nothing flashes or pulses.
+
+See [docs/board.md](docs/board.md#display-and-accessibility) for the details and the terminal commands.
 
 ## Open the board
 

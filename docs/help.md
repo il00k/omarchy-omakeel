@@ -245,6 +245,19 @@ Each check has an **On** or **Off** switch and a hint that says what it reads or
 
 When a switched-on check needs a tool that is not installed, the tab also shows **Install a tool to enable a check**. **Copy command** copies the install command. OmaKeel never runs it. See [Opt-in intelligence](intel.md) for what each opt-in check sends.
 
+### Display
+
+The last card on **Checks** sets how OmaKeel looks. A click saves the choice at once and does not rescan. The chosen button starts with ✓.
+
+| Row | Choices | Key for `omakeel-scan config` |
+| --- | --- | --- |
+| **Colors** | **Theme default**, **Colorblind-safe**, **High contrast** | `palette`: `theme`, `colorblind`, `contrast` |
+| **Text size** | **Normal**, **Large** | `text_size`: `normal`, `large` |
+| **Borders** | **Normal**, **Strong** | `borders`: `normal`, `strong` |
+| **Bar icon** | **Always show**, **Hide when clear** | Omarchy's `alwaysShow` bar setting |
+
+**Colorblind-safe** shows status in blue (all clear), amber (warning) and vermilion-magenta (urgent), never red against green. **High contrast** uses brighter colours and pure black or white text. Both add a shape to every status: ▲ urgent, ◆ warning, ● quiet or snoozed, ✓ all clear, ○ dismissed. The bar shows the shape before the count, such as `▲ 3`, and `?` or `…` when it cannot say or is scanning. See [Display and accessibility](board.md#display-and-accessibility).
+
 ### Snoozed
 
 Press the **Snoozed** filter on the **Findings** tab to list the findings you acknowledged. They do not count toward the bar. The **All** filter lists them too. See [Snoozes](snoozes.md).
@@ -328,8 +341,10 @@ If you select another finding or close the board before you confirm, the confirm
 | `Page Down`, `Page Up` | Quick Start open | Scroll the Quick Start by a page |
 | `Esc` | Quick Start open | Closes the Quick Start and leaves the board open |
 | `Esc` | Anywhere else on the board, also in the search box | Closes the board |
+| `Tab`, `Shift+Tab` | Anywhere on the board | Moves to the next or previous button, link, OWASP chip, fix command box, or the grip, and draws a ring around it |
+| `Enter`, `Space` | On the focused item | Presses it. On the grip, returns the board to the default size |
 
-On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. They scroll the tab or the Quick Start instead, and while the Quick Start is open `Tab` does not reach the search box under it.
+The focus ring shows only after you press `Tab`. A click with the pointer hides it again. On the **MCP servers** and **Checks** tabs, and while the Quick Start is open, `j`, `k`, and the arrow keys do not move the findings list. They scroll the tab or the Quick Start instead, and while the Quick Start is open `Tab` does not reach the search box under it.
 
 ### Mouse
 
@@ -401,7 +416,7 @@ python3 bin/omakeel-scan --help                            # list the commands
 | --- | --- |
 | `~/.local/state/omakeel/latest.json` | The last scan |
 | `~/.local/state/omakeel/snoozes.json` | Your snoozes and dismissals |
-| `~/.config/omakeel/config.json` | The check switches |
+| `~/.config/omakeel/config.json` | The check switches, the board size, and the Display choices |
 
 If you set `XDG_STATE_HOME` or `XDG_CONFIG_HOME`, OmaKeel uses those folders instead.
 

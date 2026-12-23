@@ -97,9 +97,58 @@ The **?** button in the header opens a short Quick Start over everything below t
 - **Open full Help** passes the fixed address `Model.HELP_URL`, `https://github.com/il00k/omarchy-omakeel/wiki/Help`, to `Qt.openUrlExternally`. No shell runs, and no part of the address comes from `latest.json`.
 - It draws on the popup background and the same cards and buttons as the rest of the board, so it keeps the contrast checked below.
 
+## Display and accessibility
+
+The **Display** card at the end of the **Checks** tab sets how the board and the bar card look. Each choice is saved as soon as you click it, with no rescan. The chosen button is filled and starts with a check mark (✓), so you can read the choice as text. Nothing changes until you pick something: the defaults are today's look.
+
+| Row | Choices | What it does |
+| --- | --- | --- |
+| **Colors** | **Theme default**, **Colorblind-safe**, **High contrast** | **Theme default** keeps your theme's red, yellow and accent. **Colorblind-safe** uses an Okabe-Ito style set: blue for all clear, amber for warnings, and vermilion-magenta for urgent, with no green and no red-against-green pair. **High contrast** uses brighter versions of those colours, draws all text in pure white (dark themes) or pure black (light themes), and draws secondary text at full strength. Both also add a shape to every status. |
+| **Text size** | **Normal**, **Large** | **Large** makes the board's text, its buttons, and the bar card's text a quarter bigger. |
+| **Borders** | **Normal**, **Strong** | **Strong** draws solid 2 px borders around count tiles, cards, badges, OWASP chips and notices. With **Theme default** they use the text colour, since some theme colours are too faint for a border. |
+| **Bar icon** | **Always show**, **Hide when clear** | The same setting as **Always show icon in bar** (`alwaysShow`). **Hide when clear**, the default, keeps the shield off the bar until something is urgent or a warning. |
+
+### Status shapes
+
+With **Colorblind-safe** or **High contrast**, every status has its own shape beside its colour and its word, so you can tell states apart in grayscale or without telling red from green:
+
+| Status | Shape | Where |
+| --- | --- | --- |
+| Urgent | ▲ | Bar (with the count), card rows, board rows, the Urgent tile, posture, the level badge |
+| Warning | ◆ | Bar (with the count), card rows, board rows, the Warning tile, posture, the level badge |
+| Quiet, and snoozed | ● | Board rows, the Quiet and Snoozed tiles, a posture check that is off |
+| All clear | ✓ | Bar (when **Always show** is on), a healthy posture item |
+| Dismissed | ○ | Board rows, the Dismissed tile |
+| Not checked | ? | Bar |
+| Scanning | … | Bar |
+
+The bar also takes the palette's colour for an urgent count, and for a warnings-only count. Status colour goes on shapes, tints and borders only. Words stay in the text colour.
+
+### Keyboard focus
+
+Press `Tab` or `Shift+Tab` to move through every button, link, OWASP chip, the fix command box, and the resize grip, which comes last. The focused item gets a 2 px ring just outside it, in the text colour. `Enter` or `Space` presses it. On the grip, that returns the board to its default size. A click with the pointer hides the ring until you press `Tab` again, so the board looks as it always did until you use the keyboard. Finding rows are not `Tab` stops, because `j`, `k` and the arrows already move through them. Nothing under the open Quick Start takes the focus.
+
+### Calm indicators
+
+Nothing on the bar or the board flashes, pulses or spins by itself. The only motion is the short fade when the board or card opens, and a scroll handle that widens under the pointer. Both follow `omarchy toggle animations`. A test fails if a looping animation is added.
+
+### From a terminal
+
+```bash
+omakeel-scan config --set palette=colorblind     # or contrast, or theme
+omakeel-scan config --set text_size=large        # or normal
+omakeel-scan config --set borders=strong         # or normal
+omakeel-scan config --set palette=default        # back to the default
+omarchy bar set io.github.il00k.omakeel alwaysShow true --json
+```
+
+The look is saved in `~/.config/omakeel/config.json` as `palette`, `text_size` and `borders`, only while it is not the default. A value that is misspelled, of the wrong type, or too long counts as the default. The scanner copies these keys into `latest.json`, the same way it copies the board size, so the board and the bar change at once.
+
 ## Theme contrast
 
-The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the tests cover (two dark, two light). `tests/theme-contrast.test.js` checks every primary and secondary text pair the board draws: the card, tiles, badges, buttons, chips, and snippets. It uses palette fixtures copied from the stock `colors.toml` files. When `/usr/share/omarchy/themes` is installed, the test also checks that the fixtures still match it. Secondary text uses foreground at 0.9 alpha. The muted token is not used for readable text.
+The board's text meets WCAG 2.x 4.5:1 contrast on the stock Omarchy palettes the tests cover (two dark, two light). `tests/theme-contrast.test.js` checks every primary and secondary text pair the board draws: the card, tiles, badges, buttons, chips, and snippets. It uses palette fixtures from `tests/contrast.js`, copied from the stock `colors.toml` files. When `/usr/share/omarchy/themes` is installed, the test also checks that the fixtures still match it. Secondary text uses foreground at 0.9 alpha. The muted token is not used for readable text.
+
+`tests/accessibility.test.js` checks the two accessible palettes on those fixtures and on every installed theme. Each status colour clears 3:1 against the background, every text pair clears 4.5:1, and strong borders clear 3:1. Under protanopia, deuteranopia and tritanopia simulation, blue, amber and vermilion-magenta stay at least 20 ΔE apart, so no pair depends on red against green. It also checks that no status colour is green, that each state has its own shape, and that a bad setting falls back to the default.
 
 ## Preview
 
