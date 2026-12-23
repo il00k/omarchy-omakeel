@@ -274,10 +274,9 @@ function driftLine(drift, t) {
 
 // Whether the bar icon is shown. It shows while something is urgent or a
 // warning, and while its card is open. The alwaysShow setting keeps it up
-// while the scan is clean too. The setting arrives from shell.json: a JSON
-// true, or the string "true" when it was set without --json.
+// while the scan is clean too; alwaysShowOn reads it.
 function barShown(hasAlert, popupOpen, alwaysShow) {
-  return hasAlert === true || popupOpen === true || alwaysShow === true || alwaysShow === "true"
+  return hasAlert === true || popupOpen === true || alwaysShowOn(alwaysShow)
 }
 
 // Findings that mean a check could not run, so a quiet scan says nothing about
@@ -1557,4 +1556,214 @@ function prereqRows(doc, t) {
     })
   }
   return out
+}
+
+// ---- Display: palettes, status shapes, text size and borders
+
+// The look a colorblind or low-vision user can pick on the board, read from
+// document.config, where the scanner copies it from config.json. The default
+// is today's look: the theme's own colors, no shapes, normal text and borders.
+var DISPLAY_DEFAULT = { palette: "theme", shapes: false, textScale: 1, strongBorders: false }
+var PALETTE_CHOICES = ["theme", "colorblind", "contrast"]
+var TEXT_SCALES = { normal: 1, large: 1.25 }
+
+// One display key of config, if it is a string the scanner would write;
+// inherited and odd-typed values do not count.
+function displayValue(config, key) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return ""
+  if (!Object.prototype.hasOwnProperty.call(config, key)) return ""
+  var value = config[key]
+  return typeof value === "string" && value.length <= 16 ? value : ""
+}
+
+// Parsed once where the document comes in, so the QML trusts it: anything
+// missing, misspelled or of another type is the default. Every palette but
+// the theme's adds a shape to each status, so color is never the only cue.
+function displaySettings(config) {
+  var palette = displayValue(config, "palette")
+  if (PALETTE_CHOICES.indexOf(palette) < 0) palette = DISPLAY_DEFAULT.palette
+  return {
+    palette: palette,
+    shapes: palette !== "theme",
+    textScale: displayValue(config, "text_size") === "large" ? TEXT_SCALES.large : TEXT_SCALES.normal,
+    strongBorders: displayValue(config, "borders") === "strong"
+  }
+}
+
+// Every state the bar and the board show, with its shape and the label that
+// names it. The one place a state maps to a glyph. Each glyph differs from the
+// others in outline, not only in fill, and all are in JetBrainsMono Nerd Font.
+var STATUS = {
+  urgent: { glyph: "\u25B2", label: "section.urgent" },
+  warning: { glyph: "\u25C6", label: "section.warning" },
+  quiet: { glyph: "\u25CF", label: "section.quiet" },
+  ok: { glyph: "\u2713", label: "status.ok" },
+  dismissed: { glyph: "\u25CB", label: "section.dismissed" },
+  unknown: { glyph: "?", label: "status.unknown" },
+  scanning: { glyph: "\u2026", label: "scanning" }
+}
+
+function statusGlyph(state) {
+  return Object.prototype.hasOwnProperty.call(STATUS, state) ? STATUS[state].glyph : ""
+}
+
+// The state a board row shows: dismissed has its own ring, and a snoozed row
+// reads as quiet, as its dot already does.
+function rowStatus(f) {
+  return f && f.dismissed === true ? "dismissed" : shownLevel(f)
+}
+
+// A posture tone as a state: muted means the check is off or unknown.
+function toneStatus(tone) {
+  return tone === "ok" || tone === "warning" || tone === "urgent" ? tone : "quiet"
+}
+
+// Whether a surface is light, by its WCAG relative luminance, from sRGB
+// channels 0 to 1 as a Qt color gives them. A light surface takes the darker
+// colors of each palette.
+function isLight(r, g, b) {
+  var lin = function (c) { return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.179
+}
+
+// The status colors of the accessible palettes, for dark and light surfaces.
+// Colorblind-safe keeps ok, warning and urgent apart under protan, deutan and
+// tritan vision, and none of them is green. High contrast also draws text in
+// pure white or black. tests/accessibility.test.js measures every value.
+var STATUS_PALETTES = {
+  colorblind: {
+    dark: { ok: "#56b4e9", warning: "#f0c400", urgent: "#ff4f6e", quiet: "#9a9a9a", text: "" },
+    light: { ok: "#005a9c", warning: "#a36a00", urgent: "#c63971", quiet: "#6e6e6e", text: "" }
+  },
+  contrast: {
+    dark: { ok: "#7cc8ff", warning: "#ffd34d", urgent: "#ff6b9a", quiet: "#c0c0c0", text: "#ffffff" },
+    light: { ok: "#00457a", warning: "#6b4500", urgent: "#a0003c", quiet: "#4a4a4a", text: "#000000" }
+  }
+}
+
+// The palette's colors for a surface, or null for the theme's own tokens.
+// text is "" where the theme's text color stays.
+function statusPalette(palette, light) {
+  if (!Object.prototype.hasOwnProperty.call(STATUS_PALETTES, palette)) return null
+  return STATUS_PALETTES[palette][light === true ? "light" : "dark"]
+}
+
+// Secondary text alpha: High contrast draws it at full strength.
+function secondaryAlpha(palette) {
+  return palette === "contrast" ? 1 : SECONDARY_ALPHA
+}
+
+// Borders on count tiles, cards, badges, OWASP chips and notices. Normal keeps
+// each item's own width and alpha. Strong is 2px and opaque, and keeps the
+// status color only in an accessible palette, whose colors are measured to
+// clear 3:1; with the theme's colors it draws in the text color instead.
+var BORDER_STYLES = {
+  normal: { width: 1, alpha: 0, tint: true },
+  strong: { width: 2, alpha: 1, tint: false }
+}
+
+function borderStyle(strong, palette) {
+  if (strong !== true) return BORDER_STYLES.normal
+  var style = BORDER_STYLES.strong
+  return { width: style.width, alpha: style.alpha, tint: statusPalette(palette, false) !== null }
+}
+
+// The bar's label: the shield, then the state. With shapes on, an alert
+// leads its count with the shape of the worst level and a clean scan shows a
+// check mark. "?" and "…" are shapes already. format writes the number.
+function barText(surface, summary, shapes, icon, format) {
+  var fmt = typeof format === "function" ? format : String
+  if (surface === "alert" && summary) {
+    var count = fmt(summary.urgent + summary.warning)
+    if (shapes !== true) return icon + " " + count
+    return icon + " " + statusGlyph(summary.urgent > 0 ? "urgent" : "warning") + " " + count
+  }
+  if (surface === "scanning") return icon + " " + statusGlyph("scanning")
+  if (surfaceMarked(surface)) return icon + " " + statusGlyph("unknown")
+  if (surface === "clear" && shapes === true) return icon + " " + statusGlyph("ok")
+  return icon
+}
+
+// Which level colors the bar label: urgent, as always, and in an accessible
+// palette also warning, whose color there is told apart from urgent. "" for none.
+function barAlert(summary, palette) {
+  if (!summary) return ""
+  if (summary.urgent > 0) return "urgent"
+  if (palette !== "theme" && palette !== undefined && summary.warning > 0) return "warning"
+  return ""
+}
+
+// The alwaysShow bar setting: a JSON true, or the string "true" that
+// `omarchy bar set` writes without --json. Anything else, such as "yes", is off.
+function alwaysShowOn(value) {
+  return value === true || value === "true"
+}
+
+// What `omarchy-bar get <id> alwaysShow` says: on only for exit 0 and the
+// exact output true, with the newline jq ends it with. Exit 1 means it is
+// unset, which is off. Longer output is not read at all.
+function barSettingOn(exitCode, text) {
+  if (exitCode !== 0 || typeof text !== "string" || text.length > 8) return false
+  return text === "true" || text === "true\n"
+}
+
+// The argv that turns the bar icon's alwaysShow on or off through Omarchy's
+// own CLI, which writes shell.json through the shell. Never a shell line.
+function barIconArgs(pluginId, on) {
+  return ["omarchy-bar", "set", String(pluginId), "alwaysShow", on === true ? "true" : "false", "--json"]
+}
+
+function barIconReadArgs(pluginId) {
+  return ["omarchy-bar", "get", String(pluginId), "alwaysShow"]
+}
+
+// The rows of the board's Display section, each with its choices. bar_icon is
+// the bar's own setting, written through omarchy-bar; the rest are scanner
+// config keys.
+var DISPLAY_ROWS = [
+  { key: "palette", label: "board.display.palette", hint: "board.display.palette.hint", choices: [
+    { value: "theme", label: "board.display.palette.theme" },
+    { value: "colorblind", label: "board.display.palette.colorblind" },
+    { value: "contrast", label: "board.display.palette.contrast" }
+  ] },
+  { key: "text_size", label: "board.display.text", hint: "board.display.text.hint", choices: [
+    { value: "normal", label: "board.display.text.normal" },
+    { value: "large", label: "board.display.text.large" }
+  ] },
+  { key: "borders", label: "board.display.borders", hint: "board.display.borders.hint", choices: [
+    { value: "normal", label: "board.display.borders.normal" },
+    { value: "strong", label: "board.display.borders.strong" }
+  ] },
+  { key: "bar_icon", label: "board.display.bar", hint: "board.display.bar.hint", choices: [
+    { value: "always", label: "board.display.bar.always" },
+    { value: "clear", label: "board.display.bar.clear" }
+  ] }
+]
+
+// The value each Display row has now, from displaySettings and the bar setting.
+function displayChosen(key, display, alwaysShow) {
+  var d = display || DISPLAY_DEFAULT
+  if (key === "palette") return d.palette
+  if (key === "text_size") return d.textScale > 1 ? "large" : "normal"
+  if (key === "borders") return d.strongBorders ? "strong" : "normal"
+  return alwaysShow === true ? "always" : "clear"
+}
+
+function displayRows(display, alwaysShow, t) {
+  var tr = typeof t === "function" ? t : identity
+  return DISPLAY_ROWS.map(function (row) {
+    var chosen = displayChosen(row.key, display, alwaysShow)
+    return {
+      key: row.key,
+      label: tr(row.label),
+      hint: tr(row.hint),
+      choices: row.choices.map(function (c) { return { value: c.value, label: tr(c.label), selected: c.value === chosen } })
+    }
+  })
+}
+
+// The scanner run that saves one display choice. It only writes config.json
+// and copies the look into latest.json; it never rescans.
+function displayArgs(key, value) {
+  return ["config", "--set", String(key) + "=" + String(value)]
 }
