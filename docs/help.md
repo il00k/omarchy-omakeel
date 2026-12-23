@@ -148,7 +148,7 @@ Pinning tells OmaKeel "this change is fine". It works only for AI agent drift: `
 2. Press **Pin this change**. Under the button, the board says "Pinning…", then "Pinned. Rescanning…".
 3. The board rescans by itself, and the card is gone. Other drifts stay on the board until you review and pin them too.
 
-**Pin this change** accepts only that one skill, MCP server, or config, as it was when the board showed it. If it changed again since then, nothing is pinned, and the board says "It changed again since the board showed it. Look at the new change, then pin again." The rescan then shows the new change. A pin changes no agent file. It only updates OmaKeel's own record. If the file changes again later, OmaKeel warns again.
+**Pin this change** accepts only that one skill, MCP server, or config, as it was when the board showed it. If it changed again since then, nothing is pinned, and the board says "It changed again since the board showed it. Look at the new change, then pin again." The rescan then shows the new change. A pin changes no agent file. It only updates OmaKeel's own record. If the file changes again later, OmaKeel warns again. If a file sets up the same MCP server more than once, for example under both `mcpServers` and `mcp`, its drift has no **Pin this change** button. OmaKeel cannot tell the copies apart, so remove or rename the one you do not use, then pin. See [AI agent and MCP audit](agent-audit.md#a-server-set-up-more-than-once-in-one-file).
 
 From a terminal, the same pin for one finding is:
 
@@ -292,7 +292,7 @@ A button appears only when it applies to the selected finding. The copy buttons 
 | **Acknowledge 7d** / **Acknowledge 30d** | Below the cards | Snoozes the finding for 7 or 30 days. It can wake early if the finding changes |
 | **Un-snooze** | Below the cards | Replaces the two **Acknowledge** buttons on a snoozed finding, and ends the snooze |
 | **Pin this change** | Below the cards | On AI agent drift only. Accepts this one change and rescans. See [Pin a change you trust](#pin-a-change-you-trust) |
-| **Dismiss as expected** | Below the cards | Hides the finding until it changes. Not offered for a key or password in a file, for drift, or for urgent findings. See [Dismiss a finding you expect](#dismiss-a-finding-you-expect) |
+| **Dismiss as expected** | Below the cards | Hides the finding until it changes. Not offered for a key or password in a file, for drift, for a check that cannot run, or for urgent findings. See [Dismiss a finding you expect](#dismiss-a-finding-you-expect) |
 | **Restore finding** | Below the cards | Replaces the other buttons on a dismissed finding, and shows it again |
 
 Under these buttons, the board says what the last pin, dismissal, or restore did, in words: for example "Pinning…", "Dismissed as expected.", "Restored.", or "Could not pin:" followed by the reason.
@@ -390,9 +390,9 @@ python3 bin/omakeel-scan --help                            # list the commands
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The command worked. A scan that finds problems also exits with `0` |
-| `2` | `snooze` or `dismiss` got a finding id that is not in the last scan, `agents-pin --finding` got an id that is not a drift in the last scan, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
+| `2` | `snooze` or `dismiss` got a finding id that is not in the last scan, `agents-pin --finding` got an id that is not a drift in the last scan (with or without `--expect`; nothing rescanned), `agents-pin --expect` came without `--finding`, `config --set` got an unknown switch or an invalid value, or a command or option is not valid |
 | `3` | There is no scan yet |
-| `4` | `read-latest` refused the file, `open-check` found nothing safe to open, or `dismiss` refused a finding that cannot be dismissed for good |
+| `4` | `read-latest` refused the file, `open-check` found nothing safe to open, `dismiss` refused a finding that cannot be dismissed for good, or `agents-pin --finding` refused an MCP server that the file sets up more than once. Nothing was written and nothing rescanned |
 | `5` | `agents-pin --finding` pinned nothing, because the drift changed since the last scan (or, with `--expect`, since the card the board showed); it still rescanned. Or `dismiss` dismissed nothing: with `--expect`, the finding changed since the card the board showed, or its own rescan found it changed since the last scan |
 
 ## Files

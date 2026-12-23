@@ -35,6 +35,8 @@ DISMISS_REFUSED = {
 PIN_CHANGED = "It changed again since the board showed it. Look at the new change, then pin again."
 DISMISS_CHANGED = ("It changed since the last scan, so it was not dismissed. "
                    "Look at it again; the board shows why it came back.")
+PIN_DUPLICATE = ("This file sets up the same MCP server more than once, so it cannot be pinned on its own. "
+                 "Remove or rename the copy you do not use, then pin the one you keep.")
 DISMISS_MOVED = "It changed since the board showed it, so it was not dismissed. Look at it again, then dismiss it."
 
 ON_VALUES = {"on", "true", "yes", "1"}
@@ -128,14 +130,16 @@ def _pin_finding(paths, now, deps, finding_id, expect=None):
     document = _load_document(paths)
     if document is None:
         return None, EXIT_NO_SCAN, "No scan yet. Run `omakeel-scan scan` first.", ""
+    finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
+    if finding is None or finding.get("canPin") is not True:
+        return None, EXIT_UNKNOWN_FINDING, f"No AI agent drift named {finding_id} to pin.", ""
     if expect is None:
-        finding = next((f for f in document["findings"] if f["id"] == finding_id), None)
-        if finding is None or finding.get("canPin") is not True:
-            return None, EXIT_UNKNOWN_FINDING, f"No AI agent drift named {finding_id} to pin.", ""
         expect = agents.pin_token(finding)
     with state.locked(paths.state_dir):
         agent_facts = collect.agent_scan(paths, deps.sources)
         current = agents.current_drift(agent_facts, finding_id)
+        if current is not None and current["pinBlock"] is not None:
+            return None, EXIT_REFUSED, PIN_DUPLICATE, ""
         pinned = None
         token = agents.pin_token(current) if current is not None else None
         if token is not None and token == expect:

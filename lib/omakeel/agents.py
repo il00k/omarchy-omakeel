@@ -1820,11 +1820,34 @@ def _drafts(scan_facts):
         }, list(issue["proof"])])
     base = scan_facts["baseline"]
     servers, skills = _drift_flags(scan_facts)
+    shared = _shared_keys(scan_facts["servers"])
     for server in scan_facts["servers"]:
         if server["key"] not in servers:
             continue
         old, new = servers[server["key"]][:12], server["hash"][:12]
         kind = "agent-mcp-drift"
+        if server["key"] in shared:
+            # Two entries of one file share this baseline key, so a pin of one
+            # would also decide the other. It gets no pinHash, so no pin token:
+            # the board offers no Pin, and agents-pin --finding refuses it.
+            out.append([server["path"], kind, {
+                "id": _drift_id(server),
+                "params": {
+                    "server": server["name"], "path": server["path"], "line": server["line"],
+                    "agent": server["agent"], "rule": "mcp-drift", "hash": new,
+                    "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
+                },
+                "pinBlock": "duplicate",
+                "fixText": f"This file sets up {server['name']} more than once, under different MCP sections, so OmaKeel "
+                           "cannot tell the entries apart to pin one. Remove or rename the copy you do not use, "
+                           "then pin the one you keep.",
+                "severity": "Medium", "owasp": list(RULE_TAGS["mcp-drift"][0]), "docs": list(RULE_TAGS["mcp-drift"][1]),
+            }, [
+                f"{server['name']}: its command or settings differ from the version you accepted",
+                f"hash {old} -> {new}",
+                f"{server['name']} is set up more than once in this file, so it cannot be pinned on its own",
+            ]])
+            continue
         out.append([server["path"], kind, {
             "id": _drift_id(server),
             "params": {
@@ -1881,13 +1904,19 @@ def _limit(drafts):
     return kept, left_out
 
 
+def _shared_keys(servers):
+    """Baseline keys that more than one server entry maps to, such as one name under both mcpServers and mcp."""
+    counts = collections.Counter(server["key"] for server in servers)
+    return {key for key, count in counts.items() if count > 1}
+
+
 def current_drift(agent_facts, finding_id):
     """The drift finding_id names in this scan, as {kind, params, gained}, or None when it is not drifting now."""
     kept, _ = _limit(_drafts(agent_facts))
     for _, kind, fields, _ in kept:
         if kind in snooze.DRIFT_KINDS and fields["id"] == finding_id:
             return {"kind": kind, "params": fields["params"], "gained": fields.get("gained"),
-                    "pinHash": fields.get("pinHash")}
+                    "pinHash": fields.get("pinHash"), "pinBlock": fields.get("pinBlock")}
     return None
 
 
@@ -1925,7 +1954,7 @@ def pin_one(agent_facts, finding_id):
     every other drift stays pending and alerts as before.
     """
     drift = current_drift(agent_facts, finding_id)
-    if drift is None:
+    if drift is None or drift["pinBlock"] is not None:
         return None
     nxt = agent_facts["baseline_next"]
     baseline = dict(nxt, mcp=dict(nxt["mcp"]), skills=dict(nxt["skills"]))

@@ -88,7 +88,7 @@ A snooze or a dismissal holds only while the finding is the same. It ends early,
 | `changed` | it changed | Any other part of the finding changed (for example, ports or processes, or a config gained a risky setting the snooze did not cover; removing one does not wake it) |
 | `expired` | the snooze ended | The 7 or 30 days ran out (snoozes only) |
 | `urgent` | it became urgent | A dismissed finding became urgent, for example a running program started to use the package (dismissals only) |
-| `cannot-dismiss` | it cannot be dismissed for good | A dismissal of a key or password in a file, or of a drift, was found in `snoozes.json` (dismissals only) |
+| `cannot-dismiss` | it cannot be dismissed for good | A dismissal of a key or password in a file, of a check that cannot run (`tool-*`), or of a drift, was found in `snoozes.json` (dismissals only) |
 
 The board shows a line such as "exposure:tcp:9000 woke early: its severity changed." for each one, once, on the next scan.
 

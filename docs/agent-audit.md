@@ -126,8 +126,8 @@ omakeel-scan agents-pin --finding 'agent:mcp-drift:/home/you/.cursor/mcp.json:3#
 ```
 
 It exits with 0 once pinned, 2 if the id is not a drift in the last scan, 3 if
-there is no scan yet, and 5 if the drift changed since. It rescans in every
-case but 2 and 3. From a terminal it compares the drift with the last scan.
+there is no scan yet, 4 if the file sets up that server more than once, and 5
+if the drift changed since. It rescans after 0 and 5 only. From a terminal it compares the drift with the last scan.
 The board also passes `--expect` with the card's `pinToken`, a hash of the
 exact change on the card, so a pin can never accept a newer change that a scan
 wrote to `latest.json` after you looked. `--expect` without `--finding` is refused with exit code 2, since `agents-pin` alone accepts every drift.
@@ -138,6 +138,18 @@ also drift the board does not show:
 ```bash
 omakeel-scan agents-pin
 ```
+
+### A server set up more than once in one file
+
+A config can list the same server name in more than one MCP section, for
+example under both `mcpServers` and `mcp`. OmaKeel keeps one accepted version
+per name in a file, so it cannot tell those entries apart. Pinning one would
+also decide the other, an entry you may never have looked at. Such a drift
+has no **Pin this change** button, its proof says the server is set up more
+than once, and `agents-pin --finding` refuses it with exit code 4 and writes
+nothing. It stays a drift. Remove or rename the copy you do not use, then pin
+the one you keep. `agents-pin` without `--finding` still accepts everything,
+and the copy it did not keep shows as drift again on the next scan.
 
 Both write only `agents-baseline.json` in the OmaKeel state folder, and never
 an agent file. `agents-pin` prints one line per server or skill it accepted,

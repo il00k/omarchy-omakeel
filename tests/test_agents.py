@@ -2445,6 +2445,53 @@ class PinOneTests(BoxTestCase):
         self.assertEqual(self.baseline()["capabilities"], stored["capabilities"])
         self.assertGreater(len(self.only("agent-config-drift")["gained"]), len(card["gained"]))
 
+    def dual(self, first, second):
+        return json.dumps({"mcpServers": {"srv": {"command": first}}, "mcp": {"srv": {"command": second}}})
+
+    def dual_drift(self):
+        self.box.write(".cursor/mcp.json", self.dual("reviewed-a", "other-b"), PRIVATE)
+        self.box.invoke("scan", now=NOW)
+        self.box.write(".cursor/mcp.json", self.dual("reviewed-a-v2", "other-b-v2"), PRIVATE)
+        self.box.invoke("scan", now=NOW + 60)
+        return self.agent_findings(kind="agent-mcp-drift")
+
+    def test_one_server_name_in_two_mcp_sections_cannot_be_pinned_on_its_own(self):
+        cards = self.dual_drift()
+        self.assertGreaterEqual(len(cards), 1)
+        stored = self.baseline()
+        for card in cards:
+            # No pin token, so the board shows no Pin, and the card says why.
+            self.assertIsNone(card["pinToken"])
+            self.assertEqual(card["pinBlock"], "duplicate")
+            self.assertIn("srv is set up more than once in this file", json.dumps(card["evidence"]))
+            self.assertIn("more than once", card["fixText"])
+            for extra in ([], ["--expect", "0" * 64]):
+                code, out, err = self.box.invoke("agents-pin", "--finding", card["id"], *extra, now=NOW + 120)
+                self.assertEqual(code, cli.EXIT_REFUSED, extra)
+                self.assertIn("more than once", err)
+                self.assertNotIn("pinned", out)
+                self.assertEqual(self.baseline(), stored)
+
+    def test_a_pin_token_of_one_entry_never_stores_the_other_entry(self):
+        cards = self.dual_drift()
+        stored = self.baseline()
+        key = next(k for k in stored["mcp"] if k.endswith("|srv"))
+        # The tokens either entry would have had, as an older board might send them.
+        tokens = [agents.pin_token({"kind": "agent-mcp-drift", "pinHash": hashlib.sha256(
+            json.dumps({"command": command}, sort_keys=True).encode()).hexdigest()})
+            for command in ("reviewed-a-v2", "other-b-v2")]
+        for token in tokens:
+            code, _, _ = self.box.invoke("agents-pin", "--finding", cards[0]["id"], "--expect", token, now=NOW + 120)
+            self.assertEqual(code, cli.EXIT_REFUSED)
+            self.assertEqual(self.baseline()["mcp"][key], stored["mcp"][key])
+        # With the reviewed entry removed, the other one still shows as drift.
+        self.box.write(".cursor/mcp.json", json.dumps({"mcp": {"srv": {"command": "other-b-v2"}}}), PRIVATE)
+        self.box.invoke("scan", now=NOW + 180)
+        left = self.agent_findings(kind="agent-mcp-drift")
+        self.assertEqual(len(left), 1)
+        self.assertIsNotNone(left[0]["pinToken"], "a single entry can be pinned again")
+        self.assertIsNone(left[0].get("pinBlock"))
+
     def test_an_unknown_id_or_a_finding_that_is_not_a_drift_is_refused(self):
         drifts = self.drifted_servers()
         self.box.write(".claude/settings.json", '{"permissions": {"defaultMode": "bypassPermissions"}}', PRIVATE)
@@ -2452,9 +2499,10 @@ class PinOneTests(BoxTestCase):
         stored, before = self.baseline(), self.box.document()
         flag = self.only("agent-risky-flag")
         for finding_id in ("agent:nope", flag["id"]):
-            code, _, err = self.box.invoke("agents-pin", "--finding", finding_id, now=NOW + 120)
-            self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING, finding_id)
-            self.assertIn(f"No AI agent drift named {finding_id}", err)
+            for extra in ([], ["--expect", "0" * 64]):
+                code, _, err = self.box.invoke("agents-pin", "--finding", finding_id, *extra, now=NOW + 120)
+                self.assertEqual(code, cli.EXIT_UNKNOWN_FINDING, (finding_id, extra))
+                self.assertIn(f"No AI agent drift named {finding_id}", err)
         self.assertEqual((self.baseline(), self.box.document()), (stored, before))
         self.assertEqual(len(drifts), 2)
 
