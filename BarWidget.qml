@@ -58,8 +58,13 @@ BarWidget {
   // "Always show icon in bar": only a real true (or the string true that
   // `omarchy bar set` writes without --json) is on.
   readonly property bool alwaysShow: Model.alwaysShowOn(setting("alwaysShow", false))
-  // Whether the card's last change to it through omarchy-bar failed.
-  property bool barIconFailed: false
+  // The card's changes to it, as the Model.barIconReduce state machine: while
+  // a write runs or waits, the switch shows the latest choice, and after that
+  // the setting the shell hands back, so a quick second click is never lost.
+  property var barIcon: Model.BAR_ICON_IDLE
+  readonly property bool barIconPending: root.barIcon.writing !== null || root.barIcon.queued !== null
+  readonly property bool alwaysShowShown: root.barIconPending ? root.barIcon.shown : root.alwaysShow
+  readonly property bool barIconFailed: root.barIcon.failed
 
   property var doc: null
   // ok | none | error, from the last read-latest run (Model.readLatestResult).
@@ -216,14 +221,20 @@ BarWidget {
   // never a shell line; the shell then hands the widget its new settings.
   Process {
     id: barSetter
-    onExited: function(exitCode) { root.barIconFailed = exitCode !== 0 }
+    onExited: function(exitCode) { root.barIconEvent({ type: "written", ok: exitCode === 0 }) }
+  }
+
+  // Runs the next write the state machine holds, one at a time.
+  function barIconEvent(event) {
+    root.barIcon = Model.barIconReduce(root.barIcon, event)
+    if (root.barIcon.writing !== null && !barSetter.running) {
+      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing)
+      barSetter.running = true
+    }
   }
 
   function setAlwaysShow(on) {
-    if (barSetter.running) return
-    root.barIconFailed = false
-    barSetter.command = Model.barIconArgs(root.pluginId, on)
-    barSetter.running = true
+    root.barIconEvent({ type: "choose", on: on })
   }
 
   function scannedText(stamp) {
@@ -430,14 +441,13 @@ BarWidget {
         }
         Button {
           id: alwaysButton
-          text: root.alwaysShow ? strings.t("bar.always.on") : strings.t("bar.always.off")
+          text: root.alwaysShowShown ? strings.t("bar.always.on") : strings.t("bar.always.off")
           bordered: true
-          selected: root.alwaysShow
-          enabled: !barSetter.running
+          selected: root.alwaysShowShown
           fontSize: root.px(Style.font.body)
           foreground: root.statusColors && root.statusColors.text !== "" ? root.textColor : Commons.Color.foreground
           Accessible.name: strings.t("bar.always") + ": " + text
-          onClicked: root.setAlwaysShow(!root.alwaysShow)
+          onClicked: root.setAlwaysShow(!root.alwaysShowShown)
         }
       }
 

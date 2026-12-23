@@ -1717,6 +1717,33 @@ function barIconReadArgs(pluginId) {
   return ["omarchy-bar", "get", String(pluginId), "alwaysShow"]
 }
 
+// The bar icon switch, as a state machine, for the board and the bar card.
+// shown is what the switch says. A choice shows at once and is written by one
+// omarchy-bar set at a time: writing is the value being written, queued the
+// latest choice made meanwhile, which is written next, so no click is lost.
+// gen counts the choices and the writes that ended; a read reports the gen it
+// started at, and one that started before a later choice or write is stale and
+// changes nothing, so an old read never undoes a newer choice.
+var BAR_ICON_IDLE = { shown: false, writing: null, queued: null, failed: false, gen: 0 }
+
+function barIconReduce(state, event) {
+  var s = state || BAR_ICON_IDLE
+  if (!event) return s
+  if (event.type === "choose") {
+    var on = event.on === true
+    var idle = s.writing === null
+    return { shown: on, writing: idle ? on : s.writing, queued: idle ? null : on, failed: false, gen: s.gen + 1 }
+  }
+  if (event.type === "written") {
+    return { shown: s.shown, writing: s.queued, queued: null, failed: event.ok !== true, gen: s.gen + 1 }
+  }
+  if (event.type === "read") {
+    if (event.gen !== s.gen || s.writing !== null) return s
+    return { shown: event.on === true, writing: null, queued: null, failed: s.failed, gen: s.gen }
+  }
+  return s
+}
+
 // The rows of the board's Display section, each with its choices. bar_icon is
 // the bar's own setting, written through omarchy-bar; the rest are scanner
 // config keys.

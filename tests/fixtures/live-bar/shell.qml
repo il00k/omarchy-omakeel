@@ -56,6 +56,7 @@ ShellRoot {
   }
 
   property var base: null
+  property var toggle: null
 
   function show(doc) {
     widget.item.load = "ok"
@@ -97,12 +98,23 @@ ShellRoot {
         r.toggle = toggle ? { text: toggle.text, selected: toggle.selected } : null
         var name = find(content, function(o) { return o.text === "Always show icon in bar" })
         r.toggleLabel = name !== null && name.visible
+        harness.toggle = toggle
         toggle.clicked()
       },
+      function() {
+        var t = harness.toggle
+        r.afterFirst = { text: t.text, selected: t.selected, enabled: t.enabled }
+        t.clicked()
+      },
+      function() { r.afterSecond = { text: harness.toggle.text, selected: harness.toggle.selected } },
     ]
-    // The set runs in the background; give it a moment, then report.
-    for (var i = 0; i < 10; i++) harness.steps.push(function() {})
-    harness.steps.push(function() { r.failed = w.barIconFailed; report(r) })
+    // Each set takes 1s in the background; wait for both, then report.
+    for (var i = 0; i < 30; i++) harness.steps.push(function() {})
+    harness.steps.push(function() {
+      r.failed = w.barIconFailed
+      r.settled = { text: harness.toggle.text, pending: w.barIconPending }
+      report(r)
+    })
   }
 
   PluginBarApi {

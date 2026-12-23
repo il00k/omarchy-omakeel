@@ -123,10 +123,14 @@ Item {
   // the focus and draw a ring. A click with the pointer leaves it, so the board
   // looks as it always did until someone presses Tab.
   property bool keyboardFocus: false
-  // The bar icon's alwaysShow, as `omarchy-bar get` last read it, and whether
-  // the last change through `omarchy-bar set` failed.
-  property bool barAlwaysShow: false
-  property bool barIconFailed: false
+  // The bar icon's alwaysShow, as the Model.barIconReduce state machine: what
+  // the switch shows, the write running and the one queued behind it, and
+  // whether the last write failed. barReadGen is the gen the running read
+  // started at, so a read that a later choice or write overtook is dropped.
+  property var barIcon: Model.BAR_ICON_IDLE
+  property int barReadGen: 0
+  readonly property bool barAlwaysShow: root.barIcon.shown
+  readonly property bool barIconFailed: root.barIcon.failed
 
   property color background: Commons.Color.popups.background
   property color foreground: root.contrastText ? root.statusColors.text : Commons.Color.popups.text
@@ -480,27 +484,42 @@ Item {
     command: Model.barIconReadArgs(root.pluginId)
     stdout: StdioCollector { id: barReaderText; waitForEnd: true }
     // The exit comes after stdout has ended, so the text is complete.
-    onExited: function(exitCode) { root.barAlwaysShow = Model.barSettingOn(exitCode, barReaderText.text) }
+    // A read that a choice or a write overtook is dropped and read again.
+    onExited: function(exitCode) {
+      var started = root.barReadGen
+      root.barIconEvent({ type: "read", gen: started, on: Model.barSettingOn(exitCode, barReaderText.text) })
+      if (started !== root.barIcon.gen && root.barIcon.writing === null) root.readBarIcon()
+    }
   }
 
   Process {
     id: barSetter
-    // A failure, such as an icon that is not on the bar, gets a short note of its own.
+    // A failure, such as an icon that is not on the bar, gets a short note of
+    // its own. The next queued choice is written, else the result is read back.
     onExited: function(exitCode) {
-      root.barIconFailed = exitCode !== 0
-      root.readBarIcon()
+      root.barIconEvent({ type: "written", ok: exitCode === 0 })
+      if (root.barIcon.writing === null) root.readBarIcon()
     }
   }
 
+  function barIconEvent(event) {
+    root.barIcon = Model.barIconReduce(root.barIcon, event)
+    if (root.barIcon.writing !== null && !barSetter.running) {
+      barSetter.command = Model.barIconArgs(root.pluginId, root.barIcon.writing)
+      barSetter.running = true
+    }
+  }
+
+  // A read already running started before now, so it will be dropped and
+  // this one runs once it ends.
   function readBarIcon() {
-    if (!barReader.running) barReader.running = true
+    if (barReader.running) return
+    root.barReadGen = root.barIcon.gen
+    barReader.running = true
   }
 
   function setBarIcon(on) {
-    if (barSetter.running) return
-    root.barIconFailed = false
-    barSetter.command = Model.barIconArgs(root.pluginId, on)
-    barSetter.running = true
+    root.barIconEvent({ type: "choose", on: on })
   }
 
   Timer {

@@ -34,6 +34,8 @@ import qs.Commons as Commons
 //                  pointer, then Tab under the open Quick Start
 //   bar-icon       click Bar icon > Always show, then Hide when clear
 //   bar-icon-fail  click Always show with an omarchy-bar that fails
+//   bar-icon-stale click Always show while the board's first read still runs
+//   bar-icon-queue click Always show, then Hide when clear while the first set runs
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -876,13 +878,37 @@ ShellRoot {
       ]
       for (var i = 0; i < 8; i++) harness.steps.push(function() { p.under.push(focusState()); mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) })
       harness.steps.push(function() { p.boardAfter = boardState(); report(p) })
+    } else if (harness.scenario === "bar-icon-stale" || harness.scenario === "bar-icon-queue") {
+      var barState = function() {
+        return { on: board.item.barAlwaysShow, alwaysSelected: button("Always show").selected,
+          hideSelected: button("Hide when clear").selected, failed: board.item.barIconFailed }
+      }
+      var until = 0
+      harness.steps = [
+        function() { board.item.setView("checks") },
+        settledPane(function() { return board.item.scrollPanes.other }),
+        function() { reveal("Always show") },
+        function() { clickOn(button("Always show")) },
+        function() {
+          if (harness.scenario === "bar-icon-queue") {
+            clickOn(button("Hide when clear"))
+            var s = barState()
+            p.during = { on: s.on, alwaysSelected: s.alwaysSelected, hideSelected: s.hideSelected }
+          }
+          until = Date.now() + 4000
+        },
+        // Long enough for the slow read or both slow writes, and the reads after them.
+        waitUntil(function() { return Date.now() > until }),
+        function() { p.settled = barState(); report(p) },
+      ]
     } else {
       harness.steps = [
         function() { p.before = board.item.barAlwaysShow; board.item.setView("checks") },
         settledPane(function() { return board.item.scrollPanes.other }),
         function() { reveal("Always show") },
         function() { clickOn(button("Always show")) },
-        waitUntil(function() { return harness.scenario === "bar-icon-fail" ? board.item.barIconFailed : board.item.barAlwaysShow }),
+        // A failed write reads the setting back, which turns the optimistic choice off again.
+        waitUntil(function() { return harness.scenario === "bar-icon-fail" ? board.item.barIconFailed && !board.item.barAlwaysShow : board.item.barAlwaysShow }),
         function() {
           p.always = { on: board.item.barAlwaysShow, alwaysSelected: button("Always show").selected, hideSelected: button("Hide when clear").selected }
           var note = textItem("The bar icon setting was not changed")

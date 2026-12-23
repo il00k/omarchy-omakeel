@@ -290,6 +290,39 @@ test("the bar label is colored for urgent, and in an accessible palette for warn
 
 // ---- The bar icon setting
 
+test("a Bar icon choice shows at once, and one made while another is written is written next, not dropped", () => {
+  let s = M.barIconReduce(M.BAR_ICON_IDLE, { type: "choose", on: true })
+  assert.deepEqual([s.shown, s.writing, s.queued], [true, true, null], "the first choice is written at once")
+  s = M.barIconReduce(s, { type: "choose", on: false })
+  assert.deepEqual([s.shown, s.writing, s.queued], [false, true, false], "the second waits behind it and shows at once")
+  s = M.barIconReduce(s, { type: "written", ok: true })
+  assert.deepEqual([s.shown, s.writing, s.queued, s.failed], [false, false, null, false], "the queued choice is written next")
+  s = M.barIconReduce(s, { type: "written", ok: true })
+  assert.deepEqual([s.shown, s.writing, s.queued], [false, null, null])
+})
+
+test("a read of the Bar icon that started before a later choice or write changes nothing", () => {
+  const readAt = M.BAR_ICON_IDLE.gen
+  let s = M.barIconReduce(M.BAR_ICON_IDLE, { type: "choose", on: true })
+  s = M.barIconReduce(s, { type: "written", ok: true })
+  // The old read answers off, from before the write.
+  assert.equal(M.barIconReduce(s, { type: "read", gen: readAt, on: false }).shown, true)
+  // A read that started after the write is applied.
+  assert.equal(M.barIconReduce(s, { type: "read", gen: s.gen, on: false }).shown, false)
+  // While a write runs, no read is applied.
+  const writing = M.barIconReduce(M.BAR_ICON_IDLE, { type: "choose", on: true })
+  assert.equal(M.barIconReduce(writing, { type: "read", gen: writing.gen, on: false }).shown, true)
+})
+
+test("a failed Bar icon write is reported, and the read after it says what was saved", () => {
+  let s = M.barIconReduce(M.BAR_ICON_IDLE, { type: "choose", on: true })
+  s = M.barIconReduce(s, { type: "written", ok: false })
+  assert.deepEqual([s.failed, s.writing], [true, null])
+  s = M.barIconReduce(s, { type: "read", gen: s.gen, on: false })
+  assert.deepEqual([s.shown, s.failed], [false, true])
+  assert.equal(M.barIconReduce(s, { type: "choose", on: true }).failed, false, "a new choice clears the note")
+})
+
 test("alwaysShow is on only for a JSON true or the string true", () => {
   assert.equal(M.alwaysShowOn(true), true)
   assert.equal(M.alwaysShowOn("true"), true)

@@ -35,8 +35,9 @@ function playBar(document) {
     // Only the scan itself fails, so nothing on this machine is scanned.
     fs.writeFileSync(at("bin", "python3"),
       '#!/bin/sh\n[ "$2" = scan ] && { echo "the test scan failed" >&2; exit 1; }\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 })
+    // Each set takes 1s, so the card's second click comes while the first is still written.
     fs.writeFileSync(at("bin", "omarchy-bar"),
-      '#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done >> "$HOME/omarchy-bar.log"; echo >> "$HOME/omarchy-bar.log"\nexit 0\n', { mode: 0o755 })
+      '#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done >> "$HOME/omarchy-bar.log"; echo >> "$HOME/omarchy-bar.log"\nsleep 1\nexit 0\n', { mode: 0o755 })
     const run = spawnSync(QUICKSHELL, ["-p", at("shell"), "--no-color"], {
       encoding: "utf8",
       timeout: 30000,
@@ -99,6 +100,12 @@ test("with Colorblind-safe the bar shows the state's shape, colors warning too, 
   assert.equal(r.previewGlyphs[0], "\u25B2", "the card lists urgent first, with its shape")
   assert.equal(r.toggleLabel, true)
   assert.deepEqual(r.toggle, { text: "Off", selected: false }, "the card's toggle says its state in words")
+  assert.deepEqual(r.afterFirst, { text: "On", selected: true, enabled: true }, "the first click shows On at once, and the button stays usable while it is saved")
+  assert.deepEqual(r.afterSecond, { text: "Off", selected: false }, "a second click while the first is saved shows Off")
   assert.equal(r.failed, false)
-  assert.deepEqual(log, ["[set][io.github.il00k.omakeel][alwaysShow][true][--json]"], "the toggle runs omarchy-bar set with the exact argv")
+  assert.deepEqual(log, [
+    "[set][io.github.il00k.omakeel][alwaysShow][true][--json]",
+    "[set][io.github.il00k.omakeel][alwaysShow][false][--json]",
+  ], "both clicks run omarchy-bar set with the exact argv, in order, so none is dropped")
+  assert.deepEqual(r.settled, { text: "Off", pending: false }, "once both are written the card follows the bar's own setting again")
 })

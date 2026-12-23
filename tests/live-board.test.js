@@ -52,10 +52,15 @@ function withBoard(document, use) {
       + 'exec /usr/bin/python3 "$@"\n', { mode: 0o755 })
     // Omarchy's own omarchy-bar is never run here. This one logs each argv, one
     // [arg] per argument, answers get from bar-always, and saves set there,
-    // unless bar-fail exists, when it fails the way the real one does.
+    // unless bar-fail exists, when it fails the way the real one does. With
+    // bar-slow-get, the next get reads the value first and answers 2s later,
+    // as a read overtaken by a change would; with bar-slow-set, each set
+    // takes 1s, so a second choice comes while the first is still written.
     fs.writeFileSync(at("bin", "omarchy-bar"),
       '#!/bin/sh\nfor a in "$@"; do printf "[%s]" "$a"; done >> "$HOME/omarchy-bar.log"; echo >> "$HOME/omarchy-bar.log"\n'
+      + '[ "$1" = get ] && [ -f "$HOME/bar-slow-get" ] && { rm -f "$HOME/bar-slow-get"; v=$(cat "$HOME/bar-always" 2>/dev/null); sleep 2; echo "[slow-get-answered]" >> "$HOME/omarchy-bar.log"; [ -n "$v" ] && { echo "$v"; exit 0; }; exit 1; }\n'
       + '[ "$1" = get ] && { [ -f "$HOME/bar-always" ] && exec cat "$HOME/bar-always"; exit 1; }\n'
+      + '[ "$1" = set ] && [ -f "$HOME/bar-slow-set" ] && sleep 1\n'
       + '[ "$1" = set ] && [ -f "$HOME/bar-fail" ] && { echo "<b>Error:</b> widget not on the bar" >&2; exit 1; }\n'
       + '[ "$1" = set ] && { printf "%s\\n" "$4" > "$HOME/bar-always"; echo "Set $3 on $2"; exit 0; }\n'
       + 'exit 2\n', { mode: 0o755 })
@@ -94,7 +99,9 @@ function withBoard(document, use) {
       try { return fs.readFileSync(at("omarchy-bar.log"), "utf8").split("\n").filter((line) => line !== "") } catch { return [] }
     }
     const barFails = () => fs.writeFileSync(at("bar-fail"), "")
-    use({ play, config, barLog, barFails })
+    const barSlow = (what) => fs.writeFileSync(at("bar-slow-" + what), "")
+    const barSaved = () => { try { return fs.readFileSync(at("bar-always"), "utf8").trim() } catch { return null } }
+    use({ play, config, barLog, barFails, barSlow, barSaved })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -485,6 +492,35 @@ test("Bar icon > Always show runs omarchy-bar set with the exact argv, and Hide 
       "[set][io.github.il00k.omakeel][alwaysShow][false][--json]",
     ])
     assert.ok(barLog().filter((line) => line === "[get][io.github.il00k.omakeel][alwaysShow]").length >= 3, "it reads the setting back after each set")
+  })
+})
+
+test("a read of the bar icon that a change overtook does not undo the change", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    // The board's first read answers "off" two seconds late, after Always show was pressed and saved.
+    barSlow("get")
+    const p = play("bar-icon-stale")
+    const log = barLog()
+    const set = log.indexOf("[set][io.github.il00k.omakeel][alwaysShow][true][--json]")
+    assert.ok(set >= 0 && set < log.indexOf("[slow-get-answered]"), `Always show was saved while the first read still ran: ${JSON.stringify(log)}`)
+    assert.equal(barSaved(), "true")
+    assert.deepEqual(p.settled, { on: true, alwaysSelected: true, hideSelected: false, failed: false },
+      "the switch still says Always show once the old read has answered")
+    assert.ok(barLog().filter((line) => line.startsWith("[get]")).length >= 2, "it reads the setting again after the old read")
+  })
+})
+
+test("a second Bar icon choice made while the first is still saved is saved after it, not dropped", { skip }, () => {
+  withBoard(lastScan(), ({ play, barLog, barSlow, barSaved }) => {
+    barSlow("set")
+    const p = play("bar-icon-queue")
+    assert.deepEqual(p.during, { on: false, alwaysSelected: false, hideSelected: true }, "the second choice shows at once")
+    assert.deepEqual(barLog().filter((line) => line.startsWith("[set]")), [
+      "[set][io.github.il00k.omakeel][alwaysShow][true][--json]",
+      "[set][io.github.il00k.omakeel][alwaysShow][false][--json]",
+    ], "both choices are written, in order")
+    assert.equal(barSaved(), "false")
+    assert.deepEqual(p.settled, { on: false, alwaysSelected: false, hideSelected: true, failed: false })
   })
 })
 
