@@ -24,6 +24,8 @@ OmaKeel never runs this for you. The full list is in [Installation](installation
 
 If you already use Docker, there is nothing to add. The **Docker containers and images** check is on by default. It tells you when a running container uses an old copy of its software (a **Warning** once that copy is over a year old) and when unused images pile up on disk. It only reads, and stays silent when Docker is not installed or not running. Your user must be able to reach Docker, which usually means being in the `docker` group; see [Troubleshooting](troubleshooting.md#docker-containers-and-images-are-not-checked) before you add yourself. **Newer Docker images online** asks Docker Hub whether newer copies exist. It is off until you turn it on under **Checks**, and needs the Docker check on and an internet connection. Do not install Docker just for OmaKeel.
 
+There is nothing to add for the **Developer tools** and **Kernel security fixes** checks either. Both are on by default. They find Node.js, pnpm, Go, Python, Bun, Deno and Ruby installed outside pacman (by mise, nvm, asdf, pyenv or by hand), and the kernel you are running. Node.js, pnpm, Go and the kernel are checked against public security lists, sending only version numbers; Python, Bun, Deno and Ruby are listed but not checked yet. The first scan of a day can take up to about a minute longer while the kernel lookup answers; later scans that day use the saved answer. A kernel flaw says whether this computer is exposed right now. The **Machine scan** card on the **Checks** tab shows what was checked, even when nothing was found. See [Help](help.md#developer-tools-nodejs-python-go-and-more).
+
 ## 2. Install the plugin
 
 ```bash

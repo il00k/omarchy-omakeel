@@ -32,6 +32,10 @@ prints them all. The same file holds the saved board size (see
 | `stale_apps` | off | Nothing leaves the machine. It reads files only. | Nothing | Nothing to show when a folder is missing. |
 | `docker_updates` | off | The name and tag of each image your running containers follow on Docker Hub (for example `library/nginx:latest`), at most 20 per scan, to `hub.docker.com`. | 24 hours, `~/.cache/omakeel/dockerhub.json` | One quiet notice, `tool-docker-hub-unavailable`. Local Docker findings stay as they were. |
 
+The machine scan, `runtimes` and `kernel_cves`, is not one of these switches
+either: both are on by default. See [The machine scan](#the-machine-scan-runtimes-and-kernel_cves)
+below for what they send.
+
 The local Docker check, `docker`, is not one of these switches: it is on by
 default, sends nothing, and runs only read-only Docker commands. See
 [scoring.md](scoring.md#docker-containers-and-images-docker-) for what it
@@ -124,6 +128,29 @@ proof.
   Local Docker findings never depend on Docker Hub, so they do not change or
   wake.
 
+## The machine scan (`runtimes` and `kernel_cves`)
+
+These two checks are on by default, because a flaw in the Node.js or the
+kernel you run every day matters as much as one in a pacman package. They
+send only what a public security list needs to answer, and nothing about you.
+
+| Switch | Board name | What it sends | To | If it cannot run |
+| --- | --- | --- | --- | --- |
+| `runtimes` | **Developer tools (Node.js, Python, Go and more)** | Nothing for Node.js: the whole Node.js security list and release list are downloaded. For Go and pnpm, the ecosystem, the name (`stdlib`, `pnpm`) and the version number. For a flaw, its id; for a severity, the CVE id | `raw.githubusercontent.com` (the `nodejs/security-wg` list), `nodejs.org` (`/dist/index.json`), `api.osv.dev`, `vulnerability.circl.lu` | One quiet notice for the lists, or `tool-mise-failed` when mise answers in a way OmaKeel cannot read |
+| `kernel_cves` | **Kernel security fixes** | The kernel's upstream version number, such as `7.3.10`, as ecosystem `Linux`, package `Kernel`. For a flaw, its id; for a severity, the CVE id | `api.osv.dev`, `vulnerability.circl.lu` | The same one quiet notice |
+
+- **Read only.** `runtimes.command` is the one list of commands these checks run, and it refuses everything else: `mise ls --json`, each tool's own version command (`node --version`, `python3 --version`, `bun --version`, `deno --version`, `ruby --version`), run only on a file named like the tool, `pacman -Qo` on absolute paths, and `pacman -Q` on the kernel packages. Each runs from `/`, never from a project folder, with a cleaned environment (a fixed `PATH`, `HOME`, and only the folders mise reads from), so `NODE_OPTIONS`, tokens and project settings never reach it. mise writes its own state even when it only lists (`~/.local/state/mise/tracked-configs`), so its state, cache and temporary folders point at a private folder inside `~/.cache/omakeel/` that is removed after the run: nothing of yours outside OmaKeel's cache is written. A version manager's shim is never run. A program, `mise` included, is run for its version only when pacman does not own it (except `mise`), its real file is named like the tool, and both it and its folder are owned by root or you and cannot be changed by anyone else; the resolved file is what runs. Go is never run: its version comes from its install's `VERSION` file, because `go version` can download a newer Go. nvm, asdf and pyenv folders, and mise's install folder when mise cannot be asked, are read by name only. The kernel side reads `/proc/sys/kernel/osrelease`, `/proc/modules` and `modules.builtin`, each with a 1 MiB cap.
+- **Cached.** Every answer is saved for 24 hours in `~/.cache/omakeel/machine.json`, so a rescan with a warm cache sends nothing. When a list cannot be reached, a scan stops asking and uses saved answers up to 30 days old, and says so once. Entries older than 30 days are dropped, and at most 600 are kept.
+- **Bounded.** At most 40 requests and 100 seconds a scan, through `web.py` on its own host list (`web.MACHINE_HOSTS`), HTTPS on port 443, every redirect checked, and a 2 MiB cap per answer. OSV's kernel answer gets 50 seconds per page, the others 15 seconds.
+- **Quiet.** Only Critical and High flaws are findings; see [scoring.md](scoring.md#developer-tools-runtime-cve) and [scoring.md](scoring.md#kernel-security-fixes-kernel-cve). Offline is at most one quiet note, never an alarm.
+
+Turn them off from a terminal:
+
+```bash
+omakeel-scan config --set runtimes=off
+omakeel-scan config --set kernel_cves=off
+```
+
 ## Prerequisite chooser
 
 Every scan writes `prereqs` to `latest.json`. It lists the optional tools that
@@ -175,11 +202,20 @@ Each kind's `.fix` key is the Recommended fix card's guidance, filled from the s
 | `tool-notify-missing` | quiet | none, `fix` is the install command | `intel.tool.notify-missing.*` |
 | `docker-image-update` | quiet | `container`, `image`, `built`, `age`, `imageId`, `newer`, `compose`, `pinned` | `docker.update.*` |
 | `tool-docker-hub-unavailable` | quiet | none | `docker.tool.hub-unavailable.*` |
+| `runtime-cve` | urgent, warning or quiet (see [scoring.md](scoring.md#developer-tools-runtime-cve)) | `label`, `version` (as `installed`), `fixed`, `name`, `where` | `machine.runtime.*` |
+| `kernel-cve` | urgent, warning or quiet (see [scoring.md](scoring.md#kernel-security-fixes-kernel-cve)) | `running`, `fixed`, `cve`, `modules`, `installed` | `machine.kernel.*` |
+| `tool-mise-failed` | quiet | none | `machine.tool.mise.*` |
+| `tool-machine-feeds-unavailable` | quiet | none | `machine.tool.feeds.*` |
+| `tool-machine-feeds-stale` | quiet | `savedAt` | `machine.tool.feeds-stale.*` |
 
 Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
 `intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
-`intel:stale:appimage:<file name>`, `docker:update:<container name>`, and
-`tool:docker-hub`.
+`intel:stale:appimage:<file name>`, `docker:update:<container name>`,
+`tool:docker-hub`, `runtime:<tool>:<version>`, `kernel-cve:<CVE id>`,
+`tool:mise`, and `tool:machine-feeds`. A `runtime-cve` finding's `reach` is
+`runtime-active` or `runtime-installed`, and a `kernel-cve` finding's is its
+exposure: `exposure-active`, `exposure-not-loaded`, `exposure-reboot` or
+`exposure-unknown`.
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.
 An OSV advisory that OSV lists no fix for, or whose fix could not be read this
@@ -195,8 +231,12 @@ switch is off, because it only reads `PATH` and the config.
 ## What never happens
 
 - Nothing is installed, updated or refreshed.
-- No binary, `npx`, `uvx`, MCP server or package manager is executed.
+- No binary, `npx`, `uvx`, MCP server or package manager is executed by an
+  opt-in check. The machine scan runs only the read-only commands listed in
+  [The machine scan](#the-machine-scan-runtimes-and-kernel_cves).
 - No Docker image is pulled, and no container is started, stopped or changed.
 - No request carries a key, a token, a home-folder path, or anything beyond
   package names, versions, CVE ids, and public Docker Hub image names and tags.
+- No version manager, project script or shim is run, and no command runs from a
+  project folder.
 - With every switch off, a scan makes the same calls as before this feature.

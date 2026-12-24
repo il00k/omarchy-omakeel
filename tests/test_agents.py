@@ -87,7 +87,8 @@ class Box:
             raise OSError("offline")
 
         self.last_run = FakeRun(self.routes)
-        return collect.Deps(run=self.last_run, fetch=fetch, sources=sources, running="6.9.2-arch1-1")
+        return collect.Deps(run=self.last_run, fetch=fetch, sources=sources, running="6.9.2-arch1-1",
+                            which=support.no_tools, machine=support.QuietFeeds())
 
     def invoke(self, *argv, now=NOW):
         out, err = io.StringIO(), io.StringIO()

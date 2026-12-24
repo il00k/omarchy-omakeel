@@ -36,13 +36,33 @@ var DOCKER_KEYS = {
   "tool-docker-hub-unavailable": "docker.tool.hub-unavailable"
 }
 var DOCKER_KINDS = Object.keys(DOCKER_KEYS)
+// Machine scan kinds (categories runtimes and kernel), each with its catalog prefix.
+var MACHINE_KEYS = {
+  "runtime-cve": "machine.runtime",
+  "kernel-cve": "machine.kernel",
+  "tool-mise-failed": "machine.tool.mise",
+  "tool-machine-feeds-unavailable": "machine.tool.feeds",
+  "tool-machine-feeds-stale": "machine.tool.feeds-stale"
+}
+var MACHINE_KINDS = Object.keys(MACHINE_KEYS)
+// A kernel flaw's exposure, from its reach: the one place each state maps to
+// a shape and its words. The shapes are not the level shapes, so a row never
+// reads as two levels.
+var EXPOSURE = {
+  "exposure-active": { glyph: "\u25A0", label: "exposure.active" },
+  "exposure-not-loaded": { glyph: "\u25A1", label: "exposure.not-loaded" },
+  "exposure-reboot": { glyph: "\u25A3", label: "exposure.reboot" },
+  "exposure-unknown": { glyph: "?", label: "exposure.unknown" }
+}
+// How a developer tool was installed, for the words on its card.
+var MANAGERS = ["mise", "nvm", "asdf", "pyenv", "path"]
 // The Docker kinds about one running container.
 var CONTAINER_KINDS = ["docker-image-replaced", "docker-image-old", "docker-image-update"]
 var KINDS = [
   "cve-package", "kernel-reboot", "firewall-off", "exposure-docker",
   "exposure-listener", "tool-arch-audit-missing", "tool-arch-audit-failed",
   "tool-kev-unavailable", "tool-kev-stale", "tool-firewall-unknown", "tool-ss-unavailable"
-].concat(AGENT_KINDS, INTEL_KINDS, DOCKER_KINDS)
+].concat(AGENT_KINDS, INTEL_KINDS, DOCKER_KINDS, MACHINE_KINDS)
 var WAKE_REASONS = ["fix-available", "severity-changed", "changed", "expired", "urgent", "cannot-dismiss"]
 
 // The latest.json document, or null when the text is missing, too large, or
@@ -184,6 +204,7 @@ function kindKeyBase(kind) {
   if (kind.indexOf("agent-") === 0 && AGENT_KINDS.indexOf(kind) >= 0) return "agent." + kind.slice("agent-".length)
   if (INTEL_KINDS.indexOf(kind) >= 0) return "intel." + kind
   if (DOCKER_KEYS.hasOwnProperty(kind)) return DOCKER_KEYS[kind]
+  if (MACHINE_KEYS.hasOwnProperty(kind)) return MACHINE_KEYS[kind]
   return ""
 }
 
@@ -192,6 +213,14 @@ function kindKeyBase(kind) {
 // this scan. A container's depends on how old its image is.
 function whySuffix(f) {
   if (f && (f.kind === "docker-image-old" || f.kind === "docker-image-replaced")) return f.params && f.params.age === "very-old" ? "very-old.why" : "why"
+  // A developer tool: in use or only installed, and whether a fixed release exists.
+  if (f && f.kind === "runtime-cve") {
+    if (f.reach === "runtime-active" && isText(f.fixed) && f.params && f.params.newLine === true) return "newline.why"
+    var where = f.reach === "runtime-installed" ? "installed." : f.reach === "runtime-unsure" ? "unsure." : ""
+    return where + (isText(f.fixed) ? "" : "nofix.") + "why"
+  }
+  // A kernel flaw: its exposure state.
+  if (f && f.kind === "kernel-cve") return exposureKey(f) + ".why"
   if (!f || f.kind !== "osv-advisory") return "why"
   if (f.fixed === "") return "unfixed.why"
   if (!isText(f.fixed)) return "unknown.why"
@@ -207,6 +236,18 @@ function whySuffix(f) {
 // copied), the words must not point to "the command shown".
 function fixSuffix(f) {
   var p = f && f.params ? f.params : {}
+  if (f && f.kind === "runtime-cve") {
+    // OmaKeel could not tell whether this is the default, so it offers no command and says why.
+    if (f.reach === "runtime-unsure") return isText(f.fixed) ? "unsure.fix" : "unsure.nofix.fix"
+    if (!isText(f.fixed) && f.reach !== "runtime-installed") return "nofix.fix"
+    if (copyable(f) === "") return "manual.fix"
+    if (f.reach === "runtime-installed") return "installed.fix"
+    return p.newLine === true ? "newline.fix" : "fix"
+  }
+  if (f && f.kind === "kernel-cve") {
+    if (f.reach === "exposure-reboot") return "reboot.fix"
+    return isText(f.fixed) ? "fix" : "nofix.fix"
+  }
   if (!f || CONTAINER_KINDS.indexOf(f.kind) < 0) return "fix"
   if (p.pinned === true && f.kind === "docker-image-old") return "pinned.fix"
   // The image's name now points at another copy, so recreating "as before" would start that one.
@@ -243,7 +284,35 @@ function i18nArgs(f) {
   if (kind === "tool-fwupd-failed") return [p.error || ""]
   if (CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || "", p.built || ""]
   if (kind === "docker-dangling-images") return [p.gb || ""]
+  if (kind === "runtime-cve") return [p.label || "", f.installed || "", f.fixed || "", p.name || "", p.where || ""]
+  if (kind === "kernel-cve") return [p.running || "", f.fixed || "", p.cve || "", moduleList(p.modules), p.installed || ""]
+  if (kind === "tool-machine-feeds-stale") return [dayText(p.savedAt)]
   return []
+}
+
+// The kernel modules a flaw needs, as words ("tls", "tls and nf_tables").
+function moduleList(modules) {
+  var names = Array.isArray(modules) ? modules.filter(function (m) { return typeof m === "string" && /^[A-Za-z0-9_]{1,64}$/.test(m) }) : []
+  return names.join(", ")
+}
+
+// A scanner timestamp as its UTC day (2026-12-21), or "" for anything else.
+function dayText(stamp) {
+  if (typeof stamp !== "number" || !isFinite(stamp) || stamp <= 0 || stamp > 4102444800) return ""
+  return new Date(stamp * 1000).toISOString().slice(0, 10)
+}
+
+// "active", "not-loaded", "reboot" or "unknown" for a kernel flaw; "unknown" for any reach it does not know.
+function exposureKey(f) {
+  var reach = f && typeof f.reach === "string" ? f.reach : ""
+  return EXPOSURE.hasOwnProperty(reach) ? reach.slice("exposure-".length) : "unknown"
+}
+
+// A kernel flaw's exposure as its shape and words, such as "\u25A1 Not exposed right now (module not loaded)".
+function exposureText(f, t) {
+  var tr = typeof t === "function" ? t : identity
+  var spec = EXPOSURE["exposure-" + exposureKey(f)]
+  return spec.glyph + " " + tr(spec.label)
 }
 
 // The last segment of a path, for a title. Never empty when the path is not.
@@ -285,6 +354,7 @@ function baseName(path) {
 }
 
 function reachText(f, t) {
+  if (f && f.kind === "kernel-cve") return exposureText(f, t)
   var key = "reach." + (f.reach || "none")
   var text = t(key)
   return text === key ? "" : text
@@ -472,10 +542,14 @@ function cveLinks(finding, t) {
     seen[id] = true
     var detail = byId[id] || {}
     var circl = detail.circl && typeof detail.circl === "object" ? detail.circl : {}
+    // A CVE from an upstream list (a developer tool or the kernel) may have no Arch tracker page: its id opens NVD.
+    var upstreamOnly = detail.type === "upstream"
     out.push({
       id: id,
       arch: arch,
       nvd: nvd,
+      primary: upstreamOnly ? nvd : arch,
+      showArch: !upstreamOnly,
       kev: kevSet[id] === true,
       type: typeof detail.type === "string" ? detail.type : "unknown",
       advisory: typeof detail.advisory === "string" ? detail.advisory : "",
@@ -511,7 +585,7 @@ function haystack(finding) {
   var parts = [
     finding && finding.id, p.package, p.proto, p.port, p.last,
     finding && finding.installed, finding && finding.fixed, finding && finding.severity,
-    p.agent, p.rule, p.name, p.device, p.server, p.host, p.container, p.image
+    p.agent, p.rule, p.name, p.device, p.server, p.host, p.container, p.image, p.label, p.cve, p.manager
   ]
   var lists = [finding && finding.cves, p.processes, p.containers, p.addresses, p.cves, finding && finding.owasp, p.owasp]
   var text = []
@@ -685,6 +759,12 @@ function reachDetail(finding, t) {
   if (Array.isArray(p.containers) && p.containers.length > 0) {
     lines.push(fill(t("detail.containers"), [p.containers.join(", ")]))
   }
+  if (finding && finding.kind === "runtime-cve" && MANAGERS.indexOf(p.manager) >= 0 && isText(p.where)) {
+    lines.push(fill(t("detail.runtime." + p.manager), [clip(p.where, 300)]))
+  }
+  if (finding && finding.kind === "kernel-cve" && moduleList(p.modules) !== "") {
+    lines.push(fill(t("detail.kernel.modules"), [moduleList(p.modules)]))
+  }
   if (p.firewall) lines.push(fill(t("detail.firewall"), [p.firewall]))
   if (finding && finding.kind === "exposure-listener") {
     lines.push(t(finding.blocked ? "detail.blocked" : "detail.unblocked"))
@@ -723,7 +803,7 @@ function filterCounts(findings) {
   return out
 }
 
-// The three posture items for the board strip: kernel, reboot and firewall.
+// The four posture items for the board strip: kernel, reboot, firewall and the machine scan.
 // Each has a tone: ok, warning, urgent, or muted when that check is off or
 // missing from an older document.
 function postureRows(doc, t) {
@@ -750,7 +830,108 @@ function postureRows(doc, t) {
     else fw = { key: "firewall", label: fw.label, value: t("posture.firewall.unknown"), tone: "muted" }
   }
   rows.push(fw)
+  rows.push(machinePosture(doc, t))
   return rows
+}
+
+// The Machine scan tile: how many developer tools and which kernel were checked.
+// Muted when both checks are off, the document is older than the check, or no list answered.
+function machinePosture(doc, t) {
+  var m = doc && doc.machine && typeof doc.machine === "object" ? doc.machine : null
+  var row = { key: "machine", label: t("posture.machine"), value: t("posture.off"), tone: "muted" }
+  if (!m || (!m.runtimes && !m.kernel)) return row
+  if (m.feeds && m.feeds.state === "unavailable" && m.feeds.answered !== true) return { key: "machine", label: row.label, value: t("posture.machine.offline"), tone: "muted" }
+  var parts = []
+  if (m.runtimes) {
+    var count = checkedTools(m).length
+    var found = machineTools(m).length
+    parts.push(count > 0 ? fill(t("posture.machine.tools"), [count])
+      : found > 0 ? fill(t("posture.machine.found"), [found]) : t("posture.machine.notools"))
+  }
+  var kernel = machineKernel(m)
+  if (kernel) parts.push(fill(t("posture.machine.kernel"), [kernel]))
+  return { key: "machine", label: row.label, value: parts.join(", "), tone: "ok" }
+}
+
+var MACHINE_MANAGERS = ["mise", "nvm", "asdf", "pyenv", "path", "pacman"]
+var MACHINE_STATUSES = ["checked", "partial", "arch", "no-feed", "unknown"]
+var MACHINE_TOOL_LINES = 20
+
+// The developer tools the scanner listed, each with only the fields the card shows, checked.
+function machineTools(m) {
+  var list = m && m.runtimes && Array.isArray(m.runtimes.tools) ? m.runtimes.tools : []
+  return list.filter(function (tool) {
+    return tool && isText(tool.label) && isText(tool.version) && MACHINE_MANAGERS.indexOf(tool.manager) >= 0 &&
+      MACHINE_STATUSES.indexOf(tool.status) >= 0
+  })
+}
+
+// The tools a list (or the Arch check) actually looked at. A tool with no list, or one not checked this time, is only found.
+function checkedTools(m) {
+  return machineTools(m).filter(function (tool) { return tool.status === "checked" || tool.status === "partial" || tool.status === "arch" })
+}
+
+// The running kernel's upstream version when OSV answered for it this scan or from a saved answer, else "".
+// A kernel OmaKeel read but could not look up is never shown as checked.
+function machineKernel(m) {
+  var kernel = m && m.kernel && typeof m.kernel === "object" ? m.kernel : null
+  if (!kernel || kernel.state !== "ok" || !isText(kernel.upstream)) return ""
+  return kernel.complete === true || machineCount(kernel.checked) > 0 ? clip(kernel.upstream, 40) : ""
+}
+
+function machineCount(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0
+}
+
+// The Checks tab's Machine scan card: one summary line, then a line per
+// developer tool, the kernel, a pending reboot, and how the lists answered.
+// when is the scan's date, already formatted for the reader.
+function machineCard(doc, t, when) {
+  var tr = typeof t === "function" ? t : identity
+  var m = doc && doc.machine && typeof doc.machine === "object" ? doc.machine : null
+  var config = doc ? doc.config : null
+  if (!switchOn(config, "runtimes") && !switchOn(config, "kernel_cves")) return { summary: tr("machine.card.off"), lines: [] }
+  if (!m || (!m.runtimes && !m.kernel)) return { summary: tr("machine.card.waiting"), lines: [] }
+  var tools = machineTools(m)
+  var checked = checkedTools(m).length
+  var kernelVersion = machineKernel(m)
+  var day = clip(when || "", 60)
+  var summary
+  if (m.runtimes && checked > 0 && kernelVersion) summary = fill(tr("machine.card.summary"), [checked, kernelVersion, day])
+  else if (m.runtimes && tools.length > 0 && kernelVersion) summary = fill(tr("machine.card.summary.unchecked.kernel"), [tools.length, kernelVersion, day])
+  else if (m.runtimes && kernelVersion) summary = fill(tr("machine.card.summary.notools"), [kernelVersion, day])
+  else if (checked > 0) summary = fill(tr("machine.card.summary.tools"), [checked, day])
+  else if (tools.length > 0) summary = fill(tr("machine.card.summary.unchecked"), [tools.length, day])
+  else if (kernelVersion) summary = fill(tr("machine.card.summary.kernel"), [kernelVersion, day])
+  else summary = fill(tr("machine.card.summary.none"), [day])
+  var lines = tools.slice(0, MACHINE_TOOL_LINES).map(function (tool) {
+    var status = tool.flagged === true ? "flagged" : tool.status
+    return fill(tr("machine.card.tool"), [clip(tool.label, 40), clip(tool.version, 40), tr("machine.manager." + tool.manager),
+      tr(tool.active === true ? "machine.card.active" : tool.sure === false ? "machine.card.unsure" : "machine.card.installed"),
+      tr("machine.status." + status)])
+  })
+  if (tools.length > MACHINE_TOOL_LINES) lines.push(fill(tr("machine.card.more"), [tools.length - MACHINE_TOOL_LINES]))
+  var kernel = m.kernel && typeof m.kernel === "object" ? m.kernel : null
+  if (kernel && kernel.state === "unknown-version") lines.push(tr("machine.card.kernel.unknown"))
+  else if (kernel && kernel.state === "ok" && isText(kernel.upstream)) {
+    var flagged = machineCount(kernel.flagged)
+    var listed = machineCount(kernel.listed)
+    var looked = machineCount(kernel.checked)
+    var verdict
+    if (flagged > 0) verdict = fill(tr("machine.card.kernel.flagged"), [flagged])
+    else if (!kernelVersion) verdict = tr("machine.card.kernel.unchecked")
+    else if (listed === 0) verdict = tr("machine.card.kernel.none")
+    else if (looked < listed) verdict = fill(tr("machine.card.kernel.some"), [looked, listed])
+    else verdict = fill(tr("machine.card.kernel.clean"), [listed])
+    if (kernelVersion && machineCount(kernel.unreadable) > 0) verdict += " · " + fill(tr("machine.card.kernel.unreadable"), [machineCount(kernel.unreadable)])
+    lines.push(fill(tr("machine.card.kernel"), [clip(kernel.upstream, 40), clip(kernel.release || "", 100), verdict]))
+    if (isText(kernel.installed)) lines.push(fill(tr("machine.card.reboot"), [clip(kernel.installed, 40)]))
+  }
+  var feeds = m.feeds && typeof m.feeds === "object" ? m.feeds : {}
+  if (feeds.state === "stale" && dayText(feeds.savedAt) !== "") lines.push(fill(tr("machine.card.stale"), [dayText(feeds.savedAt)]))
+  else if (feeds.state === "unavailable") lines.push(tr("machine.card.offline"))
+  else if (feeds.state === "partial") lines.push(tr("machine.card.partial"))
+  return { summary: summary, lines: lines }
 }
 
 // Plain-English line for a CVE advisory type. Arch's types are free text, so
@@ -980,6 +1161,11 @@ function rowContext(f, t) {
       return [clip(p.image || "", 120), isText(p.built) ? fill(t("row.docker.built"), [p.built]) : ""].filter(isText).join(" · ")
     case "docker-dangling-images":
       return fill(t("row.docker.dangling"), [p.gb || ""])
+    case "runtime-cve":
+      var use = f.reach === "runtime-installed" ? "row.runtime.installed" : f.reach === "runtime-unsure" ? "row.runtime.unsure" : "row.runtime.active"
+      return [clip(f.installed || "", 40), MANAGERS.indexOf(p.manager) >= 0 ? t("row.runtime." + p.manager) : "", t(use)].filter(isText).join(" · ")
+    case "kernel-cve":
+      return [clip(p.cve || "", 40), exposureText(f, function (key) { return t(key + ".short") })].filter(isText).join(" · ")
     default:
       return keyBase(f) !== "" ? scannedRowContext(f) : ""
   }
@@ -1530,14 +1716,16 @@ function mcpView(doc) {
 }
 
 // The config switches the Checks list shows, with the labels and hints the
-// board draws. The first five are on by default; the rest are off.
-var DEFAULT_ON = ["host_cves", "kernel", "exposure", "agents", "docker"]
+// board draws. The first seven are on by default; the rest are off.
+var DEFAULT_ON = ["host_cves", "kernel", "exposure", "agents", "docker", "runtimes", "kernel_cves"]
 var SWITCHES = [
   { key: "host_cves", label: "check.host-cves", hint: "check.host-cves.hint" },
   { key: "kernel", label: "check.kernel", hint: "check.kernel.hint" },
   { key: "exposure", label: "check.exposure", hint: "check.exposure.hint" },
   { key: "agents", label: "board.check.agents", hint: "board.check.agents.hint" },
   { key: "docker", label: "board.check.docker", hint: "board.check.docker.hint" },
+  { key: "runtimes", label: "board.check.runtimes", hint: "board.check.runtimes.hint" },
+  { key: "kernel_cves", label: "board.check.kernel-cves", hint: "board.check.kernel-cves.hint" },
   { key: "osv", label: "board.check.osv", hint: "board.check.osv.hint" },
   { key: "circl", label: "board.check.circl", hint: "board.check.circl.hint" },
   { key: "kev_notify", label: "board.check.kev-notify", hint: "board.check.kev-notify.hint" },

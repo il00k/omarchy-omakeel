@@ -28,6 +28,9 @@ ALLOWED_HOSTS = ("api.osv.dev", "vulnerability.circl.lu")
 KEV_HOSTS = ("www.cisa.gov",)
 # The opt-in docker_updates check reads public tag pages here, and nothing else.
 DOCKER_HUB_HOSTS = ("hub.docker.com",)
+# The machine scan (runtimes and kernel_cves, on by default) reads OSV, CIRCL
+# and the Node.js security and release lists here, and nothing else.
+MACHINE_HOSTS = ("api.osv.dev", "vulnerability.circl.lu", "nodejs.org", "raw.githubusercontent.com")
 HTTPS_PORT = 443
 TIMEOUT = 15
 MAX_BYTES = 1024 * 1024

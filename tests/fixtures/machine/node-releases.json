@@ -1,0 +1,11 @@
+[
+  {"version": "v27.0.0-alpha.1", "date": "2026-12-23", "security": false},
+  {"version": "v26.15.1", "date": "2026-12-22", "security": true},
+  {"version": "v26.15.0", "date": "2026-12-01", "security": false},
+  {"version": "v26.14.0", "date": "2026-11-10", "security": false},
+  {"version": "v26.13.1", "date": "2026-10-20", "security": true},
+  {"version": "v24.22.6", "date": "2026-12-22", "security": true},
+  {"version": "v22.23.9", "date": "2026-12-22", "security": true},
+  {"version": "not-a-version"},
+  "junk"
+]

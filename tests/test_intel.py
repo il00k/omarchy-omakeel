@@ -16,7 +16,7 @@ import unittest
 
 import support  # noqa: F401  (sets the import path)
 from omakeel import circl, cli, collect, firmware, kev, model, osv, parse, stale, web
-from support import FakeRun
+from support import FakeRun, QuietFeeds
 
 NOW = 1_800_000_000
 DAY = 86400
@@ -95,7 +95,7 @@ class Harness:
             return self.tools.get(name)
 
         deps = collect.Deps(run=run, fetch=fetch, sources=sources, running="6.9.2-arch1-1",
-                            which=which, request=request)
+                            which=which, request=request, machine=QuietFeeds())
         return deps
 
     def invoke(self, *argv, now=NOW):

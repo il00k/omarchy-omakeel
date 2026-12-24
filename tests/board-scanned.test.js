@@ -433,9 +433,9 @@ test("switchOn reads a boolean, the strings on and off, or the default when the 
   assert.equal(M.switchOn(null, "host_cves"), true)
 })
 
-test("switchRows lists all eleven switches with labels and hints, and their state", () => {
+test("switchRows lists all thirteen switches with labels and hints, and their state", () => {
   const rows = M.switchRows({ osv: true, circl: false }, t)
-  assert.deepEqual(rows.map((r) => r.key), ["host_cves", "kernel", "exposure", "agents", "docker", "osv", "circl", "kev_notify", "firmware", "stale_apps", "docker_updates"])
+  assert.deepEqual(rows.map((r) => r.key), ["host_cves", "kernel", "exposure", "agents", "docker", "runtimes", "kernel_cves", "osv", "circl", "kev_notify", "firmware", "stale_apps", "docker_updates"])
   const byKey = Object.fromEntries(rows.map((r) => [r.key, r]))
   assert.equal(byKey.osv.on, true)
   assert.equal(byKey.circl.on, false)
@@ -557,12 +557,25 @@ test("every catalog key is read by the board, the bar widget, or a key family Mo
   const asked = new Set()
   const recording = (key) => { asked.add(key); return t(key) }
   const advisories = [{ fixed: "" }, { fixed: null }].map((o) => Object.assign({}, INTEL_SAMPLES[1], o))
-  for (const f of INTEL_SAMPLES.concat(advisories, DOCKER_SAMPLES)) { M.describe(f, recording); M.fixPlan(f, recording); M.rowContext(f, recording) }
+  const { MACHINE_SAMPLES, runtime, kernelFlaw } = require("./machine-samples")
+  const machine = MACHINE_SAMPLES.concat([
+    runtime("a", { fixed: null }, { reach: "runtime-installed", fix: "mise uninstall node@1.0.0" }),
+    kernelFlaw("exposure-active", { fixed: null }),
+    runtime("b", { fixed: "20.18.2", newLine: true }, { reach: "runtime-active", fix: "mise use -g node@20.18.2" }),
+    runtime("c", { fixed: null }, { reach: "runtime-unsure" }),
+    runtime("d", { fixed: "26.15.1" }, { reach: "runtime-unsure" }),
+  ])
+  for (const f of INTEL_SAMPLES.concat(advisories, DOCKER_SAMPLES, machine)) { M.describe(f, recording); M.fixPlan(f, recording); M.rowContext(f, recording) }
   const families = [
     (key) => /^reach\.[a-z]+$/.test(key) && M.reachText({ reach: key.slice("reach.".length) }, t) === en[key],
     (key) => /^woke\./.test(key) && M.wakeText({ id: "x", reason: key.slice("woke.".length) }, t).includes(en[key]),
     (key) => /^cve\.type\./.test(key) && M.typeText(key.slice("cve.type.".length), t) === en[key],
     (key) => M.AGENT_KINDS.some((kind) => key.startsWith(M.kindKeyBase(kind) + ".")),
+    // The machine scan's words for each install manager, tool status and exposure state.
+    (key) => /^(row|detail)\.runtime\./.test(key) && M.MANAGERS.concat(["active", "installed"]).includes(key.split(".")[2]),
+    (key) => /^machine\.manager\./.test(key) && M.MACHINE_MANAGERS.includes(key.slice("machine.manager.".length)),
+    (key) => /^machine\.status\./.test(key) && M.MACHINE_STATUSES.concat(["flagged"]).includes(key.slice("machine.status.".length)),
+    (key) => Object.values(M.EXPOSURE).some((spec) => key === spec.label || key === spec.label + ".short"),
     (key) => asked.has(key),
   ]
   const dead = Object.keys(en).filter((key) => !sources.includes('"' + key + '"') && !families.some((live) => live(key)))

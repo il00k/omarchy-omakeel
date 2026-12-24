@@ -15,7 +15,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 
-from . import agents, docker, dockerhub, intel, kev, model, parse, state, web
+from . import agents, docker, dockerhub, intel, kernel, kev, model, parse, runtimes, state, upstream, web
 
 ARCH_AUDIT_TIMEOUT = 120
 SS_TIMEOUT = 10
@@ -57,16 +57,18 @@ class OutputTooLarge(OSError):
     """A command printed more than MAX_OUTPUT_BYTES."""
 
 
-def run_command(argv, timeout, limit=MAX_OUTPUT_BYTES):
+def run_command(argv, timeout, limit=MAX_OUTPUT_BYTES, *, cwd=None, env=None):
     """Run argv without a shell. Returns (returncode, stdout, stderr).
 
     The command is killed and TimeoutExpired raised once timeout seconds have
     passed, and OutputTooLarge raised once either stream passes limit bytes,
-    so no command can hold a scan open or fill its memory.
+    so no command can hold a scan open or fill its memory. env, when given,
+    is the whole environment (the machine scan's scrubbed one); cwd is the
+    folder it runs in.
     """
-    env = dict(os.environ, LC_ALL="C")
+    env = dict(os.environ, LC_ALL="C") if env is None else dict(env)
     with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env=env) as process:
+                          env=env, cwd=cwd) as process:
         buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
         deadline = time.monotonic() + timeout
         try:
@@ -109,6 +111,11 @@ def fetch_docker_hub(url, body=None):
     return web.request_text(url, body, hosts=web.DOCKER_HUB_HOSTS)
 
 
+def fetch_machine(url, body=None, timeout=web.TIMEOUT):
+    """An upstream security list for the machine scan, through web.py on its own host list."""
+    return web.request_text(url, body, timeout, hosts=web.MACHINE_HOSTS, limit=upstream.MAX_RESPONSE)
+
+
 @dataclass(frozen=True)
 class Deps:
     """The side effects a scan uses. Tests replace each one."""
@@ -122,6 +129,8 @@ class Deps:
     request: object = web.request_text
     # Opt-in docker_updates only: Docker Hub's tag pages, on their own host list.
     hub: object = fetch_docker_hub
+    # The machine scan (runtimes, kernel_cves): OSV, CIRCL and the Node.js lists, on their own host list.
+    machine: object = fetch_machine
 
 
 def _failed(message):
@@ -472,6 +481,8 @@ def collect_facts(config, now, paths, deps):
     else:
         facts["agents"] = None
 
+    facts.update(machine_scan(config, paths, now, deps, facts, running))
+
     facts["intel"] = intel.gather(config, paths, now, deps, facts)
     facts["fs"], facts["real"] = kinds(_candidate_paths(facts))
     return facts
@@ -486,6 +497,31 @@ def docker_posture(config, paths, now, deps):
         facts["hub"] = dockerhub.gather(docker.hub_targets(facts), os.path.join(paths.cache_dir, dockerhub.CACHE_FILE),
                                         now, deps.hub)
     return facts
+
+
+def machine_scan(config, paths, now, deps, facts, running):
+    """The developer tools and kernel security facts, sharing one upstream cache and request budget."""
+    runtimes_on, kernel_on = config.get("runtimes", True), config.get("kernel_cves", True)
+    out = {"runtimes": runtimes.off(), "kernel_cves": kernel.off(), "feeds": {"state": "off", "savedAt": None, "error": ""},
+           "machine_kev": []}
+    if not (runtimes_on or kernel_on):
+        return out
+    feeds = upstream.Feeds(os.path.join(paths.cache_dir, upstream.CACHE_FILE), now, deps.machine)
+    arch_cves = {cve for advisory in facts["arch_audit"]["advisories"] for cve in advisory["issues"]}
+    # The exploited list makes a machine flaw urgent. With Host CVEs off it is not loaded for packages, so load it here.
+    kev_cves = facts["kev"]["cves"] if facts["kev"]["status"] != "off" else kev.load(paths.kev_cache, now, deps.fetch).as_facts()["cves"]
+    out["machine_kev"] = kev_cves
+    if runtimes_on:
+        out["runtimes"] = runtimes.gather(deps.run, paths.home, deps.which, feeds, arch_cves, paths.cache_dir)
+    if kernel_on:
+        sources = deps.sources
+        release = kernel.running_release(sources.proc_dir, running)
+        out["kernel_cves"] = kernel.gather(release, sources, deps.run, paths.home, kernel_entries(sources.modules_dir),
+                                           feeds, arch_cves, kev_cves)
+    feeds.save()
+    state_name = feeds.notice() or ("partial" if not feeds.complete() else "fresh")
+    out["feeds"] = {"state": state_name, "savedAt": feeds.saved_at, "error": feeds.error, "answered": feeds.answered}
+    return out
 
 
 def agent_scan(paths, sources):
@@ -510,4 +546,7 @@ def _candidate_paths(facts):
     found += agents.candidate_paths(facts.get("agents"))
     found += (facts.get("intel") or {}).get("paths") or []
     found += [c["composeDir"] for c in (facts.get("docker_posture") or {}).get("containers") or []]
+    for entry in (facts.get("runtimes") or {}).get("entries") or []:
+        found += [install["path"] for install in entry["installs"]]
+    found.append((facts.get("kernel_cves") or {}).get("dir"))
     return [path for path in found if path]

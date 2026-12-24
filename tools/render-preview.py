@@ -321,7 +321,8 @@ def draw(v):
 
     # Posture strip.
     c.text(x0, 288, ui["posture.title"], 11, alpha=0.9, bold=True)
-    pw = (cwidth - 2 * 10) / 3.0
+    count = len(v["posture"])
+    pw = (cwidth - (count - 1) * 10) / float(count)
     for i, row in enumerate(v["posture"]):
         px = x0 + i * (pw + 10)
         py = 298
