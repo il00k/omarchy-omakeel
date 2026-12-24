@@ -368,7 +368,8 @@ class GuardTests(unittest.TestCase):
                 docker.command(*words)
 
     def test_no_format_names_a_field_that_can_hold_a_secret(self):
-        for fmt in docker.FORMATS.values():
+        # HOST_FORMAT is the deep scan's, checked field by field in tests/test_dockerscan.py.
+        for fmt in (f for formats in docker.FORMATS.values() for f in formats if f != docker.HOST_FORMAT):
             for field in FORBIDDEN_FIELDS:
                 self.assertNotIn(field, fmt)
             for label in re.findall(r'index \.Config\.Labels "([^"]+)"', fmt):

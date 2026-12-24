@@ -687,8 +687,63 @@ function dockerScan(look) {
   return document
 }
 
-for (const [name, look] of [["Theme default", {}], ["Colorblind-safe", { palette: "colorblind" }],
-  ["High contrast with Large text and Strong borders", { palette: "contrast", text_size: "large", borders: "strong" }]]) {
+// ---- Deep Docker security scan: every card it writes, and its Checks card, in each look.
+function deepScan(look) {
+  const { DEEP_SAMPLES, DEEP_VIEW } = require("./docker-deep-samples")
+  const { DOCKER_SAMPLES } = require("./docker-samples")
+  const document = lastScan()
+  // One card per kind, plus the known-exploited one for its Urgent shape: the scenario must finish
+  // inside the harness's 20 second watchdog, and docker-deep-board.test.js checks every card's words.
+  // The scanner never writes both database notes at once, and they share an id. The year-old
+  // image is the card the scenario tabs to Dismiss as expected on.
+  const ancient = DOCKER_SAMPLES.filter((f) => f.params.container === "db-ancient")
+  const picked = DEEP_SAMPLES.filter((f, i, all) => f.kind !== "tool-trivy-db-failed"
+    && (all.findIndex((g) => g.kind === f.kind) === i || f.id === "docker:vuln:api200000000"))
+  document.findings = picked.concat(ancient, document.findings)
+  document.config = { ...document.config, docker: true, docker_deep: true, ...look }
+  document.dockerDeep = DEEP_VIEW
+  return document
+}
+
+const LOOKS = [["Theme default", {}], ["Colorblind-safe", { palette: "colorblind" }],
+  ["High contrast with Large text and Strong borders", { palette: "contrast", text_size: "large", borders: "strong" }]]
+
+for (const [name, look] of LOOKS) {
+  test(`${name}: every deep Docker scan card shows its words and shape, and the Checks card reads by shape and text`, { skip }, () => {
+    const M = require("./load-model").loadModel()
+    const document = deepScan(look)
+    const expected = document.findings.filter((f) => f.category === "docker")
+    withBoard(document, ({ play }) => {
+      const p = play("docker-card")
+      assert.deepEqual(p.cards.map((c) => c.id), expected.map((f) => f.id), "every deep scan finding is listed and picked")
+      for (const card of p.cards) {
+        const finding = expected.find((f) => f.id === card.id)
+        for (const part of ["title", "why", "guidance", "command", "proof"]) assert.equal(card[part], true, `${card.id} shows its ${part}`)
+        assert.equal(card.commandText, M.fixPlan(finding, (k) => k).command, `${card.id} offers the scanner's command to copy`)
+        assert.ok(card.row && card.row.visible, `${card.id}: its row draws a shape`)
+        assert.equal(card.row.text, M.STATUS[M.rowStatus(finding)].glyph, `${card.id}: its row's shape is its level's`)
+        if (finding.kind.indexOf("tool-") === 0) assert.deepEqual([card.dismiss, card.coverageNote], [false, true], card.id)
+        else if (finding.level !== "urgent") assert.equal(card.dismiss, true, `${card.id} offers Dismiss as expected`)
+      }
+      assert.ok(p.cards.some((c) => c.row.text === "\u25B2"), "known-exploited is Urgent, drawn as \u25B2")
+      assert.ok(p.focus && p.focus.ring, `Tab reaches Dismiss as expected and draws its ring: ${p.tabs.length} stops, at the start ${JSON.stringify(p.atTab)}, ${JSON.stringify(p.tabs.slice(0, 12))} … ${JSON.stringify(p.tabs.slice(-8))}`)
+      const deep = p.deep
+      assert.ok(deep, "the Checks tab shows the Deep Docker security scan card")
+      assert.equal(deep.toggle, true, "its switch is listed")
+      const view = M.deepScanView(document, false, (k) => k)
+      assert.deepEqual(deep.lines.map((l) => l.glyph), view.lines.map((l) => M.statusGlyph(l.status)), "each line leads with its state's shape")
+      for (const line of deep.lines) assert.notEqual(line.text, "", "each shape has words beside it")
+      assert.deepEqual([deep.last, deep.protectedHeading, deep.covers], [true, true, true])
+      if (look.palette) {
+        const colors = M.statusPalette(look.palette, p.look.light)
+        const warning = deep.lines.find((l) => l.status === "warning")
+        assert.equal(warning.color.toLowerCase(), colors.warning, "a warning line's shape is the palette's warning color")
+      }
+    })
+  })
+}
+
+for (const [name, look] of LOOKS) {
   test(`${name}: every Docker card shows its title, reason, proof and fix, its row shows its shape, and Tab reaches Dismiss`, { skip }, () => {
     const M = require("./load-model").loadModel()
     const document = dockerScan(look)

@@ -15,6 +15,7 @@ OmaKeel needs Omarchy 4.6.1 or later. Its scanner uses only the Python 3 standar
 | Developer tools (on by default, needs the internet) | Nothing to add. It reads `mise` if you use it, and the tools on your PATH | Optional. Do not install mise or any tool just for OmaKeel |
 | Kernel security fixes (on by default, needs the internet) | Nothing to add | Built in |
 | Copy-to-clipboard for fixes | `wl-clipboard` (`wl-copy`) | Optional |
+| Deep Docker security scan, images part (off by default) | `trivy` (`sudo pacman -Syu --needed trivy`) | Optional. Without it, that scan still checks running containers' settings and shows a quiet note with the install command |
 
 Install the optional package checker and the mirror check with:
 

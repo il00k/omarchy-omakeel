@@ -96,7 +96,7 @@ From the `docker` check, on by default. It reads your containers and images with
 | `tool-docker-denied`, `tool-docker-failed`, `tool-docker-hub-unavailable` | Docker refused this user, did not answer in time or answered with something OmaKeel could not read, or Docker Hub could not be reached | **Quiet** |
 
 - An old image alone is for your awareness, so it stays **Quiet** and off the bar. Past a year it very likely misses security fixes, so it becomes a **Warning**.
-- No Docker finding is ever **Urgent**. OmaKeel does not scan images for CVEs: it has no local list of which image holds which CVE, and it does not add a network lookup for one. OmaKeel never says an image is vulnerable, only how old it is.
+- No finding from this check is ever **Urgent**. This check does not scan images for CVEs: it says only how old an image is, never that it is vulnerable. The opt-in deep scan below reads images for known security holes, and only its findings can be **Urgent**.
 - Some images are built with a fixed placeholder date, such as 1970-01-01, so that two builds are byte for byte the same. A build date before 2013, or in the future, says nothing about age, and such an image is never called old.
 - An image pinned to one exact copy (a reference ending in `@sha256:…`) is never called replaced, and its fix does not suggest downloading it again.
 - A copy counts as newer only when its build date is later than the one the container runs, and both dates are real. When the image's name now points at a different image that is older or has no real date, OmaKeel never calls it newer and offers no command, because starting the container again or downloading could switch it to that other image. The proof says the name now points at a different image, not a newer one, and the fix says to decide which copy you want and, to keep the current one, to set the container to it by its image id or give it its own name before creating the container again. It never says to recreate the container as before.
@@ -162,6 +162,32 @@ A Warning or Quiet developer tool or kernel finding can be dismissed as expected
 
 Each answer is saved for 24 hours. Offline, or with a list down or answering in a way OmaKeel cannot read, a scan stops asking and uses the answers it saved, up to 30 days old, with one quiet note: "Developer tools and kernel were checked with saved results". With nothing saved, the note is "Developer tools and kernel could not be checked", and nothing is flagged. A scan makes at most 40 requests within 100 seconds, so the board stays fast; anything left waits for the next scan.
 
+## Deep Docker security scan (`docker_deep`)
+
+From the opt-in `docker_deep` switch, off by default, which needs the `docker` check on. It reads images with Trivy and running containers' settings with one narrow `docker container inspect`, never with `sudo`, and changes nothing. What it sends, caches and runs is in [intel.md](intel.md#docker_deep-deep-docker-security-scan).
+
+| Finding | Condition | Level |
+| --- | --- | --- |
+| `docker-image-vulns` | A High or Critical CVE on CISA's exploited list (KEV), in an image a running container uses | **Urgent** |
+| `docker-image-vulns` | A KEV CVE in an image no container runs, or a High or Critical CVE with a fixed version in a running container's image | **Warning** |
+| `docker-image-vulns` | Any other High or Critical CVE: no fix yet, or an image no container runs, and none of its CVEs on the KEV list | **Quiet** |
+| `docker-image-secret` | A file in the image looks like it holds a password, token or private key (Trivy, High or Critical) | **Warning** |
+| `docker-image-root` | The image names no normal user, so it runs as root (Trivy's `DS-0002`) | **Quiet** |
+| `docker-image-misconfig` | Other High or Critical build settings in the image's own configuration | **Quiet** |
+| `docker-privileged` | A running container is privileged | **Warning** |
+| `docker-socket` | A running container has Docker's control socket (`docker.sock`), or a folder that holds it (`/`, `/run`, `/var/run`), from this computer | **Warning** |
+| `docker-host-network` | A running container uses host networking | **Quiet** |
+| `tool-trivy-missing`, `tool-trivy-db-stale`, `tool-trivy-db-failed`, `tool-docker-scan-failed`, `tool-docker-scan-pending`, `tool-docker-host-failed`, `tool-docker-host-partial`, `tool-docker-scan-over`, `tool-docker-kev-unavailable`, `tool-docker-images-unread`, `tool-docker-deep-blocked` | Trivy is not installed, its list is old or missing, one image could not be read, some images wait for the next scan or are past the 40 OmaKeel reads, the settings of all or some running containers could not be read, (with Host CVEs off) CISA's exploited list could not be read, Docker did not describe some images, or Docker refused or failed so the deep scan did not run | **Quiet**. Every one but the older list is a gap in what was checked, so while one shows and nothing is urgent or a warning, the bar shows **?** instead of all clear, like arch-audit missing |
+
+- It mirrors the package rules above: being exploited now (KEV) and in use (a running container, like a loaded package) is what makes a hole urgent. Most images carry many unfixed base-system holes, so those stay **Quiet** and off the bar.
+- The fix downloads the tag the running container started from. A container pinned to one exact copy (`@sha256:`) gets no download command, because downloading again gives the same copy; the card says to change the pin. An image built on this computer says to build it again.
+- One card per image lists up to 300 CVEs, known-exploited ones first, with the package, the installed version and the fixed one for the 150 most serious. The level, the counts, the KEV match and the fingerprint use every hole, also past the list. Only Medium, Low and Unknown holes are left out. Its id holds the image id, so the same CVE in two images is two cards.
+- Whether a container runs the image is not in the fingerprint, so stopping or starting a container never wakes a snooze. A new CVE, a fix appearing, or a change in severity does.
+- A running container whose settings cannot be read (a name longer than 128 characters, more than 200 mounts, gone between listing and reading, or more than 200 running) is left out on its own, is counted, proves nothing, and the **Checks** card then says its settings were not all checked instead of showing all clear.
+- Privileged mode and a shared `docker.sock` are a **Warning**, not **Urgent**, because you set them yourself when you created the container, and some tools need them. You can dismiss them as expected. Host networking is **Quiet**: its open ports already show up in the listening ports check.
+- A file that looks like a key can be dismissed as expected, because public images often ship harmless test keys. OmaKeel never shows the key, only where the file is.
+- A KEV hole in a running container is **Urgent**, so it cannot be dismissed for good. The notices cannot be dismissed either. An image that could not be read, or waits for the next scan, proves nothing: its earlier snoozes and dismissals are kept.
+
 ## Drift
 
 Each scan is compared with the previous one, by finding id.
@@ -176,7 +202,7 @@ A new listener that is blocked is a **Warning**, not Urgent. A new listener that
 
 Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never turns the bar red or amber. The other checks still run.
 
-Three of them mean a whole check is missing: arch-audit missing, arch-audit failed, and KEV not available. When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy still covers its check, so it does not show the **?**.
+Some of them mean a whole check, or part of one, did not happen: arch-audit missing, arch-audit failed, KEV not available, and, with the opt-in deep Docker scan, every notice that something was not read (Trivy missing, no list of known security holes, an image not read or waiting, images past the 40 it reads or not described by Docker, running containers' settings not read in full or in part, the exploited list missing with Host CVEs off, or Docker refusing the scan). When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy, or Trivy's older list of known security holes, still covers its check, so it does not show the **?**.
 
 ## AI agent and MCP findings (`agent-*`)
 
@@ -203,6 +229,7 @@ Kernel, firewall, listening-port, and Docker findings each have a plain descript
 - Unknown firewall state is treated as not blocking.
 - Wildcard listeners behind a DROP firewall are quiet once known, and warnings while new.
 - Docker wildcard ports are always urgent.
-- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker image finding is urgent.
+- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker posture finding is urgent.
 - A developer tool with a serious, fixed flaw is urgent when it is your default version, and a warning when it is only installed.
 - A kernel flaw is urgent only when its module is loaded (or built in) and a fix exists, or when it is on CISA's exploited list. A flaw in a module that is not loaded is quiet, with a note to update when a fix is out.
+- With the opt-in deep scan, a KEV CVE in a running container's image is urgent. A KEV CVE in an image no container runs, or a fixable High or Critical one in a running container's image, is a warning, and the rest are quiet. A card or "could not check" notice the scan could not check again (an image not read, or a running container whose settings were not read) is never counted as resolved, and the bar shows **?** for it. A privileged container, a shared `docker.sock` and a file that looks like a key are warnings.

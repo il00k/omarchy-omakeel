@@ -19,6 +19,7 @@ TOOLS = (
     ("omarchy-notification-send", "omarchy", "KEV notifications", "kev_notify"),
     ("ss", "iproute2", "ports", "exposure"),
     ("docker", "docker", "Docker publishing", "exposure"),
+    ("trivy", "trivy", "Deep Docker security scan", "docker_deep"),
 )
 
 # Tools that do the same job. notify.py sends through whichever notification

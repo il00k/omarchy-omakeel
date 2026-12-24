@@ -1,6 +1,6 @@
 # Opt-in intelligence checks
 
-These six checks add outside data or extra local reads, and each one is
+These seven checks add outside data or extra local reads, and each one is
 **off by default**. A switch that is off sends nothing, runs nothing and proves
 nothing.
 
@@ -31,6 +31,7 @@ prints them all. The same file holds the saved board size (see
 | `firmware` | off | Nothing leaves the machine. It runs `fwupdmgr get-updates --json`. | Nothing | One quiet notice, `tool-fwupd-missing` or `tool-fwupd-failed`. |
 | `stale_apps` | off | Nothing leaves the machine. It reads files only. | Nothing | Nothing to show when a folder is missing. |
 | `docker_updates` | off | The name and tag of each image your running containers follow on Docker Hub (for example `library/nginx:latest`), at most 20 per scan, to `hub.docker.com`. | 24 hours, `~/.cache/omakeel/dockerhub.json` | One quiet notice, `tool-docker-hub-unavailable`. Local Docker findings stay as they were. |
+| `docker_deep` | off | Nothing of yours. Trivy downloads its own list of known security holes (about 50 to 80 MB) at most once a day, and reads your images from Docker on this computer. | 24 hours per image id, `~/.cache/omakeel/docker-deep.json`; Trivy keeps its list in `~/.cache/trivy` | One quiet notice each: `tool-trivy-missing`, `tool-trivy-db-stale` or `tool-trivy-db-failed`, `tool-docker-scan-failed` for one image, `tool-docker-scan-pending`, `tool-docker-scan-over`, `tool-docker-images-unread`, `tool-docker-host-failed`, `tool-docker-host-partial`, `tool-docker-kev-unavailable` (Host CVEs off) and `tool-docker-deep-blocked`. All but `tool-trivy-db-stale` turn the bar to **?**. |
 
 The machine scan, `runtimes` and `kernel_cves`, is not one of these switches
 either: both are on by default. See [The machine scan](#the-machine-scan-runtimes-and-kernel_cves)
@@ -39,7 +40,7 @@ below for what they send.
 The local Docker check, `docker`, is not one of these switches: it is on by
 default, sends nothing, and runs only read-only Docker commands. See
 [scoring.md](scoring.md#docker-containers-and-images-docker-) for what it
-reports. `docker_updates` needs it on.
+reports. `docker_updates` and `docker_deep` need it on.
 
 ### `osv`: malware and advisories for AI tools
 
@@ -151,6 +152,108 @@ omakeel-scan config --set runtimes=off
 omakeel-scan config --set kernel_cves=off
 ```
 
+### `docker_deep`: deep Docker security scan
+
+One switch, off by default, for two closer looks at Docker. Both only read,
+and neither uses `sudo`.
+
+- **Risky settings on running containers.** One `docker container inspect`
+  with a narrow format that names only each container's id, name and image,
+  whether it is privileged, its network mode, and the two paths of each mount.
+  It never reads a container's environment, command line or labels. It flags
+  privileged mode (`docker-privileged`, **Warning**), Docker's control socket
+  `docker.sock` shared into the container, or a folder that holds it such as
+  `/run` or `/` (`docker-socket`, **Warning**), and host networking
+  (`docker-host-network`, **Quiet**). It does not need Trivy.
+- **Images, read by Trivy.** For every image a container uses or a name points
+  at, running containers' images first, up to 40 images (the board counts the
+  rest as not checked), OmaKeel runs:
+
+  ```
+  trivy image --config /dev/null --no-progress --quiet --skip-version-check
+    --disable-telemetry --timeout <n>s --image-src docker --format json
+    --scanners vuln,secret,misconfig --image-config-scanners misconfig,secret
+    --severity HIGH,CRITICAL --list-all-pkgs=false --skip-db-update
+    --skip-java-db-update --skip-check-update --offline-scan --ignorefile=
+    --secret-config= -- sha256:<image id>
+  ```
+
+  It is one fixed list of words, never a shell line, and the only value in it
+  is the full image id, checked against `sha256:` and 64 hex digits and given
+  after `--`. `--image-src docker` reads Docker's own copy, so nothing is ever
+  downloaded from a registry. Licenses are never scanned. `--config /dev/null`
+  and a scanner that drops every `TRIVY_*` setting keep a stray `trivy.yaml`
+  or environment variable from adding a scanner or a server, and
+  `--ignorefile=` and `--secret-config=` (an empty value turns each off) keep a
+  `.trivyignore` or `trivy-secret.yaml` in the working folder (the home folder,
+  for the daily timer) from hiding a finding. Without Trivy's
+  separate Java data (a much larger download that OmaKeel never starts), Java
+  archives (`*.jar`, `*.war`, `*.ear`, `*.par`) are skipped with
+  `--skip-files`, and the board says so; the rest of the image is still read.
+
+Trivy's report is read by allowlist. For a security hole OmaKeel keeps the id,
+the package, the installed and fixed versions, and the severity. For a file
+that looks like a key it keeps only the path inside the image, Trivy's rule id
+and category, and the severity: never the matched text, the code lines around
+it, or anything made from them. For a build setting it keeps the check id, its
+title and severity, and only for the image's own settings, not for example
+files that ship inside it. Everything else Trivy prints, the image's own
+environment variables included, is dropped as it is parsed.
+
+**Daily, and bounded.** Each image's result is cached for 24 hours by image
+id, so a rescan the same day reads no image and runs no Trivy, and a new copy
+of an image is read at once. Before reading any image, OmaKeel asks
+`trivy version --config /dev/null --format json` how old Trivy's list is, and runs
+`trivy image --download-db-only` only when it is over a day old and no
+download was tried in the last day, or when there is none. Offline with an
+older list, images are still read with it and the board says "Using older
+vulnerability data". Each command has a timeout, the whole pass has a
+6 minute budget, images are read one at a time, and Trivy's answer is capped
+at 16 MiB. An image that does not fit waits for the next scan
+(`tool-docker-scan-pending`), and one that fails is one quiet "Could not check
+the image" row. Neither is ever an all clear, and neither touches the other
+images. The cache file is written atomically, readable by you only, has a
+schema number, and is checked again field by field when read, so a broken or
+edited cache is ignored.
+
+Every CVE id of an image is kept, with no cap beyond Trivy's 16 MiB report,
+and the KEV match, the fingerprint and the critical and fixable counts use
+all of them, not only the 150 listed in detail, so a known-exploited or
+fixable one is never missed. The card itself lists up to 300 CVE ids, KEV
+ones first, with details for the 150 most serious. A report counts as read only when it is
+Trivy's own (schema 2) for this image; `{}` or a report for another image is
+"Could not check the image".
+
+The accepted shape is exactly what real Trivy 0.77 writes, captured from six local images (alpine, a Debian
+service, a Node.js image, a static Go binary close to a scratch image, and two app images, one with Java
+archives). Every report had `SchemaVersion` 2, `ArtifactType` `container_image`, and exactly one image config
+entry (`Class` `config`, `Type` `dockerfile`, `Target` the image id). The other entries were `os-pkgs` and
+`lang-pkgs` (the Go binary image had no `os-pkgs` at all), plus `secret` for a file with a key. A `secret`
+entry can have no `Secrets` key at all: Trivy keeps the entry for a file whose only hits were below High
+after the severity filter removed them (seen on two recipesage api images), and it means no serious secret
+in that file. A clean entry
+leaves its list out; it is never `null` or empty. With only High and Critical asked for, every row's
+`Severity` is `HIGH` or `CRITICAL`, spelled so. A hole's `Status` is one of Trivy's own (`affected`, `fixed`,
+`fix_deferred`, `will_not_fix` were seen), a `fixed` hole names its `FixedVersion`, and a misconfiguration is
+listed only with `Status` `FAIL`. Anything else, of any scanner (another severity spelling, a missing or null
+field, an unknown status, class or field, a row OmaKeel cannot read), makes the image "Could not check the
+image": never clean, never cached as read. A cached entry is checked against the same rules and must agree
+with itself. A scan served
+wholly from the cache still says when the reports were read with older data,
+and the cache file drops its biggest reports first rather than grow past the 4 MiB
+OmaKeel reads back, so one huge image is read again instead of every other one. With the host CVE check off, the deep scan reads OmaKeel's
+own saved KEV list; when there is none, the board says no card could be
+marked **Urgent**.
+
+**Scoring.** One card per image for its security holes (`docker-image-vulns`):
+**Urgent** when one is on CISA's exploited list (KEV, OmaKeel's own saved
+copy) and a running container uses the image, **Warning** for a KEV hole in an
+image no container runs, or a fixable High or Critical hole in a running
+container's image, and **Quiet** otherwise. A file that looks like a key
+(`docker-image-secret`) is a **Warning**. Running as root (`docker-image-root`)
+and other risky build settings (`docker-image-misconfig`) are **Quiet**. See
+[scoring.md](scoring.md#deep-docker-security-scan-docker_deep).
+
 ## Prerequisite chooser
 
 Every scan writes `prereqs` to `latest.json`. It lists the optional tools that
@@ -175,6 +278,7 @@ send the desktop alert, so either one on `PATH` keeps the other off the board. T
 | `omarchy-notification-send` | `omarchy` | `kev_notify` |
 | `ss` | `iproute2` | `exposure` (ports) |
 | `docker` | `docker` | `exposure` (Docker publishing) |
+| `trivy` | `trivy` | `docker_deep` (Deep Docker security scan) |
 
 `present` is a `PATH` lookup. The `command` is text for you to read and copy.
 OmaKeel never runs it, and it never installs anything.
@@ -183,8 +287,19 @@ OmaKeel never runs it, and it never installs anything.
 
 Each intelligence finding has the usual fields (`id`, `kind`, `level`, `params`,
 `installed`, `fixed`, `fix`, `reach`, `candidates`, `evidence`). `reach` is
-always `none`, and `fix` is only set on the two tool notices. `params` lists
-the values the i18n strings fill, in order: `%1`, `%2`, `%3`.
+`none` unless the kind says where the risk is: `container` for
+`docker-image-update` and for a deep Docker scan card whose image a running
+container uses, `image` for one no container runs and for
+`tool-docker-scan-failed`, `runtime-active`, `runtime-installed` or
+`runtime-unsure` for `runtime-cve`, and `exposure-active`,
+`exposure-not-loaded`, `exposure-reboot` or `exposure-unknown` for
+`kernel-cve`. `fix` is the command to copy, or `null` when there is none: the
+install command on a tool notice that names one, `docker pull` or the Docker
+Compose command on `docker-image-update`, `mise` or `nvm` on `runtime-cve`,
+`omarchy update` or `systemctl reboot` on `kernel-cve`, and `docker pull` on a
+deep scan image card that offers a download. OmaKeel never runs any of them.
+`params` lists the values the i18n strings fill, in order: `%1`, `%2`, and so
+on, up to `%5` for `runtime-cve`, `kernel-cve` and `docker-image-vulns`.
 
 Each kind's `.fix` key is the Recommended fix card's guidance, filled from the same `params`.
 
@@ -207,15 +322,45 @@ Each kind's `.fix` key is the Recommended fix card's guidance, filled from the s
 | `tool-mise-failed` | quiet | none | `machine.tool.mise.*` |
 | `tool-machine-feeds-unavailable` | quiet | none | `machine.tool.feeds.*` |
 | `tool-machine-feeds-stale` | quiet | `savedAt` | `machine.tool.feeds-stale.*` |
+| `docker-image-vulns` | urgent, warning or quiet (above) | `image`, `critical`, `high`, `fixable`, `total` (also `imageId`, `local`, `kevCount`) | `deep.vulns.*` |
+| `docker-image-secret` | warning | `image`, `count` (also `imageId`, `local`, `files`, `rules`) | `deep.secret.*` |
+| `docker-image-root` | quiet | `image` (also `imageId`, `local`) | `deep.root.*` |
+| `docker-image-misconfig` | quiet | `image` (also `imageId`, `local`, `checks`) | `deep.misconfig.*` |
+| `docker-privileged` | warning | `container`, `image` | `deep.privileged.*` |
+| `docker-socket` | warning | `container`, `image` | `deep.socket.*` |
+| `docker-host-network` | quiet | `container`, `image` | `deep.host-network.*` |
+| `tool-trivy-missing` | quiet | none, `fix` is the install command | `deep.tool.trivy-missing.*` |
+| `tool-trivy-db-stale`, `tool-trivy-db-failed` | quiet | none | `deep.tool.db-stale.*`, `deep.tool.db-failed.*` |
+| `tool-docker-scan-failed` | quiet | `image`, `reason` | `deep.tool.scan-failed.*` |
+| `tool-docker-scan-pending` | quiet | `count` | `deep.tool.scan-pending.*` |
+| `tool-docker-host-failed` | quiet | `reason` | `deep.tool.host-failed.*` |
+| `tool-docker-host-partial` | quiet | `count` | `deep.tool.host-partial.*` |
+| `tool-docker-scan-over` | quiet | `count`, `max` | `deep.tool.scan-over.*` |
+| `tool-docker-kev-unavailable` | quiet (only with Host CVEs off) | none | `deep.tool.kev-unavailable.*` |
+| `tool-docker-images-unread` | quiet | `count` | `deep.tool.images-unread.*` |
+| `tool-docker-deep-blocked` | quiet | none | `deep.tool.blocked.*` |
 
 Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
 `intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
 `intel:stale:appimage:<file name>`, `docker:update:<container name>`,
 `tool:docker-hub`, `runtime:<tool>:<version>`, `kernel-cve:<CVE id>`,
 `tool:mise`, and `tool:machine-feeds`. A `runtime-cve` finding's `reach` is
-`runtime-active` or `runtime-installed`, and a `kernel-cve` finding's is its
-exposure: `exposure-active`, `exposure-not-loaded`, `exposure-reboot` or
-`exposure-unknown`.
+`runtime-active`, `runtime-installed` or `runtime-unsure`, and a `kernel-cve`
+finding's is its exposure: `exposure-active`, `exposure-not-loaded`,
+`exposure-reboot` or `exposure-unknown`.
+
+The deep Docker scan's ids name the image by the first 12 hex digits of its
+id, so the same CVE in two images is two cards that never share an id:
+`docker:vuln:<image id>`, `docker:secret:<image id>`, `docker:root:<image id>`,
+`docker:misconfig:<image id>` and `tool:docker-scan:<image id>`. Its container
+ids name the container: `docker:privileged:<name>`, `docker:socket:<name>`,
+`docker:hostnet:<name>`. Its notices are `tool:trivy-missing`, `tool:trivy-db`,
+`tool:docker-scan-pending`, `tool:docker-host-failed`,
+`tool:docker-host-partial`, `tool:docker-scan-over`, `tool:docker-kev`,
+`tool:docker-images-unread` and `tool:docker-deep`. Whether a container runs
+the image is kept outside `params`, so a container starting or stopping never
+wakes a snooze on its image.
+
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.
 An OSV advisory that OSV lists no fix for, or whose fix could not be read this
@@ -230,9 +375,13 @@ switch is off, because it only reads `PATH` and the config.
 
 ## What never happens
 
-- Nothing is installed, updated or refreshed.
-- No binary, `npx`, `uvx`, MCP server or package manager is executed by an
-  opt-in check. The machine scan runs only the read-only commands listed in
+- Nothing is installed or updated. The one thing refreshed is Trivy's own list
+  of known security holes, in Trivy's cache, at most once a day, and only with
+  `docker_deep` on.
+- No `npx`, `uvx`, MCP server or package manager is executed. The only programs
+  the opt-in checks run are `fwupdmgr` (`firmware`), a notification tool
+  (`kev_notify`) and `trivy` (`docker_deep`), each with a fixed argument list.
+  The machine scan runs only the read-only commands listed in
   [The machine scan](#the-machine-scan-runtimes-and-kernel_cves).
 - No Docker image is pulled, and no container is started, stopped or changed.
 - No request carries a key, a token, a home-folder path, or anything beyond

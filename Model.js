@@ -58,11 +58,38 @@ var EXPOSURE = {
 var MANAGERS = ["mise", "nvm", "asdf", "pyenv", "path"]
 // The Docker kinds about one running container.
 var CONTAINER_KINDS = ["docker-image-replaced", "docker-image-old", "docker-image-update"]
+// ---- Deep Docker security scan kinds (opt-in docker_deep, lib/omakeel/dockerscan.py)
+// Category docker too, each with its catalog prefix under deep.*.
+var DEEP_KEYS = {
+  "docker-image-vulns": "deep.vulns",
+  "docker-image-secret": "deep.secret",
+  "docker-image-root": "deep.root",
+  "docker-image-misconfig": "deep.misconfig",
+  "docker-privileged": "deep.privileged",
+  "docker-socket": "deep.socket",
+  "docker-host-network": "deep.host-network",
+  "tool-trivy-missing": "deep.tool.trivy-missing",
+  "tool-trivy-db-stale": "deep.tool.db-stale",
+  "tool-trivy-db-failed": "deep.tool.db-failed",
+  "tool-docker-scan-failed": "deep.tool.scan-failed",
+  "tool-docker-scan-pending": "deep.tool.scan-pending",
+  "tool-docker-host-failed": "deep.tool.host-failed",
+  "tool-docker-host-partial": "deep.tool.host-partial",
+  "tool-docker-scan-over": "deep.tool.scan-over",
+  "tool-docker-kev-unavailable": "deep.tool.kev-unavailable",
+  "tool-docker-deep-blocked": "deep.tool.blocked",
+  "tool-docker-images-unread": "deep.tool.images-unread"
+}
+var DEEP_KINDS = Object.keys(DEEP_KEYS)
+// The deep kinds about one image, and about one running container's settings.
+var DEEP_IMAGE_KINDS = ["docker-image-secret", "docker-image-root", "docker-image-misconfig", "tool-docker-scan-failed"]
+var DEEP_CONTAINER_KINDS = ["docker-privileged", "docker-socket", "docker-host-network"]
+// ---- end of the deep Docker scan kinds
 var KINDS = [
   "cve-package", "kernel-reboot", "firewall-off", "exposure-docker",
   "exposure-listener", "tool-arch-audit-missing", "tool-arch-audit-failed",
   "tool-kev-unavailable", "tool-kev-stale", "tool-firewall-unknown", "tool-ss-unavailable"
-].concat(AGENT_KINDS, INTEL_KINDS, DOCKER_KINDS, MACHINE_KINDS)
+].concat(AGENT_KINDS, INTEL_KINDS, DOCKER_KINDS, MACHINE_KINDS, DEEP_KINDS)
 var WAKE_REASONS = ["fix-available", "severity-changed", "changed", "expired", "urgent", "cannot-dismiss"]
 
 // The latest.json document, or null when the text is missing, too large, or
@@ -205,6 +232,7 @@ function kindKeyBase(kind) {
   if (INTEL_KINDS.indexOf(kind) >= 0) return "intel." + kind
   if (DOCKER_KEYS.hasOwnProperty(kind)) return DOCKER_KEYS[kind]
   if (MACHINE_KEYS.hasOwnProperty(kind)) return MACHINE_KEYS[kind]
+  if (DEEP_KEYS.hasOwnProperty(kind)) return DEEP_KEYS[kind]
   return ""
 }
 
@@ -212,6 +240,7 @@ function kindKeyBase(kind) {
 // status: "" means OSV lists no fix, null means the detail could not be read
 // this scan. A container's depends on how old its image is.
 function whySuffix(f) {
+  if (f && f.kind === "docker-image-vulns") return deepVulnSuffix(f, "why")
   if (f && (f.kind === "docker-image-old" || f.kind === "docker-image-replaced")) return f.params && f.params.age === "very-old" ? "very-old.why" : "why"
   // A developer tool: in use or only installed, and whether a fixed release exists.
   if (f && f.kind === "runtime-cve") {
@@ -236,6 +265,9 @@ function whySuffix(f) {
 // copied), the words must not point to "the command shown".
 function fixSuffix(f) {
   var p = f && f.params ? f.params : {}
+  if (f && f.kind === "docker-image-vulns") return deepVulnSuffix(f, "fix")
+  // An image built on this computer is fixed by building it again, never by a download.
+  if (f && DEEP_IMAGE_KINDS.indexOf(f.kind) >= 0 && f.kind !== "tool-docker-scan-failed") return p.local === true ? "local.fix" : "fix"
   if (f && f.kind === "runtime-cve") {
     // OmaKeel could not tell whether this is the default, so it offers no command and says why.
     if (f.reach === "runtime-unsure") return isText(f.fixed) ? "unsure.fix" : "unsure.nofix.fix"
@@ -257,6 +289,23 @@ function fixSuffix(f) {
   if (p.compose !== true) return "fix"
   // Point at the folder only when the card shows one.
   return evidencePaths(f.evidence).length > 0 ? "compose.fix" : "compose.nofolder.fix"
+}
+
+// The why or fix key of an image's known security holes. Known to be
+// exploited comes first; with no fix listed there is nothing to download yet;
+// an image built here is built again; with no command to copy the words never
+// point at one.
+function deepVulnSuffix(f, part) {
+  var p = f.params || {}
+  if (part === "why") {
+    // Urgent only while a running container uses the image; otherwise the words say Warning.
+    if (Array.isArray(f.kev) && f.kev.length > 0) return f.loaded === true ? "kev.why" : "kev.idle.why"
+    return f.fixable === true ? "why" : "unfixed.why"
+  }
+  if (f.fixable !== true) return "unfixed.fix"
+  if (p.local === true) return "local.fix"
+  if (f.pinned === true) return "pinned.fix"
+  return copyable(f) === "" ? "manual.fix" : "fix"
 }
 
 // The translated text under one kind key, or "" when the catalog lacks it.
@@ -284,10 +333,20 @@ function i18nArgs(f) {
   if (kind === "tool-fwupd-failed") return [p.error || ""]
   if (CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || "", p.built || ""]
   if (kind === "docker-dangling-images") return [p.gb || ""]
+  if (kind === "docker-image-vulns") return [p.image || "", countOf(p.critical), countOf(p.high), countOf(p.fixable), countOf(p.total)]
+  if (DEEP_IMAGE_KINDS.indexOf(kind) >= 0) return [p.image || "", countOf(p.count)]
+  if (DEEP_CONTAINER_KINDS.indexOf(kind) >= 0) return [p.container || "", p.image || ""]
+  if (kind === "tool-docker-scan-pending" || kind === "tool-docker-host-partial" || kind === "tool-docker-images-unread") return [countOf(p.count)]
+  if (kind === "tool-docker-scan-over") return [countOf(p.count), countOf(p.max)]
   if (kind === "runtime-cve") return [p.label || "", f.installed || "", f.fixed || "", p.name || "", p.where || ""]
   if (kind === "kernel-cve") return [p.running || "", f.fixed || "", p.cve || "", moduleList(p.modules), p.installed || ""]
   if (kind === "tool-machine-feeds-stale") return [dayText(p.savedAt)]
   return []
+}
+
+// A whole number from 0 up for a catalog blank, so a corrupt file never prints NaN or -1.
+function countOf(value) {
+  return isWholeCount(value) ? value : 0
 }
 
 // The kernel modules a flaw needs, as words ("tls", "tls and nf_tables").
@@ -392,7 +451,18 @@ function barShown(hasAlert, popupOpen, alwaysShow) {
 var COVERAGE_GAPS = {
   "tool-arch-audit-missing": "coverage.arch-audit-missing",
   "tool-arch-audit-failed": "coverage.arch-audit-failed",
-  "tool-kev-unavailable": "coverage.kev-unavailable"
+  "tool-kev-unavailable": "coverage.kev-unavailable",
+  // ---- the opt-in deep Docker scan: images or running containers it could not read
+  "tool-trivy-missing": "deep.coverage.trivy-missing",
+  "tool-trivy-db-failed": "deep.coverage.db-failed",
+  "tool-docker-scan-failed": "deep.coverage.scan-failed",
+  "tool-docker-scan-pending": "deep.coverage.scan-pending",
+  "tool-docker-host-failed": "deep.coverage.host-failed",
+  "tool-docker-host-partial": "deep.coverage.host-partial",
+  "tool-docker-scan-over": "deep.coverage.scan-over",
+  "tool-docker-kev-unavailable": "deep.coverage.kev-unavailable",
+  "tool-docker-deep-blocked": "deep.coverage.blocked",
+  "tool-docker-images-unread": "deep.coverage.images-unread"
 }
 
 function coverageGaps(findings) {
@@ -536,14 +606,15 @@ function cveLinks(finding, t) {
   for (var i = 0; i < cves.length; i++) {
     var id = cves[i]
     if (!isCveId(id) || seen[id]) continue
-    var arch = safeUrl(ARCH_CVE + id)
     var nvd = safeUrl(NVD_CVE + id)
+    var arch = safeUrl(ARCH_CVE + id)
     if (arch === "" || nvd === "") continue
     seen[id] = true
     var detail = byId[id] || {}
     var circl = detail.circl && typeof detail.circl === "object" ? detail.circl : {}
-    // A CVE from an upstream list (a developer tool or the kernel) may have no Arch tracker page: its id opens NVD.
-    var upstreamOnly = detail.type === "upstream"
+    // A CVE from an upstream list (a developer tool or the kernel), or inside a Docker image, is not an Arch
+    // package's: its id opens NVD and the board shows no Arch link.
+    var upstreamOnly = detail.type === "upstream" || finding.kind === "docker-image-vulns"
     out.push({
       id: id,
       arch: arch,
@@ -555,7 +626,8 @@ function cveLinks(finding, t) {
       advisory: typeof detail.advisory === "string" ? detail.advisory : "",
       fixed: typeof detail.fixed === "string" && detail.fixed !== "" ? detail.fixed : null,
       status: typeof detail.status === "string" ? detail.status : "",
-      description: typeText(detail.type, tr),
+      // An image's CVE is not an Arch advisory, so it never borrows Arch's wording.
+      description: finding.kind === "docker-image-vulns" ? tr("deep.cve.description") : typeText(detail.type, tr),
       cvss: typeof circl.cvss === "number" && isFinite(circl.cvss) && circl.cvss >= 0 && circl.cvss <= 10
         ? Math.round(circl.cvss * 10) / 10 : null,
       circlSummary: typeof circl.summary === "string" ? clip(circl.summary, 240) : "",
@@ -1161,6 +1233,17 @@ function rowContext(f, t) {
       return [clip(p.image || "", 120), isText(p.built) ? fill(t("row.docker.built"), [p.built]) : ""].filter(isText).join(" · ")
     case "docker-dangling-images":
       return fill(t("row.docker.dangling"), [p.gb || ""])
+    case "docker-image-vulns":
+      return fill(t("deep.row.vulns"), [clip(p.image || "", 120), countOf(p.fixable)])
+    case "docker-image-secret":
+    case "docker-image-root":
+    case "docker-image-misconfig":
+    case "tool-docker-scan-failed":
+      return clip(p.image || "", 120)
+    case "docker-privileged":
+    case "docker-socket":
+    case "docker-host-network":
+      return fill(t("deep.row.container"), [clip(p.image || "", 120)])
     case "runtime-cve":
       var use = f.reach === "runtime-installed" ? "row.runtime.installed" : f.reach === "runtime-unsure" ? "row.runtime.unsure" : "row.runtime.active"
       return [clip(f.installed || "", 40), MANAGERS.indexOf(p.manager) >= 0 ? t("row.runtime." + p.manager) : "", t(use)].filter(isText).join(" · ")
@@ -1731,7 +1814,8 @@ var SWITCHES = [
   { key: "kev_notify", label: "board.check.kev-notify", hint: "board.check.kev-notify.hint" },
   { key: "firmware", label: "board.check.firmware", hint: "board.check.firmware.hint" },
   { key: "stale_apps", label: "board.check.stale-apps", hint: "board.check.stale-apps.hint" },
-  { key: "docker_updates", label: "board.check.docker-updates", hint: "board.check.docker-updates.hint" }
+  { key: "docker_updates", label: "board.check.docker-updates", hint: "board.check.docker-updates.hint" },
+  { key: "docker_deep", label: "deep.check", hint: "deep.check.hint" }
 ]
 
 function switchSpec(key) {
@@ -1762,6 +1846,80 @@ function switchRows(config, t) {
     }
   })
 }
+
+// ---- Deep Docker security scan card (Checks tab)
+
+// What the Deep Docker security scan card says: one line per part of the
+// scan, each with the shape of its state and words that name it, so color is
+// never the only cue. lastRead is when an image was last read (0 for never).
+function deepScanView(doc, busy, t) {
+  var tr = typeof t === "function" ? t : identity
+  var config = doc ? doc.config : null
+  var on = switchOn(config, "docker_deep")
+  var raw = doc && doc.dockerDeep && typeof doc.dockerDeep === "object" && !Array.isArray(doc.dockerDeep) ? doc.dockerDeep : {}
+  var n = function (key) { return countOf(raw[key]) }
+  var lines = []
+  var line = function (status, key, args) { lines.push({ status: status, text: fill(tr(key), args || []) }) }
+  if (!on) line("quiet", "deep.card.off")
+  else if (busy === true) line("scanning", "deep.card.scanning")
+  else if (!switchOn(config, "docker")) line("quiet", "deep.card.needs-docker")
+  else if (raw.state === "no-docker") line("quiet", "deep.card.no-docker")
+  else if (raw.state === "blocked") line("unknown", "deep.card.blocked")
+  else if (raw.state !== "ok") line("unknown", "deep.card.not-yet")
+  else {
+    if (raw.host === "failed") line("unknown", "deep.card.host-failed")
+    else if (n("risky") > 0) line("warning", "deep.card.risky", [n("risky"), n("containers")])
+    else if (raw.hostComplete === true) line("ok", "deep.card.no-risky", [n("containers")])
+    // Some running containers were not read, so no all clear, only what was found.
+    if (raw.host !== "failed" && raw.hostComplete !== true) {
+      if (n("hostUnchecked") > 0) line("unknown", "deep.card.host-unchecked", [n("hostUnchecked")])
+      else line("unknown", "deep.card.host-partial")
+    }
+    if (raw.host !== "failed" && n("hostNetwork") > 0) line("quiet", "deep.card.host-network", [n("hostNetwork")])
+    if (raw.trivy === "missing") line("unknown", "deep.card.trivy-missing")
+    else {
+      // One line per level the image cards really have, with that level's shape, counted from the cards.
+      var holes = deepHoleLevels(doc)
+      if (holes.urgent > 0) line("urgent", "deep.card.vulns.urgent", [holes.urgent])
+      if (holes.warning > 0) line("warning", "deep.card.vulns.warning", [holes.warning])
+      if (holes.quiet > 0) line("quiet", "deep.card.vulns.quiet", [holes.quiet])
+      if (holes.urgent + holes.warning + holes.quiet === 0 && n("withVulns") === 0 && n("read") > 0)
+        line("ok", "deep.card.no-vulns", [n("read"), n("images")])
+      if (n("withSecrets") > 0) line("warning", "deep.card.secrets", [n("withSecrets")])
+      if (n("pending") > 0) line("unknown", "deep.card.pending", [n("pending")])
+      if (n("failed") > 0) line("unknown", "deep.card.failed", [n("failed")])
+      if (n("over") > 0) line("unknown", "deep.card.over", [n("over")])
+      if (n("imagesUnread") > 0) line("unknown", "deep.card.images-unread", [n("imagesUnread")])
+      if (n("read") > 0 && raw.kevStatus === "unavailable") line("unknown", "deep.card.no-kev")
+      if (n("read") > 0 && raw.java !== true) line("quiet", "deep.card.no-java")
+      if (raw.db === "stale") line("unknown", "deep.card.db-stale")
+      if (raw.db === "failed") line("unknown", "deep.card.db-failed")
+    }
+  }
+  var last = raw.lastRead
+  return {
+    on: on,
+    lines: lines,
+    lastRead: on && typeof last === "number" && isFinite(last) && last > 0 ? last : 0,
+    covers: tr("deep.card.covers")
+  }
+}
+
+// How many image security-hole cards are shown at each level. Snoozed and
+// dismissed cards are hidden on purpose, so they are left out.
+function deepHoleLevels(doc) {
+  var out = { urgent: 0, warning: 0, quiet: 0 }
+  var list = doc && Array.isArray(doc.findings) ? doc.findings : []
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i]
+    if (!f || f.kind !== "docker-image-vulns") continue
+    var status = rowStatus(f)
+    if (out.hasOwnProperty(status)) out[status]++
+  }
+  return out
+}
+
+// ---- end of the deep Docker scan card
 
 // Missing tools for checks that are switched on. Each row shows the command
 // to copy; the board never runs it.

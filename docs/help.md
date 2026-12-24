@@ -13,7 +13,7 @@ OmaKeel never changes anything on its own. It looks, tells you what it found, an
 5. **Pick a finding.** Click it, or press `j` and `k`. Its detail on the right has these cards:
    - **Overview** says what was found and why it matters.
    - **Proof & location** shows what OmaKeel saw and where, such as a file and line. A key or password is always shown as `[redacted]`.
-   - **CVEs** lists each known flaw. A package's flaws link to the Arch Security Tracker and NVD; a developer tool's or the kernel's link to NVD.
+   - **CVEs** lists each known flaw. For a Docker image (deep Docker scan) it lists up to 300, known-exploited ones first, with details for the 150 most serious; the counts cover every one. A package's flaws link to the Arch Security Tracker and NVD; a developer tool's, the kernel's or a Docker image's link to NVD only.
    - **Recommended fix** says what to do.
 6. **Choose how to fix it.** OmaKeel never runs a fix for you:
    - **Copy fix** copies a command. It shows only when the fix has a command. Paste it into a terminal, read it, and run it yourself. Some findings have no command. For drift you reviewed and trust, press **Pin this change** instead. See [Pin a change you trust](#pin-a-change-you-trust).
@@ -121,6 +121,39 @@ These findings come from the **Kernel security fixes** check. The kernel is the 
   - **? Exposure unknown**: OmaKeel does not know which part of Linux the flaw is in. Update the kernel when a fix is available.
 - **Expected**: a flaw in a module you never use. Press **Dismiss as expected**. It comes back if it becomes urgent: the module loads and a fixed kernel is out.
 - **"Developer tools and kernel could not be checked"** or **"… were checked with saved results"**: OmaKeel could not reach the public lists. Nothing was flagged because of it. See [Troubleshooting](troubleshooting.md#developer-tools-or-the-kernel-were-not-checked).
+
+### Deep Docker security scan
+
+These cards appear only after you turn on **Deep Docker security scan** on the **Checks** tab. It is off by default because it costs something: Trivy, a free scanner, downloads a list of known security holes (about 50 to 80 MB, at most once a day), and reading each image keeps your disk busy for a while. On a spinning hard drive you may hear it. OmaKeel reads each image at most once a day, one at a time, and for at most a few minutes per scan; images it did not reach in that time wait for the next scan. It reads at most 40 images, running containers' images first: any more are not read on any scan, and a quiet note says so. It never downloads an image and never starts, stops or changes a container.
+
+A **CVE** is a security hole that has been published, with an id such as `CVE-2026-1111`. **Trivy** is the tool that reads your images and lists them. Install it with `sudo pacman -Syu --needed trivy` (OmaKeel shows the command and never runs it).
+
+- **"… has known security holes: N critical, N high"** (`docker:vuln:<image id>`): software inside the image has published security holes. The **CVEs** card lists up to 300 of them, known-exploited ones first, and names the software and the version that fixes it for the 150 most serious. The numbers in the title, the level and the fix advice count every one, also past the list. **Urgent** ▲ means one of them is on the US government's list of holes attackers use right now (KEV) and a running container uses the image. **Warning** ◆ means a KEV hole in an image no container runs, or a hole with a fix in an image a running container uses. **Quiet** ● means no fix yet, or no container runs the image, and never a hole on the exploited list, which is always at least a Warning. The fix depends on the image:
+  - Usually: download the newest copy (`docker pull <name>`, the command shown) and start its containers again from it, the same way as for an old image above.
+  - Built on this computer: build it again, for example with `docker compose build --pull`. No download command is shown.
+  - A running container pinned to one exact copy (`@sha256:` in its name): no download command is shown, because downloading again gives the same copy. Change the pin to a newer copy.
+  - No fix yet: no command is shown. Check again later; the card wakes up when a fix appears.
+  - If the newest copy still has the hole, its makers have not fixed it yet.
+- **"… holds files that look like passwords or keys"** (Warning): Trivy found a file inside the image that looks like it holds a password, token or private key. Anyone with a copy of the image can read it. OmaKeel shows only where the file is and what kind of key it looks like, never the key. If it is a real key, change it where it is used and remove the file from the image. Public images sometimes ship harmless test keys: if so, choose **Dismiss as expected**.
+- **"… is built to run as root, the all-powerful user"** (Quiet): the image does not name a normal user. Many official images work this way. Prefer a version that runs as a normal user, or start the container with `--user 1000:1000` if the program still works.
+- **"… has risky build settings"** (Quiet): other settings in how the image was built go against common safety advice. They are listed under **Proof & location**.
+- **"… has full control of your computer (privileged)"** (Warning): the container was started with `--privileged` (or `privileged: true` in Docker Compose). A program inside can do anything root can do on this computer. Create the container again without it, unless you really need it.
+- **"… can control Docker, and through it your whole computer"** (Warning): Docker's control socket, `docker.sock`, is shared into the container. Anything that controls Docker can take over the computer. Keep it only for a Docker management tool you trust.
+- **"… shares your computer's network directly (host networking)"** (Quiet): the container uses this computer's own network, so it can reach services meant to stay private on this computer. Some tools, such as home automation, need it.
+- **"Trivy is not installed, so images were not checked"**: install it with the command shown, then rescan. The containers' settings were still checked.
+- **"Using older vulnerability data"**: Trivy could not download today's list, so it used the older one. Check that you are online.
+- **"Could not check the image …"**: that image was not read. This is never an all clear. If Trivy was only busy, the next scan tries again. Otherwise (too slow, out of room, or an answer OmaKeel could not read) the failure is remembered for a day, so a Rescan the same day does not retry it; it is tried again after that.
+- **"Images waiting for the next scan"**: the scan's time ran out before these images. Rescan, or wait: each scan reads more of them.
+- **"Images not checked, because OmaKeel reads at most 40"**: there are more than 40 images. Running containers' images come first. The rest are not read on any scan, so they do not wait for a later one: remove images you no longer use (`docker image prune -a`, which asks first) to bring the count down.
+- **"Some Docker images were not checked"**: Docker listed images it then did not describe. Rescan; if it stays, look at `docker image ls`.
+- **"Some running containers' settings were not checked"**: a running container has a name longer than 128 characters, more than 200 mounts, or more than 200 are running. Stop or rename it (`docker rename`), then rescan.
+- **"Your running containers' settings could not be checked"**: Docker did not answer in time. Run `docker ps`, then rescan.
+- **"The deep Docker scan could not run"**: Docker refused OmaKeel or failed, so nothing was checked by the deep scan. Fix what the Docker note says, then rescan. Earlier cards are not called fixed.
+- **"CISA's exploited list could not be read"** (only with **Host CVEs** off): no image card could be marked Urgent. Go online and rescan, or switch **Host CVEs** on.
+
+Each of these notices, except "Using older vulnerability data", means part of the scan did not happen. While one shows and nothing is urgent or a warning, the bar shows **?** and names what was not checked, never all clear.
+
+**How do I know I'm protected?** This scan covers the software inside your Docker images and how your running containers are set up. It does not cover what programs inside a running container are doing right now (only the image they started from is read), software outside Docker (the other checks cover that), or security holes nobody has published yet. Without Trivy's separate Java data, Java programs inside images (`.jar` files) are skipped, and the card on the **Checks** tab says so. To add it, run `trivy image --download-java-db-only` yourself once; it is a much larger download, so OmaKeel never starts it. No cards means none of these known problems were found, not that nothing can go wrong.
 
 ### AI agents and MCP servers
 
@@ -287,8 +320,11 @@ Each check has an **On** or **Off** switch and a hint that says what it reads or
 | **Firmware updates (fwupd)** | `firmware` | Off |
 | **Stale apps** | `stale_apps` | Off |
 | **Newer Docker images online** | `docker_updates` | Off |
+| **Deep Docker security scan** | `docker_deep` | Off |
 
 Below the switches, the **Machine scan** card shows what the last scan checked: "Checked 4 developer tools and your running kernel (7.3.10) on …", then one line per tool (its version, how it was installed, whether it is your default, and whether a serious flaw was found), a line for the kernel, "Reboot needed to finish a kernel update" when a newer kernel waits, and "Using saved results from …" when the lists could not be reached. So a clean machine still shows that it was looked at.
+
+With **Deep Docker security scan** on, its own card below the switches says, one line at a time, what that scan found: risky settings on running containers, images with known security holes at each level, images with files that look like keys, and anything it could not read. Each line starts with its state's shape and says it in words. It shows when images were last read, and a **How do I know I'm protected?** note on what the scan does and does not cover. See [Deep Docker security scan](#deep-docker-security-scan).
 
 When a switched-on check needs a tool that is not installed, the tab also shows **Install a tool to enable a check**. **Copy command** copies the install command. OmaKeel never runs it. See [Opt-in intelligence](intel.md) for what each opt-in check sends.
 
@@ -315,7 +351,7 @@ Press the **Dismissed** filter on the **Findings** tab to list the findings you 
 
 ## Quick Start on the board
 
-Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent (▲), Warning (◆), and Quiet (●) mean, where to pick **Colorblind-safe** colours, how to move around and resize the board, what OmaKeel checks (Docker containers and images included, and the opt-in Newer Docker images online), and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
+Press **?** in the board header for a short tour inside the board. Its first line points you to [What to do with each finding](#what-to-do-with-each-finding) here. The tour covers what Urgent (▲), Warning (◆), and Quiet (●) mean, where to pick **Colorblind-safe** colours, how to move around and resize the board, what OmaKeel checks (Docker containers and images included, and the opt-in Newer Docker images online and Deep Docker security scan), and what it never does. It covers everything below the title row, so only the title, the time of the last scan and what changed since the one before, and the **?**, **Expand**, and **Close** buttons stay in view. Everything it covers is switched off while it is open, so neither the pointer nor `Tab` reaches the search box, the list, or a button under it. When it does not fit, as on a laptop screen, a scroll bar shows on its right (on its left in a right-to-left language), with a gap that keeps it off the text. The handle widens and brightens under the pointer and while you drag it, and it follows every way of scrolling. Drag the scroll bar, or scroll with the mouse wheel, two fingers on the touchpad, `j`, `k`, the arrow keys, `Page Up`, or `Page Down`. Your tab, filter, search, selection, and board size stay as they were.
 
 **Open full Help** opens this page on the [GitHub Wiki](https://github.com/il00k/omarchy-omakeel/wiki/Help) in your browser. The address is fixed in the plugin. To close the Quick Start, press **?** again, press **Back to the board**, or press `Esc`.
 
@@ -357,7 +393,7 @@ A button appears only when it applies to the selected finding. The copy buttons 
 
 Under these buttons, the board says what the last pin, dismissal, or restore did, in words: for example "Pinning…", "Dismissed as expected.", "Restored.", or "Could not pin:" followed by the reason.
 
-In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. An underlined OWASP tag opens its reference page.
+In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. For a CVE in a developer tool, the kernel, or a Docker image there is no Arch link: the id and **NVD** both open NVD. An underlined OWASP tag opens its reference page.
 
 ### Send to agent
 
@@ -435,6 +471,7 @@ python3 bin/omakeel-scan config --set kernel=off           # switch a check on o
 python3 bin/omakeel-scan config --set docker=off           # stop checking Docker containers and images
 python3 bin/omakeel-scan config --set runtimes=off         # stop checking developer tools (Node.js, Go, ...)
 python3 bin/omakeel-scan config --set kernel_cves=off      # stop checking the running kernel for known flaws
+python3 bin/omakeel-scan config --set docker_deep=on       # turn on the opt-in deep Docker security scan
 python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  # save a board size in pixels
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded
@@ -476,7 +513,7 @@ If you set `XDG_STATE_HOME` or `XDG_CONFIG_HOME`, OmaKeel uses those folders ins
 - [Installation](installation.md): requirements, the daily timer, the pacman hook, updating, and removing
 - [Scoring rules](scoring.md): what each level means and why
 - [AI agent and MCP audit](agent-audit.md): what is read, and the pinned baseline
-- [Opt-in intelligence](intel.md): the five checks that are off by default
+- [Opt-in intelligence](intel.md): the seven checks that are off by default
 - [The board](board.md): how the board works in detail
 - [Snoozes](snoozes.md): when a snooze or a dismissal wakes early
 - [Architecture](architecture.md): the scanner, the bar widget, the board, and the data files

@@ -15,7 +15,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 
-from . import agents, docker, dockerhub, intel, kernel, kev, model, parse, runtimes, state, upstream, web
+from . import agents, docker, dockerhub, dockerscan, intel, kernel, kev, model, parse, runtimes, state, upstream, web
 
 ARCH_AUDIT_TIMEOUT = 120
 SS_TIMEOUT = 10
@@ -66,7 +66,10 @@ def run_command(argv, timeout, limit=MAX_OUTPUT_BYTES, *, cwd=None, env=None):
     is the whole environment (the machine scan's scrubbed one); cwd is the
     folder it runs in.
     """
-    env = dict(os.environ, LC_ALL="C") if env is None else dict(env)
+    # TRIVY_* settings (a server to send images to, extra scanners) never reach the deep scan's Trivy, whatever
+    # environment the command is given.
+    base = dict(os.environ, LC_ALL="C") if env is None else env
+    env = {key: value for key, value in base.items() if not key.startswith("TRIVY_")}
     with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           env=env, cwd=cwd) as process:
         buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
@@ -131,6 +134,8 @@ class Deps:
     hub: object = fetch_docker_hub
     # The machine scan (runtimes, kernel_cves): OSV, CIRCL and the Node.js lists, on their own host list.
     machine: object = fetch_machine
+    # Opt-in docker_deep only: the clock its time budget runs on.
+    clock: object = time.monotonic
 
 
 def _failed(message):
@@ -475,6 +480,7 @@ def collect_facts(config, now, paths, deps):
         facts["docker"] = None
     facts["docker_config"] = sources.docker_daemon
     facts["docker_posture"] = docker_posture(config, paths, now, deps)
+    facts["docker_deep"] = docker_deep(config, paths, now, deps, facts)
 
     if config.get("agents", True):
         facts["agents"] = agent_scan(paths, sources)
@@ -522,6 +528,16 @@ def machine_scan(config, paths, now, deps, facts, running):
     state_name = feeds.notice() or ("partial" if not feeds.complete() else "fresh")
     out["feeds"] = {"state": state_name, "savedAt": feeds.saved_at, "error": feeds.error, "answered": feeds.answered}
     return out
+
+
+def docker_deep(config, paths, now, deps, facts):
+    """The opt-in deep Docker scan's facts (dockerscan.py). Runs nothing while docker_deep is off."""
+    if not config.get("docker_deep"):
+        return dockerscan.off()
+    posture = facts["docker_posture"]
+    kev_cves = dockerscan.load_kev(facts, paths, now, deps.fetch) if posture["state"] == "ok" else []
+    return dockerscan.gather(config, posture, os.path.join(paths.cache_dir, dockerscan.CACHE_FILE), now,
+                             deps.which, deps.run, deps.clock, kev_cves)
 
 
 def agent_scan(paths, sources):

@@ -18,7 +18,7 @@ import posixpath
 import re
 from functools import cmp_to_key
 
-from . import agents, docker, intel, kernel, runtimes, snooze
+from . import agents, docker, dockerscan, intel, kernel, runtimes, snooze
 from .parse import vercmp
 
 URGENT = "urgent"
@@ -35,12 +35,13 @@ TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 # on too. The machine scan sends only program names and version numbers, or
 # an issue id, to the lists in upstream.py. The opt-in intelligence checks
 # (docs/intel.md), docker_updates among them, are off until the user turns
-# them on; each one sends nothing and runs nothing while off.
+# them on; each one sends nothing and runs nothing while off. So is the deep
+# Docker scan (docker_deep), which reads images with Trivy.
 DEFAULT_CONFIG = {
     "host_cves": True, "kernel": True, "exposure": True, "agents": True, "docker": True,
     "runtimes": True, "kernel_cves": True,
     "osv": False, "circl": False, "kev_notify": False, "firmware": False, "stale_apps": False,
-    "docker_updates": False,
+    "docker_updates": False, "docker_deep": False,
 }
 # How the user left the board: the size dragged out, in pixels, and whether it
 # is expanded. A key is there only while it is set, so a missing key means the
@@ -684,7 +685,7 @@ def _mapping_text(entry):
 
 
 def _spec_findings(facts, specs):
-    """Findings from plain specs (intel.py, docker.py, runtimes.py, kernel.py), with the same shape as the rest.
+    """Findings from plain specs (intel.py, docker.py, dockerscan.py, runtimes.py, kernel.py), with the same shape as the rest.
 
     A spec's optional "fields" (severity, cves, kev, loaded, ...) are set on
     the finding before its fingerprint is taken.
@@ -722,6 +723,10 @@ def _docker_facts(facts):
     return facts.get("docker_posture") or docker.off()
 
 
+def _deep_facts(facts):
+    return facts.get("docker_deep") or dockerscan.off()
+
+
 def build_findings(facts):
     """Every finding the enabled checks produce, before drift and levels."""
     config = {**DEFAULT_CONFIG, **facts["config"]}
@@ -736,6 +741,9 @@ def build_findings(facts):
         found += agents.findings(facts, _finding, _evidence)
     if config["docker"]:
         found += _spec_findings(facts, docker.findings(_docker_facts(facts)))
+    if config["docker"] and config["docker_deep"]:
+        found += _spec_findings(facts, dockerscan.findings(_deep_facts(facts), _docker_facts(facts),
+                                                           kev_notice=not config["host_cves"]))
     found += _spec_findings(facts, _machine_specs(facts, config))
     found += _spec_findings(facts, intel.findings(facts))
     return intel.enrich_cve_details(found, facts)
@@ -765,6 +773,8 @@ def settled(facts):
         out.append("agent:")
     if config["docker"]:
         out += docker.settled_prefixes(_docker_facts(facts), config["docker_updates"])
+    if config["docker"] and config["docker_deep"]:
+        out += dockerscan.settled_prefixes(_deep_facts(facts))
     if config["runtimes"] or config["kernel_cves"]:
         out.append(FEEDS_ID)
     if config["runtimes"]:
@@ -850,6 +860,15 @@ def level_of(finding):
     if kind in ("docker-image-replaced", "docker-image-old"):
         # An old copy alone is for your awareness. Built over a year ago, it very likely misses security fixes.
         return WARNING if finding["params"].get("age") == "very-old" else QUIET
+    # ---- the opt-in deep Docker scan (dockerscan.py)
+    if kind == "docker-image-vulns":
+        # Like a package: known to be exploited and running is urgent; known to be exploited in an image no
+        # container runs, or a fix waiting in a running container, is a warning. The rest is for your awareness.
+        if finding["kev"]:
+            return URGENT if finding["loaded"] else WARNING
+        return WARNING if finding["fixable"] and finding["loaded"] else QUIET
+    if kind in ("docker-image-secret", "docker-privileged", "docker-socket"):
+        return WARNING
     return QUIET
 
 
@@ -932,6 +951,7 @@ def _document(facts, findings, drift, woke, now):
         "posture": posture(facts),
         "mcp": agents.mcp_view(facts, findings),
         "prereqs": intel.prereqs(facts, config),
+        "dockerDeep": dockerscan.view(_deep_facts(facts)),
         "machine": machine(facts, config),
         "findings": findings,
     }
@@ -949,9 +969,13 @@ def evaluate(facts, previous, snoozes, now):
         previous_ids = {f["id"] for f in previous["findings"]}
         previous_at = previous["scannedAt"]
     findings = build_findings(facts)
+    proven = settled(facts)
     findings, drift = mark_drift(findings, previous_ids, previous_at)
+    if drift is not None:
+        # A deep Docker card gone because its container or image was not read this scan is not resolved.
+        drift = dict(drift, resolvedIds=[i for i in drift["resolvedIds"] if not dockerscan.unproven(i, proven)])
     findings = mark_actions(score(findings))
-    findings, kept, woke = snooze.apply(findings, snoozes, now, settled(facts))
+    findings, kept, woke = snooze.apply(findings, snoozes, now, proven)
     return _document(facts, findings, drift, woke, now), kept
 
 

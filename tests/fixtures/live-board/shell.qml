@@ -46,8 +46,8 @@ import qs.Commons as Commons
 //   bar-icon-stale click Always show while the board's first read still runs
 //   bar-icon-queue click Always show, then Hide when clear while the first set runs
 //   docker-card    pick each Docker finding and print what its card and row
-//                  show, the Docker rows on the Checks tab, and Tab to
-//                  Dismiss as expected on an old image
+//                  show, the Docker rows on the Checks tab, the Deep Docker
+//                  security scan card, and Tab to Dismiss as expected on an old image
 //   machine-card   pick each developer tool and kernel finding and print what
 //                  its card and row show, the exposure shape, the Machine scan
 //                  tile and card, both switches, and Tab to Dismiss as expected
@@ -720,16 +720,41 @@ ShellRoot {
     harness.steps = harness.steps.concat([
       function() { p.look = lookState(); pick("docker:image:db-ancient") },
       function() { grab("docker-old-card", function() { harness.stage = nextStep }) },
+      // The first scan's end reloads the document and can move the selection, and the card's buttons are off
+      // while the scanner runs, so the walk starts once it is done and the old-image card is selected again.
+      waitUntil(function() { return !board.item.busy }),
+      function() { pick("docker:image:db-ancient") },
+      waitUntil(function() { return board.item.selected && board.item.selected.id === "docker:image:db-ancient" }),
+      function() { p.atTab = { selected: board.item.selected.id, view: board.item.view, busy: board.item.busy } },
       function() { mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
       tab,
       function() { board.item.setView("checks") },
       settledPane(function() { return board.item.scrollPanes.other }),
       function() {
         p.checks = ["Docker containers and images", "Newer Docker images online"].map(function(label) { return textItem(label) !== null })
+        p.deep = deepCardState()
         grab("docker-card", function() { report(p) })
       },
     ])
     harness.stage = nextStep
+  }
+
+  // The Deep Docker security scan card on the Checks tab: each line's shape and
+  // words, the last-checked time and the what-it-covers note, as drawn.
+  function deepCardState() {
+    var card = find(content(), function(o) { return o.heading === "Deep Docker security scan" && o.visible })
+    if (!card) return null
+    var glyphs = findAll(card, function(o) { return o.status !== undefined && o.font !== undefined && o.text !== "" && o.visible })
+    return {
+      lines: glyphs.map(function(g) {
+        var words = find(g.parent, function(o) { return o !== g && typeof o.text === "string" && o.text !== "" && o.visible })
+        return { glyph: g.text, status: g.status, color: String(g.color), text: words ? words.text : "" }
+      }),
+      last: find(card, function(o) { return typeof o.text === "string" && o.text.indexOf("Images last checked") === 0 && o.visible }) !== null,
+      protectedHeading: find(card, function(o) { return o.text === "How do I know I'm protected?" && o.visible }) !== null,
+      covers: find(card, function(o) { return typeof o.text === "string" && o.text.indexOf("This scan covers") === 0 && o.visible }) !== null,
+      toggle: textItem("Deep Docker security scan") !== null
+    }
   }
 
   // What a machine scan card shows, on top of what every finding card shows.

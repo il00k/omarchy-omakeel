@@ -30,6 +30,7 @@ The icon shows "?" whenever OmaKeel cannot say the machine is clear:
   - **arch-audit is not installed:** see [Install arch-audit for package checks](#install-arch-audit-for-package-checks).
   - **arch-audit failed:** see [arch-audit could not check packages](#arch-audit-could-not-check-packages).
   - **CISA's exploited list (not available):** see [CISA's exploited list is not available](#cisas-exploited-list-is-not-available).
+  - **Docker images or running containers (deep Docker scan):** an image or container the opt-in deep scan could not read, Trivy missing, or Docker refusing the scan. See [The deep Docker scan did not check every image](#the-deep-docker-scan-did-not-check-every-image).
 
 Fix the cause and press **Rescan**. To stop checking packages instead, switch **Host CVEs** off on the board.
 
@@ -99,6 +100,25 @@ The **Docker containers and images** check runs only read-only Docker commands, 
 
 None of these notices lights the bar.
 
+## The deep Docker scan did not check every image
+
+Only with **Deep Docker security scan** on. None of these notices turns the bar red or amber, and none is ever an all clear: while one shows (other than "Using older vulnerability data") and nothing else needs attention, the bar shows **?** and names what was not checked. Java programs skipped (below) is only a line on the **Checks** card and does not change the bar.
+
+- **"Trivy is not installed, so images were not checked"**. Install it with `sudo pacman -Syu --needed trivy`, then rescan. OmaKeel never runs `sudo`. The check of running containers' settings still runs without Trivy.
+- **"The list of known security holes could not be downloaded"**. Trivy has no list yet and could not download one (about 50 to 80 MB). Check that you are online and rescan. To see Trivy's own error, run `trivy image --download-db-only` in a terminal.
+- **"Using older vulnerability data"**. The daily download failed, so Trivy used the list it already had. OmaKeel tries again within a day.
+- **"Images waiting for the next scan"**. Each scan reads images for at most 6 minutes, so a big first scan takes a few scans. Results are kept for a day, so later scans only read what is left. Press **Rescan** to go on now.
+- **"Could not check the image …"**. Trivy did not finish within 4 minutes, ran out of room for its temporary files, printed more than 16 MiB, printed something OmaKeel could not read, or another Trivy run (yours, or another tool's) was using Trivy's files at the same moment. Except for the last, when the image had its full 4 minutes, OmaKeel remembers the failure for a day and tries the image again tomorrow, so one image never takes every scan's time. An image cut short only because the scan's 6 minutes ran out waits for the next scan instead. To see why, run `trivy image <name>` in a terminal.
+  - **Out of room** (`space`): Trivy copies large files from the image, such as a big program, to a temporary folder. Omarchy keeps `/tmp` in memory, and it can fill up. Scanning that image yourself with a temporary folder on disk works: `TMPDIR=~/.cache/trivy/tmp trivy image <name>` (make the folder first with `mkdir -p ~/.cache/trivy/tmp`). OmaKeel itself keeps Trivy's default.
+- **"Images not checked, because OmaKeel reads at most 40"**. With more than 40 images, running containers' images come first and the rest are not read. Removing images you no longer use (`docker image prune -a` deletes every image no container uses; it asks first) brings the count down.
+- **"Some Docker images were not checked"**. Docker listed images it then did not describe to OmaKeel. Rescan; if it stays, run `docker image ls` and remove images you no longer use.
+- **"The deep Docker scan could not run"**. Docker refused OmaKeel or failed. See [Docker containers and images are not checked](#docker-containers-and-images-are-not-checked) for the cause, then rescan. Cards from earlier scans are not called fixed while it shows.
+- **"CISA's list of exploited security holes could not be read"**. Only with the host CVE check off and no saved copy of the list. Image cards still show, but none can be **Urgent**. Go online and rescan, or switch **Host CVEs** on.
+- **Java programs inside images were skipped**. Trivy needs its separate Java data to read `.jar` files, and without it the whole image would fail, so OmaKeel skips those files. Run `trivy image --download-java-db-only` once yourself to add it; it is much larger than the main list.
+- **The scan takes a long time, or the disk is busy**. That is Trivy reading image layers, at most once a day per image. Switch **Deep Docker security scan** off on the **Checks** tab to stop it; nothing deeper than the normal Docker check runs then.
+- **"Your running containers' settings could not be checked"**. Docker did not answer in time. Run `docker ps` to see whether it works, then rescan.
+- **"Some running containers' settings were not checked"**. Docker listed a running container OmaKeel could not read: a name longer than 128 characters, more than 200 mounts, or more than 200 running containers. Stop the ones you do not need, or give a long-named one a shorter name with `docker rename`, then rescan.
+
 ## A snooze did not hold
 
 A snooze or a dismissal ends early when the finding changes, and a dismissal also ends when the finding becomes urgent. The board says why on the scan where it woke. See [snoozes](snoozes.md#when-a-snooze-ends-early).
@@ -134,7 +154,7 @@ A click on the bar icon still opens the compact peek. The shell summon command o
 
 ## A CVE link does not open
 
-The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** and **NVD** links beside it do the same. Ids that fail that check are left off the list.
+The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** link beside it does the same, and **NVD** opens NVD. A CVE in a developer tool, the kernel, or a Docker image has no Arch link: its id and **NVD** open NVD. Ids that fail that check are left off the list.
 
 A CVE whose description says "Arch did not list a type. Open the tracker for details." means arch-audit did not report an advisory type for it. That is a gap in the advisory data, not a problem on your machine.
 
