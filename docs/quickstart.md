@@ -1,6 +1,6 @@
 # Quick Start: your first 5 minutes
 
-This page takes you from install to your first reviewed finding on OmaKeel 1.4.2. For every control, key, and command, see [Help](help.md).
+This page takes you from install to your first reviewed finding on OmaKeel 1.5.0. For every control, key, and command, see [Help](help.md).
 
 ## 1. Check the requirements
 
