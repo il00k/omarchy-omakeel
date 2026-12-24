@@ -4,7 +4,7 @@ The board is the OmaKeel card you open from the bar. It lists every finding, sho
 
 ## Findings and kinds
 
-AI agent findings (`agent-*`, from the AI agents check), opt-in intel findings (`osv-*`, `firmware-update`, `stale-app`, `tool-*`) Docker findings (`docker-*`, `tool-docker-*`), and the machine scan's developer tool and kernel findings (`runtime-cve`, `kernel-cve`, `tool-mise-failed`, `tool-machine-feeds-*`) appear in the same list as the host findings. Each row shows a kind-specific context line:
+AI agent findings (`agent-*`, from the AI agents check), opt-in intel findings (`osv-*`, `firmware-update`, `stale-app`, `tool-*`), Docker findings (`docker-*`, `tool-docker-*`), and the machine scan's developer tool and kernel findings (`runtime-cve`, `kernel-cve`, `tool-mise-failed`, `tool-machine-feeds-*`) appear in the same list as the host findings. Each row shows a kind-specific context line:
 
 - Agent: the agent and the file with its line, for example `claude · settings.json:12`.
 - Intel: the package and its version or device.

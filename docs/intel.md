@@ -287,11 +287,19 @@ OmaKeel never runs it, and it never installs anything.
 
 Each intelligence finding has the usual fields (`id`, `kind`, `level`, `params`,
 `installed`, `fixed`, `fix`, `reach`, `candidates`, `evidence`). `reach` is
-`none`, except for the deep Docker scan's cards, where it is `container` (a
-running container uses the image) or `image`. `fix` is set only on the tool
-notices with an install command and on the deep scan's image cards that offer
-a download. `params` lists
-the values the i18n strings fill, in order: `%1`, `%2`, `%3`.
+`none` unless the kind says where the risk is: `container` for
+`docker-image-update` and for a deep Docker scan card whose image a running
+container uses, `image` for one no container runs and for
+`tool-docker-scan-failed`, `runtime-active`, `runtime-installed` or
+`runtime-unsure` for `runtime-cve`, and `exposure-active`,
+`exposure-not-loaded`, `exposure-reboot` or `exposure-unknown` for
+`kernel-cve`. `fix` is the command to copy, or `null` when there is none: the
+install command on a tool notice that names one, `docker pull` or the Docker
+Compose command on `docker-image-update`, `mise` or `nvm` on `runtime-cve`,
+`omarchy update` or `systemctl reboot` on `kernel-cve`, and `docker pull` on a
+deep scan image card that offers a download. OmaKeel never runs any of them.
+`params` lists the values the i18n strings fill, in order: `%1`, `%2`, and so
+on, up to `%5` for `runtime-cve`, `kernel-cve` and `docker-image-vulns`.
 
 Each kind's `.fix` key is the Recommended fix card's guidance, filled from the same `params`.
 

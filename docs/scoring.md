@@ -202,7 +202,7 @@ A new listener that is blocked is a **Warning**, not Urgent. A new listener that
 
 Non-blocking hints about what could not be checked (arch-audit missing or failing, KEV unavailable or stale, ufw state unknown, `ss` unavailable). These are always **Quiet**, so one missing tool never turns the bar red or amber. The other checks still run.
 
-Three of them mean a whole check is missing: arch-audit missing, arch-audit failed, and KEV not available. When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy still covers its check, so it does not show the **?**.
+Some of them mean a whole check, or part of one, did not happen: arch-audit missing, arch-audit failed, KEV not available, and, with the opt-in deep Docker scan, every notice that something was not read (Trivy missing, no list of known security holes, an image not read or waiting, images past the 40 it reads or not described by Docker, running containers' settings not read in full or in part, the exploited list missing with Host CVEs off, or Docker refusing the scan). When nothing is urgent or a warning, those show a neutral **?** on the bar instead of hiding it, so a partial scan never looks all clear. A snooze does not hide the **?**. Switching the category off does. A stale KEV copy, or Trivy's older list of known security holes, still covers its check, so it does not show the **?**.
 
 ## AI agent and MCP findings (`agent-*`)
 
