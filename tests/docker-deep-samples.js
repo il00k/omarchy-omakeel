@@ -45,7 +45,7 @@ const DEEP_SAMPLES = [
   vulns("old:1", { level: "quiet", fixable: false, fix: null }, { fixable: 0 }),
   vulns("mine:dev", { fix: null }, { local: true }),
   vulns("hidden:1", { fix: null }),
-  vulns("pin:1", { fix: null }, { pinned: true }),
+  vulns("pin:1", { fix: null, pinned: true }),
   vulns("idle:1", { level: "warning", kev: ["CVE-2026-1111"], loaded: false, reach: "image" }, { kevCount: 1 }),
   dockerFinding("docker-image-secret", image("shop:latest", { count: 2, files: ["/app/config/.env"], rules: ["aws-secret-access-key"] }), {
     id: "docker:secret:" + IMAGE, level: "warning", severity: "Critical", reach: "container",

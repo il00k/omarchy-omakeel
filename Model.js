@@ -304,7 +304,7 @@ function deepVulnSuffix(f, part) {
   }
   if (f.fixable !== true) return "unfixed.fix"
   if (p.local === true) return "local.fix"
-  if (p.pinned === true) return "pinned.fix"
+  if (f.pinned === true) return "pinned.fix"
   return copyable(f) === "" ? "manual.fix" : "fix"
 }
 

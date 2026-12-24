@@ -923,7 +923,8 @@ class ReviewTests(DeepCase):
         self.docker.container(1, "web", image, "shop:2")
         self.turn_on()
         vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
-        self.assertEqual((vulns["fix"], vulns["params"]["image"]), ("docker pull shop:2", "shop:2"))
+        # The title names the image itself; the pull names the tag the running container started from.
+        self.assertEqual((vulns["fix"], vulns["params"]["image"]), ("docker pull shop:2", "shop:old"))
 
     def test_a_container_pinned_to_one_copy_gets_no_pull(self):
         image = self.docker.image(1, ["shop:latest"])
@@ -931,7 +932,8 @@ class ReviewTests(DeepCase):
         self.docker.container(1, "web", image, "shop@" + image)
         self.turn_on()
         vulns = self.deep(self.scan())[f"docker:vuln:{short(image)}"]
-        self.assertEqual((vulns["fix"], vulns["params"]["pinned"]), (None, True))
+        self.assertEqual((vulns["fix"], vulns["pinned"]), (None, True))
+        self.assertNotIn("pinned", vulns["params"])
 
     def test_a_running_container_that_could_not_be_read_means_no_all_clear(self):
         # Too many mounts to read: that container is left out, the others are still checked.
@@ -1130,6 +1132,42 @@ class ReviewTests(DeepCase):
     def facts_now(self):
         return collect.collect_facts(model.normalize_config({"docker_deep": True}), NOW,
                                      collect.state.Paths(self.machine.env), self.machine.deps())
+
+    def test_a_container_starting_or_stopping_never_wakes_a_snooze_on_its_unchanged_image(self):
+        image = self.docker.image(1, ["shop:latest"])
+        self.trivy.reports[image] = report(image)
+        self.docker.container(1, "web", image, "shop@" + image)
+        self.turn_on()
+        ids = [f"{prefix}{short(image)}" for prefix in dockerscan.IMAGE_PREFIXES]
+        before = {i: c["fingerprint"] for i, c in self.deep(self.scan()).items() if i in ids}
+        self.assertEqual(len(before), 4)
+        for finding_id in before:
+            self.machine.invoke("snooze", finding_id, "--days", "30")
+        # The pinned container stops; the image is the same copy.
+        self.docker.containers[0]["running"] = False
+        after = self.deep(self.scan(now=NOW + 60))
+        self.assertEqual({i: after[i]["fingerprint"] for i in before}, before)
+        self.assertTrue(all(after[i]["snoozed"] for i in before))
+        # A different container starts it by its tag: still the same fingerprints.
+        self.docker.container(2, "web2", image, "shop:latest")
+        after = self.deep(self.scan(now=NOW + 120))
+        self.assertEqual({i: after[i]["fingerprint"] for i in before}, before)
+
+    def test_a_cached_report_read_without_java_data_still_says_java_was_skipped(self):
+        first, second = self.shop(1), self.shop(2)
+        self.turn_on()
+        self.assertIs(self.scan()["dockerDeep"]["java"], False)
+        # Java data arrives; one image is read again with it, the other is still the cached one without it.
+        self.trivy.java = True
+        with open(self.cache_path(), encoding="utf-8") as handle:
+            cache = json.load(handle)
+        del cache["images"][second]
+        self.machine.write(self.cache_path(), json.dumps(cache))
+        doc = self.scan(now=NOW + 60)
+        self.assertIs(doc["dockerDeep"]["java"], False)
+        # Once every report in use was read with it, the card stops saying so.
+        os.unlink(self.cache_path())
+        self.assertIs(self.scan(now=NOW + 120)["dockerDeep"]["java"], True)
 
     def test_host_networking_is_not_counted_as_power_over_the_computer(self):
         self.shop(network="host")

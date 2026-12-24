@@ -555,7 +555,7 @@ def _read_cache(path, now):
             continue
         report = _report_from_cache(entry.get("report"))
         if report is not None:
-            images[image_id] = {"scannedAt": scanned, "report": report}
+            images[image_id] = {"scannedAt": scanned, "report": report, "java": entry.get("java") is True}
     good_attempt = isinstance(attempt, int) and not isinstance(attempt, bool) and attempt <= now
     updated = raw.get("dbUpdatedAt")
     return {"dbAttemptAt": attempt if good_attempt else None, "java": raw.get("java") is True,
@@ -609,7 +609,8 @@ def _targets(posture):
         started = next((c["image"] for c in users if c.get("image")), None)
         out.append({
             "id": image_id,
-            "name": started or (image["tags"][0] if image["tags"] else f"image {short(image_id)}"),
+            # The image's own name, the same whichever container runs it; the pull uses the started reference.
+            "name": image["tags"][0] if image["tags"] else f"image {short(image_id)}",
             "tag": started if users else (image["tags"][0] if image["tags"] else None),
             "containers": [c["name"] for c in users],
             # Never pulled from a registry: built on this computer, so a pull cannot fix it.
@@ -700,12 +701,13 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
     usable = trivy["state"] == "ok" and trivy["db"] in ("fresh", "stale")
     images, pending = [], 0
     for target in targets[:MAX_IMAGES]:
-        image = dict(target, state="waiting", reason="", scannedAt=None, cached=False, report=None)
+        image = dict(target, state="waiting", reason="", scannedAt=None, cached=False, report=None, java=False)
         cached = cache["images"].get(target["id"])
         if cached and cached.get("failed"):
             image.update(state="failed", reason=cached["failed"], cached=True)
         elif cached:
-            image.update(state="ok", scannedAt=cached["scannedAt"], cached=True, report=cached["report"])
+            image.update(state="ok", scannedAt=cached["scannedAt"], cached=True, report=cached["report"],
+                         java=cached.get("java", False))
         elif not usable:
             image["state"] = "unscanned"
         elif left() < MIN_IMAGE_SECONDS:
@@ -732,7 +734,8 @@ def gather(config, posture, cache_path, now, which, run, clock, kev_cves):
                     cache["images"][target["id"]] = {"scannedAt": now, "failed": image["reason"]}
             else:
                 image.update(state="ok", scannedAt=now, report=report)
-                cache["images"][target["id"]] = {"scannedAt": now, "report": report}
+                cache["images"][target["id"]] = {"scannedAt": now, "report": report, "java": trivy["java"]}
+                image["java"] = trivy["java"]
         images.append(image)
     facts["images"] = images
     facts["pending"] = pending
@@ -790,7 +793,8 @@ def _pull(image):
 
 
 def _image_params(image):
-    return {"image": image["name"], "imageId": short(image["id"]), "local": image["local"], "pinned": image["pinned"]}
+    # Only what belongs to the image itself: a container starting or stopping never changes these.
+    return {"image": image["name"], "imageId": short(image["id"]), "local": image["local"]}
 
 
 def _used_by(image):
@@ -936,15 +940,20 @@ def findings(facts, posture, kev_notice=False):
     kev_set = set(facts.get("kev") or ())
     for image in facts["images"]:
         image_folders = sorted({f for name in image["containers"] for f in folders.get(name, [])})
+        cards = []
         if image["state"] == "failed":
-            out.append(_spec(f"{SCAN_FAILED_PREFIX}{short(image['id'])}", "tool-docker-scan-failed",
-                             dict(_image_params(image), reason=image["reason"]), None, "image", image_folders,
-                             [f"trivy image {short(image['id'])}: {image['reason']}", _used_by(image)]))
-        if image["state"] != "ok":
-            continue
-        out += _vuln_findings(image, kev_set, image_folders)
-        out += _secret_findings(image, image_folders)
-        out += _misconfig_findings(image, image_folders)
+            cards.append(_spec(f"{SCAN_FAILED_PREFIX}{short(image['id'])}", "tool-docker-scan-failed",
+                               dict(_image_params(image), reason=image["reason"]), None, "image", image_folders,
+                               [f"trivy image {short(image['id'])}: {image['reason']}", _used_by(image)]))
+        if image["state"] == "ok":
+            cards += _vuln_findings(image, kev_set, image_folders)
+            cards += _secret_findings(image, image_folders)
+            cards += _misconfig_findings(image, image_folders)
+        for card in cards:
+            # Whether a running container is pinned changes as containers start and stop, so it is kept outside
+            # params, where it never changes the fingerprint or wakes a snooze on an unchanged image.
+            card.setdefault("fields", {})["pinned"] = image["pinned"]
+        out += cards
     return out
 
 
@@ -1011,7 +1020,8 @@ def view(facts):
         "db": trivy.get("db", "off"),
         "dbUpdatedAt": trivy.get("dbUpdatedAt"),
         # Whether Trivy's Java data was there when images were last read. Without it Java archives are skipped.
-        "java": trivy.get("java", False),
+        # Read with Trivy's Java data only when every report in use was; one read without it means Java was skipped.
+        "java": all(image.get("java") for image in images if image.get("report")) if reports else trivy.get("java", False),
         "images": len(images),
         "read": len(reports),
         "pending": facts.get("pending", 0),
