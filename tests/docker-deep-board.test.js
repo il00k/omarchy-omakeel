@@ -148,7 +148,9 @@ test("an image's CVEs open NVD, never the Arch tracker, and list the package, fi
   const links = M.cveLinks(sample("docker-image-vulns"), t)
   assert.deepEqual(links.map((l) => l.id), ["CVE-2026-1111", "CVE-2026-2222"])
   for (const link of links) {
-    assert.equal(link.arch, link.nvd)
+    // The id opens NVD and the board shows no Arch link, as for a developer tool's or the kernel's CVE.
+    assert.equal(link.primary, link.nvd)
+    assert.equal(link.showArch, false)
     assert.match(link.nvd, /^https:\/\/nvd\.nist\.gov\//)
   }
   assert.equal(links[0].advisory, "openssl 3.5.1-1")
@@ -157,6 +159,7 @@ test("an image's CVEs open NVD, never the Arch tracker, and list the package, fi
   assert.equal(M.cveLinks(byId("docker:vuln:api200000000"), t)[0].kev, true)
   // A host package keeps both trackers.
   const host = M.cveLinks({ kind: "cve-package", cves: ["CVE-2026-1111"] }, t)[0]
+  assert.deepEqual([host.primary, host.showArch], [host.arch, true])
   assert.notEqual(host.arch, host.nvd)
 })
 

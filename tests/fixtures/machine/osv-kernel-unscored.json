@@ -1,0 +1,9 @@
+{
+  "id": "CVE-2026-150002",
+  "summary": "ovl: check ownership before changing system.* xattrs",
+  "affected": [
+    {"package": {"name": "Kernel", "ecosystem": "Linux"},
+     "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "4.8.0"}, {"fixed": "6.18.71"}]},
+                {"type": "ECOSYSTEM", "events": [{"introduced": "6.19.0"}, {"fixed": "7.3.11"}]}]}
+  ]
+}

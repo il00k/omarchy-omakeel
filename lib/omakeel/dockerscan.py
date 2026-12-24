@@ -519,11 +519,11 @@ def _socket_mount(paths):
 def parse_host(text):
     """Running containers' risky settings from `docker container inspect` with docker.HOST_FORMAT.
 
-    Records end only at "\\n" (parse.docker_lines), never at what
+    Records end only at "\\n" (parse.lines), never at what
     str.splitlines() would also break on. One unreadable line leaves only
     that container out.
     """
-    lines = [line for line in parse.docker_lines(text) if line.strip()]
+    lines = [line for line in parse.lines(text) if line.strip()]
     out = []
     for line in lines:
         try:
@@ -776,7 +776,8 @@ def _spec(finding_id, kind, params=None, fix=None, reach="none", candidates=(), 
         "fix": fix if fix == _safe(fix) else None, "reach": reach, "installed": None, "fixed": None,
         "candidates": list(candidates), "proof": [_safe(line) for line in proof][:MAX_PROOF],
     }
-    spec.update(extra)
+    if extra:
+        spec["fields"] = extra
     return spec
 
 

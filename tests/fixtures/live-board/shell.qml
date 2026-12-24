@@ -48,6 +48,9 @@ import qs.Commons as Commons
 //   docker-card    pick each Docker finding and print what its card and row
 //                  show, the Docker rows on the Checks tab, the Deep Docker
 //                  security scan card, and Tab to Dismiss as expected on an old image
+//   machine-card   pick each developer tool and kernel finding and print what
+//                  its card and row show, the exposure shape, the Machine scan
+//                  tile and card, both switches, and Tab to Dismiss as expected
 // With OMAKEEL_GRAB set to a folder, the Quick Start and panes scenarios save
 // the card there as PNGs, for a look at the real thing.
 ShellRoot {
@@ -144,6 +147,7 @@ ShellRoot {
     if (harness.scenario === "hover") { startHover(); return }
     if (harness.scenario === "checks-keys") { startChecksKeys(); return }
     if (harness.scenario === "docker-card") { startDockerCard(); return }
+    if (harness.scenario === "machine-card") { startMachineCard(); return }
     if (harness.scenario === "list-room") {
       var until = Date.now() + 600
       harness.steps = [waitUntil(function() { return Date.now() > until }), reportListRoom]
@@ -751,6 +755,57 @@ ShellRoot {
       covers: find(card, function(o) { return typeof o.text === "string" && o.text.indexOf("This scan covers") === 0 && o.visible }) !== null,
       toggle: textItem("Deep Docker security scan") !== null
     }
+  }
+
+  // What a machine scan card shows, on top of what every finding card shows.
+  function machineCardState(id) {
+    var state = dockerCardState(id)
+    var reach = board.item.selectedReach.length > 0 ? board.item.selectedReach[0] : ""
+    state.reach = reach === "" || detailShows(reach)
+    state.reachText = reach
+    state.urgentNote = detailShows("Urgent findings can't be dismissed for good")
+    state.nvdOnly = detailShows("NVD") && !detailShows("Arch Security Tracker")
+    return state
+  }
+
+  function startMachineCard() {
+    var p = harness.panes
+    var ids = board.item.rows.filter(function(f) { return f.category === "runtimes" || f.category === "kernel" }).map(function(f) { return f.id })
+    p.cards = []
+    p.tabs = []
+    harness.steps = []
+    ids.forEach(function(id) {
+      harness.steps.push(function() { pick(id) })
+      harness.steps.push(function() { findingList().positionViewAtIndex(board.item.selectedIndex, ListView.Contain) })
+      harness.steps.push(function() { p.cards.push(machineCardState(id)) })
+    })
+    var tab = function() {
+      var f = focusState()
+      p.tabs.push(f.text)
+      if (f.text === "Dismiss as expected") { p.focus = f; return }
+      if (p.tabs.length > 120) return
+      mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0)
+      harness.steps.unshift(tab)
+    }
+    harness.steps = harness.steps.concat([
+      function() {
+        p.look = lookState()
+        p.tile = textItem("Machine scan") !== null && textItem(board.item.posture[3].value) !== null
+        pick("kernel-cve:CVE-2026-145930:exposure-not-loaded")
+      },
+      function() { grab("machine-kernel-card", function() { harness.stage = nextStep }) },
+      function() { mouse.keyClick(Qt.Key_Tab, Qt.NoModifier, 0) },
+      tab,
+      function() { board.item.setView("checks") },
+      settledPane(function() { return board.item.scrollPanes.other }),
+      function() {
+        p.checks = ["Developer tools (Node.js, Python, Go and more)", "Kernel security fixes"].map(function(label) { return textItem(label) !== null })
+        var card = board.item.machine
+        p.machine = [card.summary].concat(card.lines).map(function(line) { return textItem(line) !== null })
+        grab("machine-checks", function() { report(p) })
+      },
+    ])
+    harness.stage = nextStep
   }
 
   function startActions() {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -28,9 +29,12 @@ class FakeRun:
     def __init__(self, routes):
         self.routes = routes
         self.calls = []
+        # The cwd and env each call got, in the same order as calls.
+        self.options = []
 
-    def __call__(self, argv, timeout):
+    def __call__(self, argv, timeout, **options):
         self.calls.append(list(argv))
+        self.options.append(options)
         key = " ".join(argv[:2])
         if key not in self.routes:
             key = argv[0]
@@ -42,6 +46,34 @@ class FakeRun:
         if callable(outcome):
             return outcome(argv)
         return outcome
+
+
+class QuietFeeds:
+    """Stands in for collect.fetch_machine: every upstream list answers, and none lists anything.
+
+    Scan tests pass it as collect.Deps(machine=...) so the machine scan never
+    reaches the network. urls records each request.
+    """
+
+    def __init__(self):
+        self.urls = []
+
+    def __call__(self, url, body=None, timeout=None):
+        from omakeel import upstream, web
+
+        self.urls.append(url)
+        if url == upstream.OSV_BATCH:
+            return json.dumps({"results": [{} for _ in body["queries"]]})
+        if url == upstream.NODE_SECURITY:
+            return "{}"
+        if url == upstream.NODE_RELEASES:
+            return "[]"
+        raise web.NotFound(url)
+
+
+def no_tools(name):
+    """Stands in for shutil.which on a machine with no developer tools on PATH."""
+    return None
 
 
 MISSING = FileNotFoundError

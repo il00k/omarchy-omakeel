@@ -184,9 +184,24 @@ OmaKeel opens only an existing folder, or a regular text or config file that nob
 
 Some findings, such as a tool notice, have no file or port to point at. The card still shows the Overview and the Recommended fix.
 
+## Developer tools or the kernel were not checked
+
+The **Developer tools** and **Kernel security fixes** checks ask public security lists (OSV, CIRCL, and the Node.js lists) about version numbers. They run only read-only commands, as your own user, never with `sudo`.
+
+- **"Developer tools and kernel could not be checked"**. OmaKeel could not reach the lists, and has no saved results yet. Check that you are online, then press **Rescan**. Nothing was flagged because of it, and the bar does not light.
+- **"Developer tools and kernel were checked with saved results"**. The lists could not be reached this time, so OmaKeel used what it saved on the day the note names (at most 30 days old). Flaws listed since then are not shown yet. Rescan once you are online.
+- **The first scan of the day takes longer**. The kernel lookup (OSV, a public security list) can take up to about a minute to answer. OmaKeel never waits more than 100 seconds for all its lookups, saves the answers for 24 hours, and later scans that day send nothing. If it runs out of time, the **Machine scan** card says "Some lookups were left for the next scan".
+- **"OmaKeel could not read mise's list of tools"**. Run `mise ls --json` in a terminal from your home folder. If it prints an error, fix that and rescan. Until then, OmaKeel still reads mise's install folder by name, but cannot tell which version is your default.
+- **A tool is missing from the Machine scan card**. OmaKeel looks at mise, nvm, asdf and pyenv, and at `node`, `pnpm`, `bun`, `python3`, `go`, `deno` and `ruby` on your PATH. The scanner sees the PATH of whatever started it (the desktop session for **Rescan**, systemd for the daily timer), not the one your terminal sets up in its startup file, so a tool added to PATH only there may be missing. Tools mise installed are found either way. A program in a folder other users can change is never run, so its version is unknown, and so is a tool that printed something OmaKeel could not read.
+- **A tool says "checked by the Arch advisory check"**. pacman installed it, so the Host CVEs check covers it, and it is never reported twice.
+- **"OmaKeel could not read your kernel's version"**. The kernel's name is not one OmaKeel knows how to read, so the check skipped it. Kernels named like `7.3.10-4-omarchy` or `6.12.5-arch1-1` work.
+- **A kernel flaw says "Exposure unknown"**. OmaKeel's small table of kernel modules does not cover that flaw, or `/proc/modules` could not be read. It is not a sign of trouble.
+
+To stop either check, switch **Developer tools** or **Kernel security fixes** off on the **Checks** tab, or run `omakeel-scan config --set runtimes=off` or `kernel_cves=off`.
+
 ## The posture strip shows "Not checked" or "ufw could not be read"
 
-- **Not checked:** that check is switched off in the board's **Checks** toggles. Switching a check on or off runs a scan straight away.
+- **Not checked:** that check is switched off in the board's **Checks** toggles. Switching a check on or off runs a scan straight away. **Machine scan** also shows "Not checked" until the first scan with this version, and "Lists not reached" when the security lists could not be reached and nothing was saved.
 - **Unknown firewall:** `/etc/ufw/ufw.conf` or `/etc/default/ufw` could not be read. See [The firewall shows "could not be read"](#the-firewall-shows-could-not-be-read).
 
 ## An agent finding says my key is in plain text

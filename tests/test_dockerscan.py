@@ -558,7 +558,7 @@ class FailureTests(DeepCase):
         self.shop()
         self.turn_on()
 
-        def record(argv, timeout):
+        def record(argv, timeout, **_):
             seen.append((argv[0], timeout))
             return self.machine.routes["trivy image" if argv[:2] == ["trivy", "image"] else
                                        "trivy version" if argv[0] == "trivy" else
