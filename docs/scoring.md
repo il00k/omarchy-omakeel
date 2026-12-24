@@ -164,8 +164,6 @@ Each answer is saved for 24 hours. Offline, or with a list down or answering in 
 
 ## Deep Docker security scan (`docker_deep`)
 
-> In review, coming in v1.5.0 (issue #38). Not released yet.
-
 From the opt-in `docker_deep` switch, off by default, which needs the `docker` check on. It reads images with Trivy and running containers' settings with one narrow `docker container inspect`, never with `sudo`, and changes nothing. What it sends, caches and runs is in [intel.md](intel.md#docker_deep-deep-docker-security-scan).
 
 | Finding | Condition | Level |
@@ -231,9 +229,7 @@ Kernel, firewall, listening-port, and Docker findings each have a plain descript
 - Unknown firewall state is treated as not blocking.
 - Wildcard listeners behind a DROP firewall are quiet once known, and warnings while new.
 - Docker wildcard ports are always urgent.
-- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker image finding is urgent.
+- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker posture finding is urgent.
 - A developer tool with a serious, fixed flaw is urgent when it is your default version, and a warning when it is only installed.
 - A kernel flaw is urgent only when its module is loaded (or built in) and a fix exists, or when it is on CISA's exploited list. A flaw in a module that is not loaded is quiet, with a note to update when a fix is out.
-
-- A Docker image is a warning only when it was built over a year ago. Otherwise an old or replaced image is quiet, and no Docker posture finding is urgent.
 - With the opt-in deep scan, a KEV CVE in a running container's image is urgent. A KEV CVE in an image no container runs, or a fixable High or Critical one in a running container's image, is a warning, and the rest are quiet. A card or "could not check" notice the scan could not check again (an image not read, or a running container whose settings were not read) is never counted as resolved, and the bar shows **?** for it. A privileged container, a shared `docker.sock` and a file that looks like a key are warnings.

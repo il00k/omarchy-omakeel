@@ -124,8 +124,6 @@ These findings come from the **Kernel security fixes** check. The kernel is the 
 
 ### Deep Docker security scan
 
-> In review, coming in v1.5.0 (issue #38). Not released yet.
-
 These cards appear only after you turn on **Deep Docker security scan** on the **Checks** tab. It is off by default because it costs something: Trivy, a free scanner, downloads a list of known security holes (about 50 to 80 MB, at most once a day), and reading each image keeps your disk busy for a while. On a spinning hard drive you may hear it. OmaKeel reads each image at most once a day, one at a time, and for at most a few minutes per scan; images it did not reach in that time wait for the next scan. It reads at most 40 images, running containers' images first: any more are not read on any scan, and a quiet note says so. It never downloads an image and never starts, stops or changes a container.
 
 A **CVE** is a security hole that has been published, with an id such as `CVE-2026-1111`. **Trivy** is the tool that reads your images and lists them. Install it with `sudo pacman -Syu --needed trivy` (OmaKeel shows the command and never runs it).
@@ -322,9 +320,11 @@ Each check has an **On** or **Off** switch and a hint that says what it reads or
 | **Firmware updates (fwupd)** | `firmware` | Off |
 | **Stale apps** | `stale_apps` | Off |
 | **Newer Docker images online** | `docker_updates` | Off |
-| **Deep Docker security scan** (in review, coming in v1.5.0) | `docker_deep` | Off |
+| **Deep Docker security scan** | `docker_deep` | Off |
 
 Below the switches, the **Machine scan** card shows what the last scan checked: "Checked 4 developer tools and your running kernel (7.3.10) on …", then one line per tool (its version, how it was installed, whether it is your default, and whether a serious flaw was found), a line for the kernel, "Reboot needed to finish a kernel update" when a newer kernel waits, and "Using saved results from …" when the lists could not be reached. So a clean machine still shows that it was looked at.
+
+With **Deep Docker security scan** on, its own card below the switches says, one line at a time, what that scan found: risky settings on running containers, images with known security holes at each level, images with files that look like keys, and anything it could not read. Each line starts with its state's shape and says it in words. It shows when images were last read, and a **How do I know I'm protected?** note on what the scan does and does not cover. See [Deep Docker security scan](#deep-docker-security-scan).
 
 When a switched-on check needs a tool that is not installed, the tab also shows **Install a tool to enable a check**. **Copy command** copies the install command. OmaKeel never runs it. See [Opt-in intelligence](intel.md) for what each opt-in check sends.
 
@@ -393,7 +393,7 @@ A button appears only when it applies to the selected finding. The copy buttons 
 
 Under these buttons, the board says what the last pin, dismissal, or restore did, in words: for example "Pinning…", "Dismissed as expected.", "Restored.", or "Could not pin:" followed by the reason.
 
-In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. For a CVE inside a Docker image there is no Arch link: the id and **NVD** both open NVD. An underlined OWASP tag opens its reference page.
+In the **CVEs** card, a CVE id and **Arch Security Tracker** both open the Arch page for that CVE. **NVD** opens its NVD page. For a CVE in a developer tool, the kernel, or a Docker image there is no Arch link: the id and **NVD** both open NVD. An underlined OWASP tag opens its reference page.
 
 ### Send to agent
 
@@ -471,6 +471,7 @@ python3 bin/omakeel-scan config --set kernel=off           # switch a check on o
 python3 bin/omakeel-scan config --set docker=off           # stop checking Docker containers and images
 python3 bin/omakeel-scan config --set runtimes=off         # stop checking developer tools (Node.js, Go, ...)
 python3 bin/omakeel-scan config --set kernel_cves=off      # stop checking the running kernel for known flaws
+python3 bin/omakeel-scan config --set docker_deep=on       # turn on the opt-in deep Docker security scan
 python3 bin/omakeel-scan config --set board_width=1200 --set board_height=800  # save a board size in pixels
 python3 bin/omakeel-scan config --set board_width=default  # go back to the default width
 python3 bin/omakeel-scan config --set board_expanded=on    # open the board expanded

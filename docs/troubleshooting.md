@@ -30,6 +30,7 @@ The icon shows "?" whenever OmaKeel cannot say the machine is clear:
   - **arch-audit is not installed:** see [Install arch-audit for package checks](#install-arch-audit-for-package-checks).
   - **arch-audit failed:** see [arch-audit could not check packages](#arch-audit-could-not-check-packages).
   - **CISA's exploited list (not available):** see [CISA's exploited list is not available](#cisas-exploited-list-is-not-available).
+  - **Docker images or running containers (deep Docker scan):** an image or container the opt-in deep scan could not read, Trivy missing, or Docker refusing the scan. See [The deep Docker scan did not check every image](#the-deep-docker-scan-did-not-check-every-image).
 
 Fix the cause and press **Rescan**. To stop checking packages instead, switch **Host CVEs** off on the board.
 
@@ -101,7 +102,7 @@ None of these notices lights the bar.
 
 ## The deep Docker scan did not check every image
 
-Only with **Deep Docker security scan** on (in review, coming in v1.5.0). None of these notices turns the bar red or amber, and none is ever an all clear: while one shows (other than "Using older vulnerability data") and nothing else needs attention, the bar shows **?** and names what was not checked. Java programs skipped (below) is only a line on the **Checks** card and does not change the bar.
+Only with **Deep Docker security scan** on. None of these notices turns the bar red or amber, and none is ever an all clear: while one shows (other than "Using older vulnerability data") and nothing else needs attention, the bar shows **?** and names what was not checked. Java programs skipped (below) is only a line on the **Checks** card and does not change the bar.
 
 - **"Trivy is not installed, so images were not checked"**. Install it with `sudo pacman -Syu --needed trivy`, then rescan. OmaKeel never runs `sudo`. The check of running containers' settings still runs without Trivy.
 - **"The list of known security holes could not be downloaded"**. Trivy has no list yet and could not download one (about 50 to 80 MB). Check that you are online and rescan. To see Trivy's own error, run `trivy image --download-db-only` in a terminal.
@@ -153,7 +154,7 @@ A click on the bar icon still opens the compact peek. The shell summon command o
 
 ## A CVE link does not open
 
-The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** link beside it does the same, and **NVD** opens NVD. A CVE inside a Docker image, from the deep Docker scan, has no Arch link: its id and **NVD** open NVD. Ids that fail that check are left off the list.
+The board opens a CVE only when the id matches `CVE-YYYY-NNNN` (four or more digits after the year). Clicking the id opens the Arch Security Tracker; the **Arch Security Tracker** link beside it does the same, and **NVD** opens NVD. A CVE in a developer tool, the kernel, or a Docker image has no Arch link: its id and **NVD** open NVD. Ids that fail that check are left off the list.
 
 A CVE whose description says "Arch did not list a type. Open the tracker for details." means arch-audit did not report an advisory type for it. That is a gap in the advisory data, not a problem on your machine.
 

@@ -154,8 +154,6 @@ omakeel-scan config --set kernel_cves=off
 
 ### `docker_deep`: deep Docker security scan
 
-> In review, coming in v1.5.0 (issue #38). Not released yet.
-
 One switch, off by default, for two closer looks at Docker. Both only read,
 and neither uses `sudo`.
 
@@ -316,16 +314,6 @@ Each kind's `.fix` key is the Recommended fix card's guidance, filled from the s
 | `tool-mise-failed` | quiet | none | `machine.tool.mise.*` |
 | `tool-machine-feeds-unavailable` | quiet | none | `machine.tool.feeds.*` |
 | `tool-machine-feeds-stale` | quiet | `savedAt` | `machine.tool.feeds-stale.*` |
-
-Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
-`intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
-`intel:stale:appimage:<file name>`, `docker:update:<container name>`,
-`tool:docker-hub`, `runtime:<tool>:<version>`, `kernel-cve:<CVE id>`,
-`tool:mise`, and `tool:machine-feeds`. A `runtime-cve` finding's `reach` is
-`runtime-active` or `runtime-installed`, and a `kernel-cve` finding's is its
-exposure: `exposure-active`, `exposure-not-loaded`, `exposure-reboot` or
-`exposure-unknown`.
-
 | `docker-image-vulns` | urgent, warning or quiet (above) | `image`, `critical`, `high`, `fixable`, `total` (also `imageId`, `local`, `kevCount`) | `deep.vulns.*` |
 | `docker-image-secret` | warning | `image`, `count` (also `imageId`, `local`, `files`, `rules`) | `deep.secret.*` |
 | `docker-image-root` | quiet | `image` (also `imageId`, `local`) | `deep.root.*` |
@@ -346,16 +334,25 @@ exposure: `exposure-active`, `exposure-not-loaded`, `exposure-reboot` or
 
 Finding ids: `intel:osv:<ecosystem>:<name>:<advisory>`,
 `intel:firmware:<device-slug>`, `intel:stale:launcher:<file name>`,
-`intel:stale:appimage:<file name>`, `docker:update:<container name>`, and
-`tool:docker-hub`. The deep scan's ids name the image by the first 12 hex
-digits of its id, so the same CVE in two images is two cards that never share
-an id: `docker:vuln:<image id>`, `docker:secret:<image id>`,
-`docker:root:<image id>`, `docker:misconfig:<image id>`, and
-`tool:docker-scan:<image id>`. Its container ids name the container:
-`docker:privileged:<name>`, `docker:socket:<name>`, `docker:hostnet:<name>`.
-Its notices are `tool:trivy-missing`, `tool:trivy-db`, `tool:docker-scan-pending` and
-`tool:docker-host-failed`, `tool:docker-host-partial`, `tool:docker-scan-over`, `tool:docker-kev`, `tool:docker-images-unread` and `tool:docker-deep`. Whether a container runs the image is kept outside
-`params`, so a container stopping never wakes a snooze on its image.
+`intel:stale:appimage:<file name>`, `docker:update:<container name>`,
+`tool:docker-hub`, `runtime:<tool>:<version>`, `kernel-cve:<CVE id>`,
+`tool:mise`, and `tool:machine-feeds`. A `runtime-cve` finding's `reach` is
+`runtime-active`, `runtime-installed` or `runtime-unsure`, and a `kernel-cve`
+finding's is its exposure: `exposure-active`, `exposure-not-loaded`,
+`exposure-reboot` or `exposure-unknown`.
+
+The deep Docker scan's ids name the image by the first 12 hex digits of its
+id, so the same CVE in two images is two cards that never share an id:
+`docker:vuln:<image id>`, `docker:secret:<image id>`, `docker:root:<image id>`,
+`docker:misconfig:<image id>` and `tool:docker-scan:<image id>`. Its container
+ids name the container: `docker:privileged:<name>`, `docker:socket:<name>`,
+`docker:hostnet:<name>`. Its notices are `tool:trivy-missing`, `tool:trivy-db`,
+`tool:docker-scan-pending`, `tool:docker-host-failed`,
+`tool:docker-host-partial`, `tool:docker-scan-over`, `tool:docker-kev`,
+`tool:docker-images-unread` and `tool:docker-deep`. Whether a container runs
+the image is kept outside `params`, so a container starting or stopping never
+wakes a snooze on its image.
+
 Intelligence findings take part in snoozing like any other finding. A snooze
 wakes when the installed version, the fixed version, or the severity changes.
 An OSV advisory that OSV lists no fix for, or whose fix could not be read this
@@ -370,18 +367,14 @@ switch is off, because it only reads `PATH` and the config.
 
 ## What never happens
 
-- Nothing is installed, updated or refreshed.
-- No binary, `npx`, `uvx`, MCP server or package manager is executed by an
-  opt-in check. The machine scan runs only the read-only commands listed in
+- Nothing is installed or updated. The one thing refreshed is Trivy's own list
+  of known security holes, in Trivy's cache, at most once a day, and only with
+  `docker_deep` on.
+- No `npx`, `uvx`, MCP server or package manager is executed. The only programs
+  the opt-in checks run are `fwupdmgr` (`firmware`), a notification tool
+  (`kev_notify`) and `trivy` (`docker_deep`), each with a fixed argument list.
+  The machine scan runs only the read-only commands listed in
   [The machine scan](#the-machine-scan-runtimes-and-kernel_cves).
-
-- Nothing is installed or updated. The one thing refreshed is Trivy's own
-  list of known security holes, in Trivy's cache, at most once a day, and only
-  with `docker_deep` on.
-- No `npx`, `uvx`, MCP server or package manager is executed. The only
-  programs the opt-in checks run are `fwupdmgr` (`firmware`), a notification
-  tool (`kev_notify`) and `trivy` (`docker_deep`), each with a fixed argument
-  list.
 - No Docker image is pulled, and no container is started, stopped or changed.
 - No request carries a key, a token, a home-folder path, or anything beyond
   package names, versions, CVE ids, and public Docker Hub image names and tags.
